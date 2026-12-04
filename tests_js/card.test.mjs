@@ -248,6 +248,29 @@ test("normal chart values retain the default scale; target and visible forecast 
   assert.deepEqual(chartPath(targetOnly.chart), [[833.3, 28.6]]);
 });
 
+test("invalid site thresholds keep current glucose, history and its separate alarm visible", () => {
+  const el = renderCard({
+    glucose: sensor(155, "mg/dL", {
+      native_mgdl: 155,
+      source_time: SOURCE,
+      thresholds_status: "thresholds_invalid",
+      simple_alarm: "high",
+      simple_alarm_until: ALARM_UNTIL,
+    }),
+    showChart: true,
+    config: { show_footer: false, colour_mode: "site" },
+  });
+  assert.equal(el.value.textContent, "155");
+  assert.equal(el.alarm.textContent, "High alarm");
+  assert.equal(el.alarm.hidden, false);
+  assert.equal(el.footer.hidden, false);
+  assert.deepEqual(footerText(el), ["⚠ Site thresholds unavailable"]);
+  assert.match(el.wrap.attributes["aria-label"], /Glucose 155 mg\/dL.*Site thresholds unavailable/);
+  assert.equal(el.wrap.style["--ngc-fg"], "#bdbdbd");
+  assert.doesNotMatch(el.chart.innerHTML, /<rect|stroke-dasharray="10 8"/);
+  assert.equal(chartPath(el.chart).length, 1);
+});
+
 function withAlarm(value, unit, mgdl, alarm, until = ALARM_UNTIL) {
   const state = glucose(value, unit, mgdl);
   state.attributes.simple_alarm = alarm;

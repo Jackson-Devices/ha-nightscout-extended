@@ -16,7 +16,10 @@ from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOM
 URL = "https://ns.example.com"
 TREATMENTS = json.loads((Path(__file__).parent.parent / "tests" / "fixtures" / "treatments.json").read_text())
 PROPS = json.loads((Path(__file__).parent.parent / "tests" / "fixtures" / "properties.json").read_text())
-STATUS = {"version": "15.0.9", "settings": {"units": "mg/dl", "customTitle": "Example NS"}}
+STATUS = {"version": "15.0.9", "settings": {
+    "units": "mg/dl", "customTitle": "Example NS",
+    "thresholds": {"bgLow": 55, "bgTargetBottom": 80, "bgTargetTop": 180, "bgHigh": 260},
+}}
 
 
 def _mock(aioclient_mock: AiohttpClientMocker, status=STATUS, ok=True, properties=PROPS):
@@ -51,7 +54,7 @@ async def test_config_flow_bad_auth(hass: HomeAssistant, aioclient_mock):
 
 @pytest.mark.parametrize(("units", "glucose", "unit"), [("mg/dl", "155", "mg/dL"), ("mmol", "8.6", "mmol/L")])
 async def test_sensors(hass: HomeAssistant, aioclient_mock, units, glucose, unit):
-    _mock(aioclient_mock, status={"version": "15.0.9", "settings": {"units": units}})
+    _mock(aioclient_mock, status={**STATUS, "settings": {**STATUS["settings"], "units": units}})
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=URL, title="NS",
         data={CONF_URL: URL, CONF_API_KEY: "readable-abc", CONF_USE_API_SECRET: False},
@@ -172,20 +175,19 @@ async def _setup(hass: HomeAssistant, aioclient_mock, status=STATUS, properties=
 async def test_glucose_sensor_exposes_site_thresholds(hass: HomeAssistant, aioclient_mock):
     status = {"version": "15.0.9", "settings": {
         "units": "mg/dl",
-        "thresholds": {"bgHigh": 250, "bgTargetTop": 170, "bgTargetBottom": 75, "bgLow": "bad"},
+        "thresholds": {"bgHigh": 250, "bgTargetTop": 170, "bgTargetBottom": 75, "bgLow": 52},
     }}
     await _setup(hass, aioclient_mock, status)
     attrs = hass.states.get("sensor.ns_glucose").attributes
-    # bgLow is unusable, so Nightscout's default fills that one in.
-    assert attrs["thresholds_mgdl"] == {"urgent_low": 55.0, "low": 75.0, "high": 170.0, "urgent_high": 250.0}
+    assert attrs["thresholds_mgdl"] == {"urgent_low": 52.0, "low": 75.0, "high": 170.0, "urgent_high": 250.0}
     assert attrs["direction"] == "FortyFiveUp"  # existing attributes are kept
 
 
-async def test_glucose_thresholds_default_when_status_has_none(hass: HomeAssistant, aioclient_mock):
-    await _setup(hass, aioclient_mock)
-    assert hass.states.get("sensor.ns_glucose").attributes["thresholds_mgdl"] == {
-        "urgent_low": 55.0, "low": 80.0, "high": 180.0, "urgent_high": 260.0
-    }
+async def test_glucose_omits_thresholds_when_status_has_none(hass: HomeAssistant, aioclient_mock):
+    await _setup(hass, aioclient_mock, {"settings": {"units": "mg/dl"}})
+    attrs = hass.states.get("sensor.ns_glucose").attributes
+    assert "thresholds_mgdl" not in attrs
+    assert attrs["thresholds_status"] == "thresholds_invalid"
 
 
 async def test_glucose_sensors_expose_canonical_mgdl_and_source_time(

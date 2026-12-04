@@ -21,7 +21,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .api import NightscoutAuthError, NightscoutClient, NightscoutConnectionError
+from .api import NightscoutAuthError, NightscoutClient, NightscoutConnectionError, NightscoutStatusError
 from .const import (
     ALARM_THRESHOLD_OPTIONS,
     CONF_SCAN_INTERVAL,
@@ -31,7 +31,7 @@ from .const import (
     MIN_SCAN_INTERVAL,
     UNIT_MGDL,
 )
-from .coordinator import finite_threshold_mgdl, thresholds_ordered
+from .coordinator import finite_threshold_mgdl, status_units, thresholds_ordered
 
 PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 ALARM_THRESHOLD = NumberSelector(
@@ -58,8 +58,12 @@ class NightscoutExtendedConfigFlow(ConfigFlow, domain=DOMAIN):
             status = await client.async_get_status()
         except NightscoutAuthError:
             return {}, False, "invalid_auth"
+        except NightscoutStatusError:
+            return {}, False, "status_units_invalid"
         except NightscoutConnectionError:
             return {}, False, "cannot_connect"
+        if status_units(status) is None:
+            return {}, False, "status_units_invalid"
         return status, client.uses_api_secret, None
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
