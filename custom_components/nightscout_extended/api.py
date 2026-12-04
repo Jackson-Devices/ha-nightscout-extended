@@ -6,11 +6,19 @@ Kept free of Home Assistant imports so the parsing can be tested on its own.
 from __future__ import annotations
 
 import hashlib
+import logging
+from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from math import isfinite
 from typing import Any
 
 import aiohttp
+
+from .treatment_time import treatment_end, treatment_start
+
+_LOGGER = logging.getLogger(__name__)
 
 MMOL_PER_MGDL = 1 / 18.0182
 
@@ -43,6 +51,7 @@ class Treatment:
     notes: str | None = None
     entered_by: str | None = None
     duration_min: float | None = None
+    end_time: datetime | None = None
 
     @property
     def summary(self) -> str:
@@ -82,6 +91,7 @@ class NightscoutData:
     delta_display: str | None = None
     delta_recent_mean: float | None = None
     delta_previous_mean: float | None = None
+    treatment_issues: dict[str, int | dict[str, int]] = field(default_factory=dict)
 
     def last_treatment(self, attr: str, now: datetime) -> Treatment | None:
         """The most recent treatment at or before `now` with a non-zero `attr` (carbs or insulin)."""
@@ -202,39 +212,59 @@ def parse_properties(
     return data
 
 
-def _parse_time(item: dict[str, Any]) -> datetime | None:
-    created = item.get("created_at")
-    if isinstance(created, str) and created:
-        try:
-            dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
-            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-        except ValueError:
-            pass
-    return _ms_to_dt(item.get("mills") or item.get("date"))
+def _wire_treatment_amount(value: Any) -> float | None:
+    """Stock v1 has already applied Number() and sends nonfinite quantities as null."""
+    if type(value) not in (int, float):
+        return None
+    try:
+        return float(value) if value and isfinite(value) else None
+    except OverflowError:
+        return None
 
 
-def parse_treatments(items: Any) -> list[Treatment]:
-    """Turn /api/v1/treatments.json into Treatments, oldest first. Unusable entries are skipped."""
+_TreatmentIssue = Callable[[str, str, str], None]
+
+
+def parse_treatments(
+    items: Any, *, on_issue: _TreatmentIssue | None = None,
+) -> list[Treatment]:
+    """Turn /api/v1/treatments.json into Treatments, oldest first."""
     out: list[Treatment] = []
     if not isinstance(items, list):
         return out
-    for item in items:
+    for index, item in enumerate(items):
         if not isinstance(item, dict):
+            if on_issue is not None:
+                on_issue("treatment_time_invalid", "row", str(index))
             continue
-        when = _parse_time(item)
+        record_id = str(item.get("_id") or item.get("identifier") or index)
+        when = treatment_start(item)
         if when is None:
+            if on_issue is not None:
+                on_issue("treatment_time_invalid", "time", record_id)
             continue
+        duration, end, invalid = treatment_end(item, when)
         notes = item.get("notes")
+        carbs = _wire_treatment_amount(item.get("carbs"))
+        insulin = _wire_treatment_amount(item.get("insulin"))
+        for name, amount in (("carbs", carbs), ("insulin", insulin)):
+            raw = item.get(name)
+            if amount is None and raw is not None and (type(raw) not in (int, float) or raw != 0):
+                invalid.append(name)
+        if on_issue is not None:
+            for name in invalid:
+                on_issue("treatment_quantity_invalid", name, record_id)
         out.append(
             Treatment(
                 uid=str(item.get("_id") or item.get("identifier") or f"{item.get('eventType')}-{when.isoformat()}"),
                 time=when,
                 event_type=str(item.get("eventType") or "Treatment"),
-                carbs=_num(item.get("carbs")) or None,
-                insulin=_num(item.get("insulin")) or None,
+                carbs=carbs,
+                insulin=insulin,
                 notes=notes if isinstance(notes, str) and notes.strip() else None,
                 entered_by=item.get("enteredBy") if isinstance(item.get("enteredBy"), str) else None,
-                duration_min=_num(item.get("duration")) or None,
+                duration_min=duration,
+                end_time=end,
             )
         )
     out.sort(key=lambda t: t.time)
@@ -253,6 +283,7 @@ class NightscoutClient:
         self.url = url.rstrip("/")
         self._credential = (credential or "").strip() or None
         self._use_secret = False
+        self._treatment_warnings: set[tuple[str, str, str]] = set()
 
     def _auth(self) -> tuple[dict[str, str], dict[str, str]]:
         if not self._credential:
@@ -310,8 +341,8 @@ class NightscoutClient:
         await self._get("/api/v2/properties/bgnow")
         return status
 
-    async def async_get_treatments(self, start: datetime, end: datetime, limit: int = 1000) -> list[Treatment]:
-        items = await self._get(
+    async def _async_get_treatment_rows(self, start: datetime, end: datetime, limit: int) -> Any:
+        return await self._get(
             "/api/v1/treatments.json",
             {
                 "find[created_at][$gte]": _iso(start),
@@ -319,7 +350,36 @@ class NightscoutClient:
                 "count": str(limit),
             },
         )
-        return parse_treatments(items)
+    async def async_get_treatments(self, start: datetime, end: datetime, limit: int = 1000) -> list[Treatment]:
+        return parse_treatments(await self._async_get_treatment_rows(start, end, limit))
+
+    def _parse_treatment_poll(self, items: Any, data: NightscoutData) -> list[Treatment]:
+        seen: set[tuple[str, str, str]] = set()
+        quantities: Counter[str] = Counter()
+        invalid_times = 0
+
+        def note(reason: str, name: str, uid: str) -> None:
+            nonlocal invalid_times
+            key = reason, name, uid
+            if key not in self._treatment_warnings and key not in seen:
+                # Report the field and stable correlation, never uploader-supplied free text.
+                reference = hashlib.sha256(uid.encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
+                _LOGGER.warning("Nightscout %s (%s, treatment %s)", reason, name, reference)
+            seen.add(key)
+            if reason == "treatment_time_invalid":
+                invalid_times += 1
+            else:
+                quantities[name] += 1
+
+        if not isinstance(items, list):
+            raise NightscoutConnectionError("treatment_response_invalid")
+        treatments = parse_treatments(items, on_issue=note)
+        self._treatment_warnings = seen
+        if invalid_times:
+            data.treatment_issues["treatment_time_invalid"] = invalid_times
+        if quantities:
+            data.treatment_issues["treatment_quantity_invalid"] = dict(quantities)
+        return treatments
 
     async def async_get_data(
         self, past: timedelta = timedelta(hours=48), ahead: timedelta = timedelta(days=62)
@@ -329,7 +389,8 @@ class NightscoutClient:
             raise NightscoutConnectionError("Unexpected properties response")
         now = datetime.now(timezone.utc)
         data = parse_properties(props, now=now)
-        data.treatments = await self.async_get_treatments(now - past, now + ahead)
+        items = await self._async_get_treatment_rows(now - past, now + ahead, 1000)
+        data.treatments = self._parse_treatment_poll(items, data)
         return data
 
     @property

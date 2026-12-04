@@ -21,6 +21,9 @@ TO_REDACT = {CONF_API_KEY, CONF_URL, "customTitle", "baseURL"}
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: NightscoutConfigEntry) -> dict[str, Any]:
     coordinator = entry.runtime_data
     status = coordinator.status or {}
+    data = coordinator.data
+    values = asdict(data) if data else {}
+    issues = values.pop("treatment_issues", {})
     return {
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
         "options": dict(entry.options),
@@ -30,7 +33,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Nightsc
             "enabled_plugins": (status.get("settings") or {}).get("enable"),
         },
         "values_present": (
-            {k: (len(v) if isinstance(v, list) else v is not None) for k, v in asdict(coordinator.data).items()}
-            if coordinator.data else None
+            {k: (len(v) if isinstance(v, list) else v is not None) for k, v in values.items()}
+            if data else None
         ),
+        "treatment_issues": issues,
     }

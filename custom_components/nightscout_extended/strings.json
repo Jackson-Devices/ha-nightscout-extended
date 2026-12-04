@@ -102,5 +102,11 @@
         "name": "Treatments"
       }
     }
+  },
+  "issues": {
+    "malformed_treatments": {
+      "title": "Some Nightscout treatments have invalid fields",
+      "description": "Nightscout returned treatments with unusable timing or quantity fields. Review the treatment issue counts in the integration diagnostics and check the corresponding records in Nightscout."
+    }
   }
 }

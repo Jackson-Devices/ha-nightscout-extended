@@ -14,6 +14,7 @@ Add a section here before tagging a release.
   **Configure**. The integration sends no notifications and makes no changes to Nightscout.
 
 ### Fixed
+- Treatments retain their original Nightscout start and finite served amounts. Exact interval ends are preserved for the calendar, and malformed timing or quantity fields are reported in diagnostics and Repairs.
 - **Glucose card**: exact Nightscout thresholds show the correct colour in mg/dL and mmol/L, including for
   older glucose entities without canonical values. Change and forecast now follow the card's glucose unit
   even when their Home Assistant entities use a different unit.

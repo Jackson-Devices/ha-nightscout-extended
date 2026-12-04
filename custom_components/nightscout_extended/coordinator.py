@@ -14,6 +14,7 @@ from typing import Literal, TypedDict
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import NightscoutAuthError, NightscoutClient, NightscoutConnectionError, NightscoutData
@@ -217,4 +218,19 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         except NightscoutConnectionError as err:
             raise UpdateFailed(f"Could not read Nightscout: {err}") from err
         await self._async_refresh_status()
+        self._update_treatment_issue(data)
         return data
+
+    def _update_treatment_issue(self, data: NightscoutData) -> None:
+        issue_id = f"malformed_treatments_{self.config_entry.entry_id}"
+        if data.treatment_issues:
+            issue_registry.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=issue_registry.IssueSeverity.WARNING,
+                translation_key="malformed_treatments",
+            )
+        else:
+            issue_registry.async_delete_issue(self.hass, DOMAIN, issue_id)
