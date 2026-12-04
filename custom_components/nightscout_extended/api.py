@@ -824,7 +824,7 @@ class NightscoutClient:
 
     async def _v3_treatments(
         self, start: datetime, end: datetime, limit: int, *, include_end_ms: bool = False,
-        on_issue: _TreatmentIssue | None = None,
+        calendar_range: bool = False, on_issue: _TreatmentIssue | None = None,
     ) -> list[Treatment]:
         # The server filters stored values before reading/normalizing them. Older
         # documents can have created_at and no v3 date in storage.
@@ -834,7 +834,8 @@ class NightscoutClient:
         end_predicate = "lte" if include_end_ms else "lt"
         wire_end = _v3_iso(end)
         upper = end.replace(microsecond=end.microsecond // 1000 * 1000)
-        for key in ("date", "created_at"):
+        fields = ("created_at",) if calendar_range else ("date", "created_at")
+        for key in fields:
             # 15.0.6 assigns each Mongo filter[field] once per predicate.
             # Supply one bound and stop at the local lower bound in store order.
             query = {f"{key}${end_predicate}": wire_end, "sort$desc": key}
@@ -857,12 +858,15 @@ class NightscoutClient:
                     if when is None or (previous is not None and order > previous):
                         raise NightscoutConnectionError(f"Unordered {key} page from {_V3_TREATMENTS}")
                     previous = order
-                    if order < lower:
+                    if order < lower or (calendar_range and when < start):
                         continue
                     if when < upper or (include_end_ms and when == upper):
                         rows.append(row)
                 if previous is not None and previous < lower:
                     break
+        if calendar_range:
+            # Storage membership was checked above. The calendar applies overlap to the occurrence.
+            return _project_treatments(rows, raw_amounts=True, on_issue=on_issue)
         return _merge_v3_treatments(rows, start, end, on_issue=on_issue)
 
     async def async_get_reservoir(self, now: datetime, uploader: str | None) -> ReservoirReading | None:
@@ -943,7 +947,8 @@ class NightscoutClient:
         if self._use_v3:
             try:
                 return await self._v3_treatments(
-                    lower, end, _TREATMENT_LIMIT, include_end_ms=True, on_issue=reject_invalid_time,
+                    lower, end, _TREATMENT_LIMIT, include_end_ms=True,
+                    calendar_range=True, on_issue=reject_invalid_time,
                 )
             except CalendarReadError:
                 raise

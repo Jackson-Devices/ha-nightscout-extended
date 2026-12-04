@@ -169,3 +169,56 @@ def test_stock_treatment_search_stops_before_large_out_of_window_history(monkeyp
     assert requests == [
         ("date", ("date$lt",), 0), ("date", ("date$lt",), 4), ("created_at", ("created_at$lt",), 0),
     ]
+
+def test_v3_calendar_membership_uses_stored_created_at(monkeypatch):
+    start = datetime.fromisoformat("2026-12-01T12:00:00.125+00:00")
+    end = start + timedelta(hours=1)
+    lower = start - timedelta(hours=12)
+    inside = start + timedelta(minutes=1)
+    original_mills = start + timedelta(minutes=2)
+
+    def encode_time(when, field):
+        if field == "date":
+            return int(when.timestamp() * 1000)
+        return when.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    stored = [
+        {"identifier": "outside", "created_at": encode_time(start - timedelta(hours=13), "created_at"),
+         "date": encode_time(inside, "date")},
+        {"identifier": "before-bound", "created_at": encode_time(lower - timedelta(milliseconds=1), "created_at"),
+         "date": encode_time(inside, "date")},
+        {"identifier": "at-lower", "created_at": encode_time(lower, "created_at"),
+         "mills": encode_time(lower - timedelta(minutes=1), "date"), "duration": 780},
+        {"identifier": "control", "created_at": encode_time(inside, "created_at"),
+         "date": encode_time(inside, "date"), "mills": encode_time(original_mills, "date")},
+        {"identifier": "date-only", "date": encode_time(inside, "date")},
+    ]
+    calls = []
+
+    async def stock(path, query):
+        assert path == "/api/v3/treatments"
+        field = query["sort$desc"]
+        predicate = "lte" if f"{field}$lte" in query else "lt"
+        upper = encode_time(datetime.fromisoformat(query[f"{field}${predicate}"]), field)
+        calls.append((field, predicate))
+        rows = [row for row in stored if field in row and row[field] <= upper]
+        if predicate == "lt":
+            rows = [row for row in rows if row[field] < upper]
+        rows.sort(key=lambda row: row[field], reverse=True)
+        offset = int(query["skip"])
+        return {"status": 200, "result": rows[offset:offset + int(query["limit"])]}
+
+    client = NightscoutClient(None, "https://nightscout.example", None, api_version="v3")
+    monkeypatch.setattr(client, "_use_v3", True)
+    monkeypatch.setattr(client, "_protected_v3", stock)
+
+    calendar = asyncio.run(client.async_get_calendar_treatments(start, end))
+    assert [(treatment.uid, treatment.time) for treatment in calendar] == [
+        ("at-lower", lower - timedelta(minutes=1)),
+        ("control", original_mills),
+    ]
+    assert calls == [("created_at", "lte")]
+
+    poll = asyncio.run(client.async_get_treatments(start, end))
+    assert {treatment.uid for treatment in poll} == {"outside", "before-bound", "control", "date-only"}
+    assert calls[1:] == [("date", "lt"), ("created_at", "lt")]

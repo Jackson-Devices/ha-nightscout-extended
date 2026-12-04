@@ -13,10 +13,11 @@ page at one instant can leave completeness unproven, so the calendar reports an 
 [V1 query parameters](https://github.com/nightscout/cgm-remote-monitor/blob/9cd304f78a5c12401c9711cbd56d2a12eaca0632/lib/server/swagger.yaml#L391-L415),
 [stock sort default](https://github.com/nightscout/cgm-remote-monitor/blob/9cd304f78a5c12401c9711cbd56d2a12eaca0632/lib/server/treatments.js#L105-L117)
 
-In v3 mode the calendar uses the bearer-authorized treatments collection. It reads descending pages
-for the native `date` and the legacy `created_at` storage clocks, stops each read at the lower bound,
-and checks the final range against the parsed occurrence time. This preserves support for mixed-origin
-treatments. A failed or incomplete bounded read produces a calendar error.
+In v3 mode the calendar uses the bearer-authorized treatments collection and reads descending
+pages by stored `created_at`. The server window includes the lower and upper bounds. After this
+selection, the event's occurrence and duration determine whether it overlaps the displayed range.
+The regular treatment poll also reads the numeric `date` clock so it can include mixed-origin
+treatments. A failed or incomplete bounded calendar read produces a calendar error.
 
 The stock range test uses the pinned 15.0.6 loader to derive the query and a live stock test site
 populated with synthetic treatments to compare the returned event IDs. A separate offline Python and
