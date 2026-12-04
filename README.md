@@ -48,7 +48,8 @@ Glucose values use Nightscout's mg/dL readings regardless of an entry's `units` 
 error is shown with its original timestamp. Readings of 39 and 401 mg/dL stay numeric. The last reading
 stays visible as it ages. The glucose sensor's `timeago` attribute follows your site's enabled warning
 and urgent thresholds, and the default card shows the age without the normal glucose range colour.
-Current v3 selection uses the retained measurements within stock 15.0.6's two-day startup window.
+Current v3 selection uses stock 15.0.6's two-day startup window. With a shorter local history window,
+an older current reading can be fetched and cached in memory without extending local retention.
 Earlier history remains available through the action below.
 
 ## Glucose history

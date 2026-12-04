@@ -452,6 +452,27 @@ class SGVHistory:
                 return when, reading.sgv, reading.direction
         return None
 
+    async def async_select_current(
+        self, now: datetime, bgnow_time: datetime | None, bgnow_value: float | None,
+    ) -> tuple[datetime, float, str | None] | None:
+        """Check the full stock current window, including dates outside retention."""
+        cached = self.select_current(now, bgnow_time, bgnow_value)
+        if cached is not None or self._state is None:
+            return cached
+
+        start = now - _CURRENT_SGV_MAX_AGE
+        end = _from_ms(self._local_start(self._state))
+        if start >= end:
+            return None
+
+        older = await self.async_range(start, end, for_current=True)
+        if older["status"] != "complete":
+            raise NightscoutConnectionError("Current Nightscout SGV window is incomplete")
+        if not older["readings"]:
+            return None
+        row = older["readings"][-1]
+        return _from_ms(row["date"]), row["sgv"], row["direction"]
+
     def _fresh_overflow(self) -> list[_Overflow]:
         now = monotonic()
         return [part for part in self._overflow if part.expires > now]
@@ -491,7 +512,8 @@ class SGVHistory:
         return combined
 
     async def async_range(
-        self, start: datetime, end: datetime, *, allow_remote: bool = True
+        self, start: datetime, end: datetime, *, allow_remote: bool = True,
+        for_current: bool = False,
     ) -> dict[str, Any]:
         """Return a half-open range with explicit missing measurement intervals."""
         if (
@@ -538,9 +560,14 @@ class SGVHistory:
             for gap_start, gap_end in _missing(lower, upper, intervals):
                 if not allow_remote:
                     break
+                if for_current and state is not None:
+                    # Cover the moving retention edge until this cache entry expires.
+                    gap_end = min(state.end, gap_end + _OVERFLOW_SECONDS * 1000)
                 try:
                     remote = await self._read_window(gap_start, gap_end)
                 except _SOURCE_ERRORS:
+                    if for_current:
+                        raise
                     continue
                 merged = rows | remote
                 if sum(lower <= row.date < upper for row in merged.values()) > _ROW_LIMIT:

@@ -308,3 +308,36 @@ async def test_older_history_does_not_become_current(hass, entry):
     assert history.select_current(NOW, None, None) is None
     data = await history.async_range(before_stock_window, before_stock_window + timedelta(minutes=5))
     assert [reading["id"] for reading in data["readings"]] == ["archived"]
+
+
+async def test_current_window_is_independent_of_retention_and_reuses_quiet_reads(hass, entry):
+    old = NOW - timedelta(hours=36)
+    backfilled = NOW - timedelta(hours=30)
+    source = Source(row("older", old, 146))
+    history = SGVHistory(hass, entry, source, 1)
+
+    await history.async_refresh(NOW)
+    assert await history.async_select_current(NOW, None, None) == (old, 146, "Flat")
+    assert history.select_current(NOW, None, None) is None
+    assert (await history.async_range(old, old + timedelta(seconds=1), allow_remote=False))["readings"] == []
+    oldest_calls = [req for req in source.ranges if req[0] < NOW_MS - 86_400_000]
+    assert len(oldest_calls) == 1
+
+    # An empty feed and a moved retention edge still use the same raw snapshot.
+    quiet = NOW + timedelta(seconds=60)
+    await history.async_refresh(quiet)
+    assert await history.async_select_current(quiet, None, None) == (old, 146, "Flat")
+    assert [req for req in source.ranges if req[0] < NOW_MS - 86_400_000] == oldest_calls
+
+    # A new write can backfill an older measurement without changing its clock.
+    source.changes.append(([row("backfilled", backfilled, 152, NOW_MS + 61_000)], NOW_MS + 61_000))
+    changed = NOW + timedelta(seconds=61)
+    await history.async_refresh(changed)
+    assert await history.async_select_current(changed, None, None) == (backfilled, 152, "Flat")
+
+    source.changes.append(([
+        {"id": "backfilled", "modified": NOW_MS + 62_000, "deleted": True},
+    ], NOW_MS + 62_000))
+    after_delete = NOW + timedelta(seconds=62)
+    await history.async_refresh(after_delete)
+    assert await history.async_select_current(after_delete, None, None) == (old, 146, "Flat")

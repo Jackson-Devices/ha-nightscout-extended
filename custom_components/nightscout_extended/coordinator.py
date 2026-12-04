@@ -329,8 +329,8 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
 
         for name in failed_groups - self._failed_groups:
             _LOGGER.warning("Nightscout %s could not be refreshed", name)
-        self._failed_groups = failed_groups
         if len(failed_groups) == 3:
+            self._failed_groups = failed_groups
             raise UpdateFailed("No Nightscout data source responded successfully")
 
         self.calculations_available = isinstance(properties, NightscoutData)
@@ -340,13 +340,24 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
 
         data = properties if isinstance(properties, NightscoutData) else NightscoutData()
         if self.client.uses_v3:
-            sample = (
-                self.history.select_current(now, data.glucose_time, data.glucose)
-                if raw_available
-                else None
-            )
+            sample = None
+            if raw_available:
+                try:
+                    sample = await self.history.async_select_current(
+                        now, data.glucose_time, data.glucose,
+                    )
+                except _READ_ERRORS as err:
+                    if isinstance(err, NightscoutAuthError) and (
+                        err.status != 403 or self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+                    ):
+                        raise ConfigEntryAuthFailed("Nightscout rejected the token or API secret") from err
+                    if "current SGV" not in self._failed_groups:
+                        _LOGGER.warning("Nightscout current SGV window could not be read: %s", err)
+                    failed_groups.add("current SGV")
+                    self.glucose_available = False
             _apply_v3_glucose(data, sample)
 
+        self._failed_groups = failed_groups
         if isinstance(treatments, list):
             data.treatments = treatments
         elif self.data is not None:
