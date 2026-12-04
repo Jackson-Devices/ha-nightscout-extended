@@ -89,6 +89,9 @@
       "basal": {
         "name": "Current basal"
       },
+      "insulin_age": {
+        "name": "Insulin age"
+      },
       "forecast_15": {
         "name": "Forecast in 15 minutes"
       },
