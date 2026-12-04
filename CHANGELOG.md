@@ -32,7 +32,10 @@ Add a section here before tagging a release.
 - **Glucose card** marks a reading as old at your site's Time Ago warning and urgent limits
   (`ALARM_TIMEAGO_WARN_MINS`, `ALARM_TIMEAGO_URGENT_MINS`) instead of a fixed 15 minutes, unless you set
   `stale_minutes` on the card. The glucose sensor exposes `timeago_warn_minutes` and `timeago_urgent_minutes`.
-- A site threshold of 0 (for example `BG_LOW=0`) is used as served instead of being replaced by a default.
+- Finite site threshold values, including zero and negative values, are used as served. Invalid site thresholds get
+  a Repairs issue, and the card keeps showing readings without site range colours or bands.
+- Status refresh failures keep healthy readings available and report stale site settings after two hours. Home
+  Assistant reports unknown site units and prompts for a reload when a site changes its display unit.
 - Fractional mg/dL readings are shown unrounded, as Nightscout shows them.
 
 ## [0.3.2] - 2026-11-21

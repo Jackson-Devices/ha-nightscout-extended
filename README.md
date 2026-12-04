@@ -159,6 +159,12 @@ Use mg/dL even when the site or card displays mmol/L. Clear a field and save to 
 threshold again. Site alarm switches still apply. These options affect the badge and its glucose sensor attributes.
 The card's range colours still follow the site's glucose ranges.
 
+If a site threshold is missing or invalid, Home Assistant Repairs names the affected fields. The card still
+shows current glucose and its history, with neutral colours and no site threshold bands. If Nightscout status
+cannot be reached during a refresh, the card keeps the last site settings and hides the local alarm until a
+usable status response returns. Repairs reports a stale status after two hours and prompts you to reload
+the integration if the site changes its display unit.
+
 The badge reports a local threshold result. Nightscout handles its own settings, predictive alerts, notifications
 and acknowledgements. The integration makes no sound, sends no notifications and makes no changes to Nightscout.
 Keep your CGM app's alerts on.

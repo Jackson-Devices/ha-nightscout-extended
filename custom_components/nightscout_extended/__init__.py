@@ -9,10 +9,15 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
-from .api import NightscoutAuthError, NightscoutClient, NightscoutConnectionError
+from .api import NightscoutAuthError, NightscoutClient, NightscoutConnectionError, NightscoutStatusError
 from .card import async_register_card
-from .const import CONF_USE_API_SECRET, DOMAIN, UNIT_MGDL, UNIT_MMOL
-from .coordinator import NightscoutConfigEntry, NightscoutCoordinator
+from .const import CONF_USE_API_SECRET, DOMAIN
+from .coordinator import (
+    NightscoutConfigEntry,
+    NightscoutCoordinator,
+    async_clear_status_issues,
+    async_initial_status_units,
+)
 
 PLATFORMS = [Platform.CALENDAR, Platform.SENSOR]
 
@@ -34,14 +39,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: NightscoutConfigEntry) -
         status = await client.async_get_status()
     except NightscoutAuthError as err:
         raise ConfigEntryAuthFailed("Nightscout rejected the token or API secret") from err
+    except NightscoutStatusError:
+        status = {}
     except NightscoutConnectionError as err:
         raise ConfigEntryNotReady(f"Could not reach Nightscout: {err}") from err
 
-    units = (status.get("settings") or {}).get("units", "mg/dl")
-    coordinator = NightscoutCoordinator(
-        hass, entry, client, UNIT_MMOL if str(units).lower().startswith("mmol") else UNIT_MGDL
-    )
-    coordinator.status = status
+    units = async_initial_status_units(hass, entry.entry_id, status)
+    coordinator = NightscoutCoordinator(hass, entry, client, status, units)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
 
@@ -56,3 +60,7 @@ async def _async_reload(hass: HomeAssistant, entry: NightscoutConfigEntry) -> No
 
 async def async_unload_entry(hass: HomeAssistant, entry: NightscoutConfigEntry) -> bool:
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: NightscoutConfigEntry) -> None:
+    async_clear_status_issues(hass, entry.entry_id)

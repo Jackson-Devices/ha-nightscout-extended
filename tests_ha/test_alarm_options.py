@@ -122,7 +122,6 @@ async def test_options_validate_effective_order(hass, aioclient_mock):
     [
         {"units": "mmol", "thresholds": STATUS["settings"]["thresholds"]},
         {**STATUS["settings"], "alarmLow": "false"},
-        {**STATUS["settings"], "units": "unknown"},
         {**STATUS["settings"], "thresholds": []},
         {**STATUS["settings"], "thresholds": {**STATUS["settings"]["thresholds"], "bgLow": True}},
     ],
@@ -132,7 +131,11 @@ async def test_missing_or_invalid_metadata_does_not_supply_alarm_settings(
 ):
     entry = await _setup(hass, aioclient_mock, status={"settings": metadata})
     assert entry.runtime_data.alarm_settings is None
-    assert entry.runtime_data.thresholds_mgdl["urgent_high"] in (250, 260)
+    thresholds = entry.runtime_data.thresholds_mgdl
+    if metadata["thresholds"] == STATUS["settings"]["thresholds"]:
+        assert thresholds == SITE_THRESHOLDS
+    else:
+        assert thresholds is None
 
 
 @pytest.mark.parametrize("error", [NightscoutConnectionError, NightscoutAuthError])

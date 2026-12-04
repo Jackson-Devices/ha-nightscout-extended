@@ -276,7 +276,12 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
                 attrs = {**(attrs or {}), "native_mgdl": native_mgdl}
         if self.entity_description.key == "glucose":
             # For the bundled card: colour the reading by the site's own alarm levels.
-            attrs = {**(attrs or {}), "thresholds_mgdl": self.coordinator.thresholds_mgdl}
+            attrs = dict(attrs or {})
+            thresholds = self.coordinator.thresholds_mgdl
+            if thresholds is None:
+                attrs["thresholds_status"] = "thresholds_invalid"
+            else:
+                attrs["thresholds_mgdl"] = thresholds
             if data.glucose_time is not None:
                 attrs["source_time"] = data.glucose_time.isoformat()
             settings = self.coordinator.alarm_settings

@@ -3,31 +3,43 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from datetime import timedelta
 from itertools import pairwise
 from math import isfinite
-import re
 from time import monotonic
 from typing import Literal, TypedDict
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import issue_registry
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import NightscoutAuthError, NightscoutClient, NightscoutConnectionError, NightscoutData
+from .api import (
+    NightscoutAuthError,
+    NightscoutClient,
+    NightscoutConnectionError,
+    NightscoutData,
+    NightscoutStatusError,
+)
 from .const import (
     ALARM_THRESHOLD_OPTIONS,
     CONF_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
-    DEFAULT_THRESHOLDS_MGDL,
     DOMAIN,
+    UNIT_MGDL,
+    UNIT_MMOL,
 )
 
 _LOGGER = logging.getLogger(__name__)
-_STATUS_REFRESH_SECONDS = 300
+_STATUS_REFRESH_SECONDS = 300  # The shipped cadence for the local alarm settings.
+_STATUS_STALE_SECONDS = 7200
+_STATUS_ISSUES = ("thresholds_invalid", "status_units_invalid", "status_units_changed", "status_stale")
+
+type SiteUnits = Literal["mg/dl", "mmol"]
+
 _THRESHOLD_FIELDS = {
     "urgent_low": "bgLow",
     "low": "bgTargetBottom",
@@ -47,9 +59,22 @@ type NightscoutConfigEntry = ConfigEntry[NightscoutCoordinator]
 class AlarmSettings(TypedDict):
     """Settings for the HA threshold indication."""
 
-    units: Literal["mg/dl", "mmol"]
+    units: SiteUnits
     thresholds_mgdl: dict[str, float]
     enabled: dict[str, bool]
+
+
+def status_units(status: Mapping) -> SiteUnits | None:
+    """Read the stock display unit without guessing or coercing unknown input."""
+    settings = status.get("settings")
+    units = settings.get("units") if isinstance(settings, Mapping) else None
+    if isinstance(units, str):
+        units = units.lower()
+        if units == "mg/dl":
+            return "mg/dl"
+        if units == "mmol":
+            return "mmol"
+    return None
 
 
 def finite_threshold_mgdl(value: object) -> float | None:
@@ -92,13 +117,72 @@ def thresholds_ordered(thresholds: Mapping[str, float]) -> bool:
     return all(lower < upper for lower, upper in pairwise(values))
 
 
+def _read_thresholds(status: Mapping) -> tuple[dict[str, float], list[str]]:
+    settings = status.get("settings")
+    raw = settings.get("thresholds") if isinstance(settings, Mapping) else None
+    thresholds = {}
+    invalid_fields = []
+    for key, field in _THRESHOLD_FIELDS.items():
+        value = finite_threshold_mgdl(raw.get(field)) if isinstance(raw, Mapping) else None
+        if value is None:
+            invalid_fields.append(field)
+        else:
+            thresholds[key] = value
+    return thresholds, invalid_fields
+
+
+def _async_set_status_issue(
+    hass: HomeAssistant, entry_id: str, reason: str, active: bool, keys: list[str] | None = None
+) -> None:
+    issue_id = f"{reason}_{entry_id}"
+    existing = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    if not active:
+        if existing is not None:
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return
+    details = ", ".join(keys) if keys else "Nightscout status"
+    if existing is None or not existing.active:
+        _LOGGER.warning("%s: %s", reason, details)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=reason,
+        translation_placeholders={"keys": details} if keys else None,
+    )
+
+
+def async_initial_status_units(hass: HomeAssistant, entry_id: str, status: dict) -> SiteUnits:
+    """Require a known unit at setup and report malformed status through Repairs."""
+    units = status_units(status)
+    if units is None:
+        _, invalid_fields = _read_thresholds(status)
+        _async_set_status_issue(hass, entry_id, "thresholds_invalid", bool(invalid_fields), invalid_fields)
+        _async_set_status_issue(hass, entry_id, "status_units_invalid", True)
+        raise ConfigEntryNotReady("status_units_invalid")
+    return units
+
+
+def async_clear_status_issues(hass: HomeAssistant, entry_id: str) -> None:
+    """Clear entry-specific status issues when Home Assistant removes the entry."""
+    for reason in _STATUS_ISSUES:
+        _async_set_status_issue(hass, entry_id, reason, False)
+
+
 class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
     """Fetches all values in one request."""
 
     config_entry: NightscoutConfigEntry
 
     def __init__(
-        self, hass: HomeAssistant, entry: NightscoutConfigEntry, client: NightscoutClient, units: str
+        self,
+        hass: HomeAssistant,
+        entry: NightscoutConfigEntry,
+        client: NightscoutClient,
+        status: dict,
+        initial_units: SiteUnits,
     ) -> None:
         super().__init__(
             hass,
@@ -110,10 +194,12 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
             ),
         )
         self.client = client
-        self.units = units
-        self.status: dict = {}
-        self._status_refresh_due = monotonic() + _STATUS_REFRESH_SECONDS
-        self._alarm_status_available = True
+        self._initial_units = initial_units
+        self._site_units = initial_units
+        self.units = UNIT_MMOL if initial_units == "mmol" else UNIT_MGDL
+        self._status_checked_at = monotonic()
+        self._status_refresh_due = self._status_checked_at + _STATUS_REFRESH_SECONDS
+        self._async_apply_status(status)
 
     @property
     def _site_settings(self) -> dict:
@@ -123,21 +209,14 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
     @property
     def site_alarm_thresholds_mgdl(self) -> dict[str, float]:
         """Read known thresholds for options validation without chart defaults."""
-        raw = self._site_settings.get("thresholds")
-        if not self._alarm_status_available or not isinstance(raw, dict):
-            return {}
-        return {
-            key: number
-            for key, field in _THRESHOLD_FIELDS.items()
-            if (number := finite_threshold_mgdl(raw.get(field))) is not None
-        }
+        return self._status_thresholds.copy() if self._alarm_status_available else {}
 
     @property
     def alarm_settings(self) -> AlarmSettings | None:
         """Read current site units and enable flags, with local threshold overrides."""
         settings = self._site_settings
-        units = settings.get("units")
-        if not self._alarm_status_available or units not in ("mg/dl", "mmol"):
+        units = self._site_units
+        if not self._alarm_status_available or units is None:
             return None
 
         enabled = {}
@@ -160,9 +239,8 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         return {"units": units, "thresholds_mgdl": thresholds, "enabled": enabled}
 
     @property
-    def site_units(self) -> str | None:
-        units = self._site_settings.get("units")
-        return units if isinstance(units, str) else None
+    def site_units(self) -> SiteUnits | None:
+        return self._site_units
 
     @property
     def timeago_minutes(self) -> dict[str, float | None] | None:
@@ -180,35 +258,45 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         return out
 
     @property
-    def thresholds_mgdl(self) -> dict[str, float]:
-        """The site's alarm thresholds (BG_LOW, BG_TARGET_BOTTOM/TOP, BG_HIGH) in mg/dL.
+    def thresholds_mgdl(self) -> dict[str, float] | None:
+        """Return all four site thresholds in raw mg/dL when stock settings are valid."""
+        if len(self._status_thresholds) != len(_THRESHOLD_FIELDS):
+            return None
+        return self._status_thresholds.copy()
 
-        Nightscout reports them in mg/dL whatever the display unit; its defaults fill gaps.
-        """
-        raw = self._site_settings.get("thresholds")
-        out = dict(DEFAULT_THRESHOLDS_MGDL)
-        if isinstance(raw, dict):
-            for key, field in _THRESHOLD_FIELDS.items():
-                # Served values are used as served, including 0 (for example BG_LOW=0).
-                value = finite_threshold_mgdl(raw.get(field))
-                if value is not None:
-                    out[key] = value
-        return out
+    def _async_apply_status(self, status: dict) -> None:
+        self.status = status
+        self._status_thresholds, invalid_fields = _read_thresholds(status)
+        entry_id = self.config_entry.entry_id
+        _async_set_status_issue(self.hass, entry_id, "thresholds_invalid", bool(invalid_fields), invalid_fields)
+
+        units = status_units(status)
+        self._alarm_status_available = units is not None
+        _async_set_status_issue(self.hass, entry_id, "status_units_invalid", units is None)
+        if units is not None:
+            self._site_units = units
+            self._status_checked_at = monotonic()
+            _async_set_status_issue(self.hass, entry_id, "status_units_changed", units != self._initial_units)
+            _async_set_status_issue(self.hass, entry_id, "status_stale", False)
 
     async def _async_refresh_status(self) -> None:
-        if monotonic() < self._status_refresh_due:
-            return
-        uses_api_secret = self.client.uses_api_secret
-        try:
-            self.status = await self.client.async_get_status()
-        except (NightscoutAuthError, NightscoutConnectionError):
-            # A failed status-only read must not invalidate healthy readings or chart bands.
-            self.client.set_uses_api_secret(uses_api_secret)
-            self._alarm_status_available = False
-        else:
-            self._alarm_status_available = True
-        finally:
-            self._status_refresh_due = monotonic() + _STATUS_REFRESH_SECONDS
+        if monotonic() >= self._status_refresh_due:
+            uses_api_secret = self.client.uses_api_secret
+            try:
+                status = await self.client.async_get_status()
+            except NightscoutStatusError:
+                self.client.set_uses_api_secret(uses_api_secret)
+                self._async_apply_status({})
+            except (NightscoutAuthError, NightscoutConnectionError):
+                # A failed status-only read must not invalidate healthy readings or chart bands.
+                self.client.set_uses_api_secret(uses_api_secret)
+                self._alarm_status_available = False
+            else:
+                self._async_apply_status(status)
+            finally:
+                self._status_refresh_due = monotonic() + _STATUS_REFRESH_SECONDS
+        if monotonic() - self._status_checked_at >= _STATUS_STALE_SECONDS:
+            _async_set_status_issue(self.hass, self.config_entry.entry_id, "status_stale", True)
 
     async def _async_update_data(self) -> NightscoutData:
         try:
@@ -224,13 +312,13 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
     def _update_treatment_issue(self, data: NightscoutData) -> None:
         issue_id = f"malformed_treatments_{self.config_entry.entry_id}"
         if data.treatment_issues:
-            issue_registry.async_create_issue(
+            ir.async_create_issue(
                 self.hass,
                 DOMAIN,
                 issue_id,
                 is_fixable=False,
-                severity=issue_registry.IssueSeverity.WARNING,
+                severity=ir.IssueSeverity.WARNING,
                 translation_key="malformed_treatments",
             )
         else:
-            issue_registry.async_delete_issue(self.hass, DOMAIN, issue_id)
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)

@@ -24,11 +24,30 @@
     "error": {
       "cannot_connect": "Couldn't reach Nightscout at that address, or it didn't answer like a Nightscout site.",
       "invalid_auth": "Nightscout rejected the token or API secret.",
-      "invalid_url": "That isn't a valid URL."
+      "invalid_url": "That isn't a valid URL.",
+      "status_units_invalid": "Nightscout status did not specify mg/dL or mmol as its display unit."
     },
     "abort": {
       "already_configured": "This Nightscout site is already set up.",
       "reauth_successful": "Reconnected to Nightscout."
+    }
+  },
+  "issues": {
+    "thresholds_invalid": {
+      "title": "Nightscout site thresholds unavailable",
+      "description": "Nightscout status is missing valid numeric thresholds for {keys}. Check the site's glucose threshold settings. The card displays current readings without site range colours or bands."
+    },
+    "status_units_invalid": {
+      "title": "Nightscout display unit unavailable",
+      "description": "Nightscout status did not report a valid display unit. Check the site's display units and confirm that the integration is connected to a compatible Nightscout server."
+    },
+    "status_units_changed": {
+      "title": "Nightscout display unit changed",
+      "description": "Reload the Nightscout Extended integration to use the site's new suggested display unit. A unit you set explicitly in Home Assistant still takes precedence."
+    },
+    "status_stale": {
+      "title": "Nightscout status is stale",
+      "description": "Nightscout has not provided valid site status for at least two hours. Check the site's status endpoint. The last valid chart settings remain available if the endpoint could not be reached."
     }
   },
   "options": {
