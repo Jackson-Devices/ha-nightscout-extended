@@ -26,6 +26,7 @@ integration only provides glucose. This one can run alongside it.
 | Last insulin | U | Most recent treatment with insulin; same attributes |
 | Current basal | U/h | Disabled by default; enable it if you use a pump |
 | Insulin age | h | Hours since the latest nonfuture `Insulin Change` in the site's retained treatments. Attributes `source_time` (UTC) and `event_type` identify the change. |
+| CGM sensor age | h | Hours since the latest nonfuture `Sensor Start` or `Sensor Change` in the site's retained treatments. Attributes `source_time` (UTC) and `event_type` identify the event. |
 | Cannula age | h | Hours since the latest nonfuture `Site Change` in the site's retained treatments. Attributes `source_time` (UTC) and `event_type` identify the site change. |
 
 Insulin age uses the Nightscout treatments read permission. It is unknown when the retained history contains no eligible
@@ -91,6 +92,9 @@ hard-deleted. V3 applies reported soft deletes through the change feed and check
 periodically for hard deletes and older uploads. Server limits or missing raw-read permission can leave
 gaps, even when a legacy current glucose reading is available. Recovery depends on the records
 Nightscout makes available.
+
+CGM sensor age uses the same treatment history. `Sensor Change` wins if both events have the same timestamp.
+New glucose readings leave the sensor event timestamp intact.
 
 ## Treatments calendar
 
