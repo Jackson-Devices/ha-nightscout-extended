@@ -14,9 +14,10 @@ from typing import Literal, TypedDict
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .age import AGE_EVENT_TYPES
@@ -25,10 +26,12 @@ from .api import (
     NightscoutClient,
     NightscoutConnectionError,
     NightscoutData,
+    ReservoirReading,
     _apply_v3_glucose,
 )
 from .sgv_history import SGVHistory
 from .const import (
+    CONF_RESERVOIR_UPLOADER,
     ALARM_THRESHOLD_OPTIONS,
     CONF_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
@@ -103,6 +106,12 @@ def thresholds_ordered(thresholds: Mapping[str, float]) -> bool:
     return all(lower < upper for lower, upper in pairwise(values))
 
 
+
+def reservoir_binding_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, str]]:
+    """Keep the one-time uploader selection private and tied to the config entry."""
+    return Store(hass, 1, f"{DOMAIN}.reservoir.{entry_id}", private=True, atomic_writes=True)
+
+
 class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
     """Refresh the calculated values, treatments and SGV sources for one site."""
 
@@ -131,6 +140,8 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         self._cancel_freshness: Callable[[], None] | None = None
         self.units = units
         self.status: dict = {}
+        self._reservoir_binding = reservoir_binding_store(hass, entry.entry_id)
+        self._reservoir_uploader: str | None = None
         self._status_refresh_due = monotonic() + _STATUS_REFRESH_SECONDS
         self._alarm_status_available = True
 
@@ -358,4 +369,37 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
             data.treatments = self.data.treatments
         await self._async_refresh_status()
         data.age_markers = age_markers if isinstance(age_markers, dict) else None
+        try:
+            data.reservoir = await self._async_get_reservoir(now)
+        except (NightscoutAuthError, NightscoutConnectionError, HomeAssistantError, OSError):
+            # A device-status permission, response or storage failure is local to the reservoir.
+            data.reservoir = None
         return data
+
+    async def _async_get_reservoir(self, poll_time: datetime) -> ReservoirReading | None:
+        explicit = self.config_entry.options.get(CONF_RESERVOIR_UPLOADER)
+        if explicit:
+            return await self.client.async_get_reservoir(poll_time, explicit)
+
+        if self._reservoir_uploader is None:
+            saved = await self._reservoir_binding.async_load()
+            if saved is not None:
+                device = saved.get("device") if isinstance(saved, dict) else None
+                if not isinstance(device, str) or not device.strip():
+                    return None
+                self._reservoir_uploader = device
+
+        reading = await self.client.async_get_reservoir(poll_time, self._reservoir_uploader)
+        if reading is None or self._reservoir_uploader is not None:
+            return reading
+        if self.hass.is_stopping:
+            return None
+
+        # Store handles certain write errors internally. Read back a new Store
+        # instance so an in-memory pending write cannot enable automatic selection.
+        binding = {"device": reading.uploader}
+        await self._reservoir_binding.async_save(binding)
+        if await reservoir_binding_store(self.hass, self.config_entry.entry_id).async_load() != binding:
+            return None
+        self._reservoir_uploader = reading.uploader
+        return reading

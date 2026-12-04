@@ -21,9 +21,46 @@ ENTRIES_V1 = "/api/v1/entries.json"
 ENTRIES_V3 = "/api/v3/entries"
 LAST_MODIFIED = "/api/v3/lastModified"
 HISTORY_V3 = f"{ENTRIES_V3}/history/"
+DEVICESTATUS_V1 = "/api/v1/devicestatus/"
+DEVICESTATUS_V3 = "/api/v3/devicestatus"
 TREATMENTS_V3 = "/api/v3/treatments"
 TREATMENTS_V1 = "/api/v1/treatments.json"
 PROPERTIES = "/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal"
+
+
+READING = "2026-01-08T12:00:00+00:00"
+CALENDAR = "calendar.parity_site_treatments"
+FORECAST = (("2026-01-08T12:15:02+00:00", 207), ("2026-01-08T12:30:02+00:00", 231))
+
+LEGACY_TREATMENTS = (
+    {
+        "_id": "carbs-1",
+        "created_at": "2026-01-08T12:20:00+00:00",
+        "eventType": "Carb Correction",
+        "carbs": 30,
+        "notes": "Lunch",
+        "enteredBy": "Fixture",
+    },
+    {
+        "_id": "insulin-1",
+        "created_at": "2026-01-08T12:25:00+00:00",
+        "eventType": "Correction Bolus",
+        "insulin": 0.5,
+        "duration": 10,
+    },
+    {
+        "_id": "insulin-zero",
+        "created_at": "2026-01-08T12:35:00+00:00",
+        "eventType": "Correction Bolus",
+        "insulin": 0,
+    },
+    {
+        "_id": "meal-next",
+        "created_at": "2026-01-08T18:00:00+00:00",
+        "eventType": "Meal Bolus",
+        "carbs": 45,
+    },
+)
 
 
 def _ms(value):
@@ -96,6 +133,83 @@ def _mock_v3_sgv(mocker, entries, *, deleted=()):
     mocker.get(re.compile(rf"^{re.escape(URL + ENTRIES_V3)}\?"), side_effect=search_response)
     mocker.get(re.compile(rf"^{re.escape(URL + HISTORY_V3)}\d+\?"), side_effect=history_response)
     mocker.get(f"{URL}{LAST_MODIFIED}", side_effect=last_modified_response)
+
+
+def _mock_site(
+    mocker, *, v3=False, v3_reading=READING, v3_glucose=153,
+    forecast=FORECAST, treatments=LEGACY_TREATMENTS, reservoir=(), reservoir_status=200,
+):
+    """Install responses at the HTTP boundary of HA's existing aiohttp fixture."""
+    mocker.clear_requests()
+    mocker.get(
+        f"{URL}/api/v1/status.json",
+        json={"version": "15.0.9", "settings": {"customTitle": "Parity Site", "units": "mg/dl"}},
+    )
+    bgnow = {"last": 153, "mills": _ms(READING)}
+    mocker.get(f"{URL}/api/v2/properties/bgnow", json={"bgnow": bgnow})
+    props = {
+        "bgnow": bgnow,
+        "delta": {"mgdl": 7},
+        "direction": {"value": "FortyFiveUp"},
+        "iob": {"iob": 1.35, "source": "fixture-pump"},
+        "cob": {"cob": 28.9, "source": "fixture-meal"},
+        "basal": {"current": {"totalbasal": 0.75}},
+    }
+    if forecast is not None:
+        props["ar2"] = {
+            "forecast": {"predicted": [{"mills": _ms(t), "mgdl": bg} for t, bg in forecast]}
+        }
+    mocker.get(f"{URL}{PROPERTIES}", json=props)
+    _mock_reservoir(mocker, v3, reservoir, reservoir_status)
+    if not v3:
+        mocker.get(f"{URL}{VERSION}", status=404)
+        # Public and stored-secret entries can read v2 properties despite raw denial.
+        _mock_v1_sgv(mocker, status=403)
+        mocker.get(
+            f"{URL}{TREATMENTS_V1}", params={"sort[0][0]": "duration", "sort[0][1]": "desc"}, json=[],
+        )
+        mocker.get(f"{URL}{TREATMENTS_V1}", json=list(treatments))
+        return
+
+    now = int(time())
+    mocker.get(
+        f"{URL}{VERSION}",
+        json={"status": 200, "result": {"version": "15.0.9", "apiVersion": "3.0.5"}},
+    )
+    mocker.get(f"{URL}{EXCHANGE}", json={"token": BEARER, "iat": now, "exp": now + 86400})
+    _mock_v3_sgv(mocker, ({
+        "identifier": "parity-sgv",
+        "type": "sgv",
+        "sgv": v3_glucose,
+        "date": _ms(v3_reading),
+        "direction": "FortyFiveUp",
+        "srvModified": _ms(v3_reading) + 1000,
+    },))
+    modern = []
+    for row in reversed(treatments[1:]):
+        treatment = dict(row)
+        treatment["identifier"] = treatment.pop("_id")
+        treatment["date"] = _ms(treatment.pop("created_at"))
+        modern.append(treatment)
+    mocker.get(
+        f"{URL}{TREATMENTS_V3}", params={"sort$desc": "duration"},
+        json={"status": 200, "result": [{"duration": 10}]},
+    )
+    age_query = re.compile(rf"^{re.escape(URL + TREATMENTS_V3)}\?(?:[^#]*&)?eventType(?:\$|%24)in=")
+    mocker.get(age_query, json={"status": 200, "result": []})
+    path = re.escape(URL + TREATMENTS_V3)
+    for field, results in (
+        ("date", modern),
+        ("created_at", [treatments[0]]),
+    ):
+        query = re.compile(rf"^{path}\?(?:[^#]*&)?{field}(?:\$|%24)gte=")
+        mocker.get(query, json={"status": 200, "result": results})
+
+
+def _mock_reservoir(mocker, v3, rows=(), status=200):
+    path = DEVICESTATUS_V3 if v3 else DEVICESTATUS_V1
+    payload = {"status": status, "result": list(rows)} if v3 else list(rows)
+    mocker.get(f"{URL}{path}", json=payload, status=status)
 
 
 async def _configure(hass):
