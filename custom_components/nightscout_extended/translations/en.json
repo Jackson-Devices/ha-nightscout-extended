@@ -92,6 +92,9 @@
       "insulin_age": {
         "name": "Insulin age"
       },
+      "cannula_age": {
+        "name": "Cannula age"
+      },
       "forecast_15": {
         "name": "Forecast in 15 minutes"
       },
