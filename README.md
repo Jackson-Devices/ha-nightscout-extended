@@ -100,21 +100,16 @@ New glucose readings leave the sensor event timestamp intact.
 
 ### Insulin remaining
 
-The **Insulin remaining** sensor shows the amount reported by AAPS for a Dana-i pump, in U.
-It accepts zero and fractional values. Its `source_time` is the AAPS-observed pump-contact time,
-shown in UTC. A reading is available for up to and including 60 minutes after contact.
+The **Insulin remaining** sensor shows the numeric reservoir amount in U for the pump selected by
+Nightscout. Enable the `pump` plugin on your site. Both legacy and v3 modes read the calculated
+`/api/v2/properties/pump` response with the same read permissions as other v2 properties.
+Nightscout pools pump records from its upload window and decides which is current using its pump clock
+rules and your site's `PUMP_URGENT_CLOCK` setting. A stale-clock warning can accompany a reported amount.
 
-Under **Configure**, you can enter the exact `device` label from your site's Nightscout device status
-as **Reservoir uploader**. The label identifies the uploader and can include the phone model.
-AAPS uploaders can share a label, so use a distinct source if you have multiple uploaders.
-If you leave the option blank, Home Assistant saves the first unambiguous uploader that supplies a
-valid reading. Reloading or restarting keeps that binding. An explicit choice takes precedence.
-The live `uploader` attribute shows the label and is excluded from Recorder attributes and diagnostics.
-
-This sensor uses `/api/v3/devicestatus` or the equivalent legacy `/api/v1/devicestatus/` read.
-Nightscout needs to permit device-status reads. A denied read, missing or stale contact, ambiguous
-uploader, or invalid or conflicting latest amount marks this sensor unavailable. Glucose and the
-treatments calendar continue to use their own reads.
+The sensor keeps zero and fractional values. Its `source_time` and `uploader` attributes use the clock
+and device that Nightscout exposes for the selected record. A disabled plugin, missing property,
+denied read, or missing numeric amount leaves the sensor unavailable. Text such as `50+ U` cannot supply
+an exact reading. The other sensor and calendar reads are independent.
 
 ## Treatments calendar
 

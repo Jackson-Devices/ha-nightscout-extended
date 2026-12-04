@@ -34,11 +34,6 @@ _TREATMENT_LIMIT = 1000
 _CALENDAR_PAGE_SIZE = 1000
 _CALENDAR_MAX_PAGES = 10
 _AGE_LEGACY_COUNTS = (100, 1000, 10000)
-_V1_DEVICESTATUS = "/api/v1/devicestatus/"
-_V3_DEVICESTATUS = "/api/v3/devicestatus"
-_RESERVOIR_MAX_AGE = timedelta(hours=1)
-_RESERVOIR_UPLOAD_SKEW = timedelta(minutes=1)
-_LEGACY_RESERVOIR_LIMIT = 1000
 _V3_VERSION = "/api/v3/version"
 _V3_ENTRIES = "/api/v3/entries"
 _V3_TREATMENTS = "/api/v3/treatments"
@@ -126,12 +121,11 @@ class Treatment:
 
 @dataclass(frozen=True)
 class ReservoirReading:
-    """An AAPS reservoir reading with its pump-contact time and exact uploader label."""
+    """The numeric amount and source metadata of Nightscout's selected pump."""
 
-    units: int | float
-    source_time: datetime
-    uploader: str = field(repr=False)
-
+    units: float
+    source_time: datetime | None
+    uploader: str | None
 
 @dataclass(frozen=True)
 class AgeMarker:
@@ -445,58 +439,6 @@ def _v3_result(payload: Any, path: str, kind: type) -> Any:
 
 def _source_id(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
-
-
-def _reservoir_timestamp(value: Any) -> datetime | None:
-    if not isinstance(value, str) or value[10:11] != "T":
-        return None
-    try:
-        contact = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return contact.astimezone(timezone.utc) if contact.tzinfo is not None else None
-    except (ValueError, OverflowError):
-        return None
-
-
-def _reservoir_upload_in_window(
-    row: dict[str, Any], field: str, earliest: datetime, latest: datetime,
-) -> bool:
-    raw = row.get(field)
-    uploaded = _ms_to_dt(raw) if field == "date" else _reservoir_timestamp(raw)
-    return uploaded is not None and earliest <= uploaded <= latest
-
-
-def select_reservoir(
-    rows: list[dict[str, Any]], now: datetime, uploader: str | None,
-) -> ReservoirReading | None:
-    """Find the newest qualifying AAPS pump contact from one exact uploader."""
-    earliest = now - _RESERVOIR_MAX_AGE
-    discovered: set[str | None] = set()
-    observations: dict[str, list[tuple[datetime, int | float | None]]] = {}
-    for row in rows:
-        device = _source_id(row.get("device"))
-        if row.get("isValid") is False or (uploader is not None and device != uploader):
-            continue
-        pump = _object(row.get("pump"))
-        status = _object(pump.get("status"))
-        if "reservoir" not in pump and "timestamp" not in status:
-            continue
-        discovered.add(device)
-        contact = _reservoir_timestamp(status.get("timestamp"))
-        if device is None or contact is None or not earliest <= contact <= now:
-            continue
-        raw = pump.get("reservoir")
-        amount = raw if type(raw) is int or (type(raw) is float and math.isfinite(raw)) else None
-        observations.setdefault(device, []).append((contact, amount if amount is not None and amount >= 0 else None))
-
-    if uploader is None and len(discovered) == 1:
-        uploader = next(iter(discovered))
-    if uploader is None or not (candidates := observations.get(uploader)):
-        return None
-    latest = max(contact for contact, _ in candidates)
-    amounts = {amount for contact, amount in candidates if contact == latest}
-    if len(amounts) != 1 or (amount := amounts.pop()) is None:
-        return None
-    return ReservoirReading(amount, latest, uploader)
 
 
 def _treatment_identity(row: dict[str, Any]) -> tuple[str, str] | None:
@@ -869,47 +811,20 @@ class NightscoutClient:
             return _project_treatments(rows, raw_amounts=True, on_issue=on_issue)
         return _merge_v3_treatments(rows, start, end, on_issue=on_issue)
 
-    async def async_get_reservoir(self, now: datetime, uploader: str | None) -> ReservoirReading | None:
-        """Read the AAPS upload window, then rank exclusively on pump contact time."""
-        # AAPS timestamps the upload after pump contact on the same clock.
-        # Allow one minute of upload clock skew without widening contact freshness.
-        earliest = now - _RESERVOIR_MAX_AGE
-        latest = now + _RESERVOIR_UPLOAD_SKEW
-        start, end = _v3_iso(earliest), _v3_iso(latest)
-        if self._use_v3:
-            rows = []
-            for field in ("date", "created_at"):
-                seen: set[str] = set()
-                # Nightscout 15.0.6 overwrites repeated predicates for a field.
-                # Keep the lower bound on the server and enforce both bounds locally.
-                query = {
-                    f"{field}$gte": start,
-                    "sort$desc": field,
-                    # The projector on that release only keeps literal top-level names.
-                    "fields": "identifier,device,pump,isValid,date,created_at",
-                }
-                async for page in self._v3_pages(_V3_DEVICESTATUS, query, _V3_PAGE_SIZE):
-                    ids = {_source_id(row.get("identifier")) for row in page}
-                    if None in ids or (page and not ids.difference(seen)):
-                        raise NightscoutConnectionError("Non-progressing v3 device-status range")
-                    seen.update(identifier for identifier in ids if identifier is not None)
-                    rows.extend(row for row in page if _reservoir_upload_in_window(row, field, earliest, latest))
-        else:
-            rows = await self._get(
-                _V1_DEVICESTATUS,
-                {
-                    "find[created_at][$gte]": start,
-                    "find[created_at][$lte]": end,
-                    "count": str(_LEGACY_RESERVOIR_LIMIT),
-                },
-            )
-            if (
-                not isinstance(rows, list) or len(rows) >= _LEGACY_RESERVOIR_LIMIT
-                or any(not isinstance(row, dict) for row in rows)
-            ):
-                raise NightscoutConnectionError("Incomplete legacy device-status range")
-            rows = [row for row in rows if _reservoir_upload_in_window(row, "created_at", earliest, latest)]
-        return select_reservoir(rows, now, uploader)
+    async def async_get_reservoir(self) -> ReservoirReading | None:
+        """Read Nightscout's native pump selection in either API mode."""
+        properties = await self._get("/api/v2/properties/pump")
+        if not isinstance(properties, dict):
+            raise NightscoutConnectionError("Unexpected pump properties response")
+        selected = _object(properties.get("pump"))
+        raw = _object(selected.get("pump")).get("reservoir")
+        if type(raw) is not int and (type(raw) is not float or not math.isfinite(raw)):
+            return None
+
+        # Native clockMills already reflects the pump.clock and upload-time
+        # fallback used to choose this row.
+        source_time = _ms_to_dt(selected.get("clockMills"))
+        return ReservoirReading(raw, source_time, _source_id(selected.get("device")))
 
     async def _async_get_treatment_rows(self, start: datetime, end: datetime, limit: int) -> Any:
         return await self._get(

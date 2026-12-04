@@ -214,7 +214,12 @@ def _reservoir_attributes(data: NightscoutData) -> dict[str, Any]:
     reading = data.reservoir
     if reading is None:
         return {}
-    return {"source_time": reading.source_time.isoformat(), "uploader": reading.uploader}
+    attrs = {}
+    if reading.source_time is not None:
+        attrs["source_time"] = reading.source_time.isoformat()
+    if reading.uploader is not None:
+        attrs["uploader"] = reading.uploader
+    return attrs
 
 
 _RESERVOIR_SENSOR = NightscoutSensorDescription(

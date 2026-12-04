@@ -21,8 +21,7 @@ ENTRIES_V1 = "/api/v1/entries.json"
 ENTRIES_V3 = "/api/v3/entries"
 LAST_MODIFIED = "/api/v3/lastModified"
 HISTORY_V3 = f"{ENTRIES_V3}/history/"
-DEVICESTATUS_V1 = "/api/v1/devicestatus/"
-DEVICESTATUS_V3 = "/api/v3/devicestatus"
+PUMP_PROPERTY = "/api/v2/properties/pump"
 TREATMENTS_V3 = "/api/v3/treatments"
 TREATMENTS_V1 = "/api/v1/treatments.json"
 PROPERTIES = "/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal"
@@ -137,13 +136,15 @@ def _mock_v3_sgv(mocker, entries, *, deleted=()):
 
 def _mock_site(
     mocker, *, v3=False, v3_reading=READING, v3_glucose=153,
-    forecast=FORECAST, treatments=LEGACY_TREATMENTS, reservoir=(), reservoir_status=200,
+    forecast=FORECAST, treatments=LEGACY_TREATMENTS, pump_enabled=False, pump_property=None, pump_status=200,
 ):
     """Install responses at the HTTP boundary of HA's existing aiohttp fixture."""
     mocker.clear_requests()
     mocker.get(
         f"{URL}/api/v1/status.json",
-        json={"version": "15.0.9", "settings": {"customTitle": "Parity Site", "units": "mg/dl"}},
+        json={"version": "15.0.9", "settings": {
+            "customTitle": "Parity Site", "units": "mg/dl", "enable": ["pump"] if pump_enabled else [],
+        }},
     )
     bgnow = {"last": 153, "mills": _ms(READING)}
     mocker.get(f"{URL}/api/v2/properties/bgnow", json={"bgnow": bgnow})
@@ -160,7 +161,9 @@ def _mock_site(
             "forecast": {"predicted": [{"mills": _ms(t), "mgdl": bg} for t, bg in forecast]}
         }
     mocker.get(f"{URL}{PROPERTIES}", json=props)
-    _mock_reservoir(mocker, v3, reservoir, reservoir_status)
+    if pump_enabled:
+        payload = {"pump": pump_property} if pump_property is not None else {}
+        mocker.get(f"{URL}{PUMP_PROPERTY}", json=payload, status=pump_status)
     if not v3:
         mocker.get(f"{URL}{VERSION}", status=404)
         # Public and stored-secret entries can read v2 properties despite raw denial.
@@ -204,12 +207,6 @@ def _mock_site(
     ):
         query = re.compile(rf"^{path}\?(?:[^#]*&)?{field}(?:\$|%24)(?:gte|lt|lte)=")
         mocker.get(query, json={"status": 200, "result": results})
-
-
-def _mock_reservoir(mocker, v3, rows=(), status=200):
-    path = DEVICESTATUS_V3 if v3 else DEVICESTATUS_V1
-    payload = {"status": status, "result": list(rows)} if v3 else list(rows)
-    mocker.get(f"{URL}{path}", json=payload, status=status)
 
 
 async def _configure(hass):

@@ -13,10 +13,9 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_API_KEY, CONF_URL
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_RESERVOIR_UPLOADER
 from .coordinator import NightscoutConfigEntry
 
-TO_REDACT = {CONF_API_KEY, CONF_URL, CONF_RESERVOIR_UPLOADER, "customTitle", "baseURL"}
+TO_REDACT = {CONF_API_KEY, CONF_URL, "reservoir_uploader", "customTitle", "baseURL"}
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: NightscoutConfigEntry) -> dict[str, Any]:

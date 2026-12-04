@@ -33,7 +33,6 @@ from .coordinator import (
     NightscoutCoordinator,
     async_clear_status_issues,
     async_initial_status_units,
-    reservoir_binding_store,
 )
 from .sgv_history import DEFAULT_HISTORY_DAYS, SGVHistory
 from .sgv_source import NightscoutSGVSource
@@ -176,8 +175,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: NightscoutConfigEntry) 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: NightscoutConfigEntry) -> None:
-    """Remove the private SGV cache and reservoir binding for the config entry."""
+    """Remove the private SGV cache for the config entry."""
     source = NightscoutSGVSource(_create_client(hass, entry))
     await _create_history(hass, entry, source).async_remove()
-    await reservoir_binding_store(hass, entry.entry_id).async_remove()
     async_clear_status_issues(hass, entry.entry_id)

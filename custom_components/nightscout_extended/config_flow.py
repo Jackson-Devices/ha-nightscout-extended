@@ -30,7 +30,6 @@ from .api import (
     NightscoutStatusError,
 )
 from .const import (
-    CONF_RESERVOIR_UPLOADER,
     ALARM_THRESHOLD_OPTIONS,
     CONF_API_VERSION,
     CONF_SCAN_INTERVAL,
@@ -149,11 +148,7 @@ class NightscoutExtendedOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             options = dict(current_options)
-            uploader = user_input.get(CONF_RESERVOIR_UPLOADER)
-            if uploader and uploader.strip():
-                options[CONF_RESERVOIR_UPLOADER] = uploader
-            else:
-                options.pop(CONF_RESERVOIR_UPLOADER, None)
+            options.pop("reservoir_uploader", None)
             options[CONF_SCAN_INTERVAL] = int(user_input[CONF_SCAN_INTERVAL])
             options[CONF_API_VERSION] = user_input.get(CONF_API_VERSION, current_options.get(CONF_API_VERSION, "auto"))
             days = float(user_input.get(CONF_SGV_HISTORY_DAYS, current_options.get(CONF_SGV_HISTORY_DAYS, DEFAULT_HISTORY_DAYS)))
@@ -181,10 +176,6 @@ class NightscoutExtendedOptionsFlow(OptionsFlow):
 
         values = current_options if user_input is None else user_input
         fields = {
-            vol.Optional(
-                CONF_RESERVOIR_UPLOADER,
-                description={"suggested_value": values.get(CONF_RESERVOIR_UPLOADER, "")},
-            ): TextSelector(),
             vol.Required(
                 CONF_SCAN_INTERVAL,
                 default=values.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),

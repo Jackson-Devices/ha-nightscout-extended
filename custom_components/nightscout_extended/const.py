@@ -6,7 +6,6 @@ CONF_USE_API_SECRET = "use_api_secret"
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_API_VERSION = "api_version"
 CONF_SGV_HISTORY_DAYS = "sgv_history_days"
-CONF_RESERVOIR_UPLOADER = "reservoir_uploader"
 SERVICE_GET_GLUCOSE_HISTORY = "get_glucose_history"
 
 # The order is also the order in which Nightscout validates raw mg/dL thresholds.
