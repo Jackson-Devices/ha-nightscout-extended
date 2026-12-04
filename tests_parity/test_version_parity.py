@@ -9,19 +9,21 @@ import re
 import pytest
 from homeassistant.const import CONF_API_KEY, CONF_URL, STATE_UNKNOWN, UnitOfBloodGlucoseConcentration
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util.unit_conversion import BloodGlucoseConcentrationConverter
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.nightscout_extended.api import NightscoutClient
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
-from .conftest import BASE_URL
+from .conftest import BASE_URL, note_wire_evidence
 from .stock_contract import StockContract
 from .version_stock import (
     DEBUG_PERMISSION, EPOCH, PROPERTIES, READABLE, STOCK_VERSION, StockReads, alternate_seed_rows,
     await_stock, instant, iso, millis, named_read_subject, read_subject, request, require, seeded_collections,
     synthetic_data,
 )
+from .wire_trace import HAReadEvidence
 
 LEGACY_COLLECTIONS = {
     "entries": "entries/sgv.json", "treatments": "treatments.json",
@@ -266,15 +268,11 @@ def test_same_seed_and_read_scope_agree_on_stock_measurements(stock, stock_versi
 
 
 @asynccontextmanager
-async def _integration(hass, reader, monkeypatch):
-    requests = []
-    original_get = NightscoutClient._get
-
-    async def _observed_get(client, path, query=None, **options):
-        requests.append(path)
-        return await original_get(client, path, query, **options)
-
-    monkeypatch.setattr(NightscoutClient, "_get", _observed_get)
+async def _integration(hass, reader, contract):
+    evidence = HAReadEvidence(contract, reader.access)
+    session = async_get_clientsession(hass)
+    trace = evidence.trace_config(BASE_URL)
+    session.trace_configs.append(trace)
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=BASE_URL, title="Version Parity",
         data={CONF_URL: BASE_URL, CONF_API_KEY: reader.access,
@@ -295,11 +293,16 @@ async def _integration(hass, reader, monkeypatch):
             registry.async_update_entity(basal.entity_id, disabled_by=None)
             require(await hass.config_entries.async_reload(entry.entry_id), "basal opt-in reload failed")
             await hass.async_block_till_done()
-        yield entry, entities, requests
+        yield entry, entities, evidence.routes
     finally:
-        if entry.state.name == "LOADED":
-            require(await hass.config_entries.async_unload(entry.entry_id), "stock HA entry could not unload")
-            await hass.async_block_till_done()
+        try:
+            if entry.state.name == "LOADED":
+                require(await hass.config_entries.async_unload(entry.entry_id), "stock HA entry could not unload")
+                await hass.async_block_till_done()
+        finally:
+            session.trace_configs.remove(trace)
+            note_wire_evidence("legacy", sorted(evidence.routes), sorted(evidence.schema_differences))
+            require(not evidence.failures, f"legacy HA wire violations: {sorted(evidence.failures)}")
 
 
 def _state(hass, entities, key):
@@ -326,13 +329,13 @@ def _storage_fence(wire, reader):
 
 
 async def test_implemented_legacy_integration_matches_independent_stock_reads(
-    hass, stock, stock_versions, stock_wire, monkeypatch, record_property,
+    hass, stock, stock_versions, stock_wire, record_property,
 ):
     contract, name, anchor, _, _ = stock_versions
     wire, statuses, collections, _, props = stock_wire
     reader = await hass.async_add_executor_job(read_subject, stock, name, contract)
     before = await hass.async_add_executor_job(_storage_fence, wire, reader)
-    async with _integration(hass, reader, monkeypatch) as (entry, entities, observed):
+    async with _integration(hass, reader, contract) as (entry, entities, observed):
         actual = {key: _state(hass, entities, key) for key in SENSOR_KEYS}
         data = entry.runtime_data.data
         settings = statuses[1]["settings"]
@@ -415,9 +418,12 @@ async def test_implemented_legacy_integration_matches_independent_stock_reads(
             assert state["summary"] == summary
             assert state["description"] == f"{doc['notes']}\nEntered by {doc['enteredBy']}"
 
-        assert {"/api/v1/status.json", "/api/v2/properties/bgnow", PROPERTIES,
-                "/api/v1/treatments.json"} <= set(observed)
-        assert not any(path.startswith("/api/v3/") for path in observed), "expected a legacy read"
+        auth = "subject_digest" if entry.data[CONF_USE_API_SECRET] else "subject_query"
+        passed_routes = {route for route, status, transport, evidence in observed
+                         if status == 200 and transport == auth and evidence != "rejected"}
+        assert {"v1.status", "v2.bgnow", "v2.properties", "v1.treatments"} <= passed_routes
+        assert {transport for _, _, transport, _ in observed} == {auth}
+        assert not any(route.startswith("v3.") for route, _, _, _ in observed), "expected a legacy read"
         require(entry.runtime_data.client.uses_api_secret is entry.data[CONF_USE_API_SECRET],
                 "legacy HA authentication changed from the selected mode")
         record_property("legacy_api", "observed v1 status/treatments and v2 properties")
@@ -428,12 +434,12 @@ async def test_implemented_legacy_integration_matches_independent_stock_reads(
 
 
 async def test_candidate_legacy_and_v3_match_same_stock_seed(
-    hass, stock, stock_versions, stock_wire, record_property, tmp_path,
+    hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path,
 ):
     # Keep the candidate readers in this module's existing stock fixture lifetime.
     from .test_candidate_modes import compare_candidate_modes
 
-    await compare_candidate_modes(hass, stock, stock_versions, stock_wire, record_property, tmp_path)
+    await compare_candidate_modes(hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path)
 
 
 @pytest.fixture(params=("stale", "missing"))
@@ -448,7 +454,7 @@ def alternate_stock_reading(request, stock, stock_versions):
 
 
 async def test_stock_original_time_distinguishes_stale_from_missing(
-    hass, alternate_stock_reading, stock_reads, monkeypatch,
+    hass, alternate_stock_reading, stock_reads,
 ):
     mode, reader, seed = alternate_stock_reading
     wire = stock_reads
@@ -460,7 +466,7 @@ async def test_stock_original_time_distinguishes_stale_from_missing(
         rows = _seed_rows(body, {seed["_id"]}, api)
         assert (rows[seed["_id"]]["date"], rows[seed["_id"]]["sgv"]) == (seed["date"], seed["sgv"])
 
-    async with _integration(hass, reader, monkeypatch) as (entry, entities, _):
+    async with _integration(hass, reader, wire.contract) as (entry, entities, _):
         current = props.get("bgnow") or {}
         data = entry.runtime_data.data
         glucose = _state(hass, entities, "glucose")
@@ -522,7 +528,7 @@ def stock_without_seeded_profile(stock, stock_versions, stock_wire):
 
 
 async def test_basal_under_missing_seeded_profile_follows_stock(
-    hass, stock_without_seeded_profile, stock_reads, monkeypatch,
+    hass, stock_without_seeded_profile, stock_reads,
 ):
     reader, removed_id = stock_without_seeded_profile
     wire = stock_reads
@@ -537,5 +543,5 @@ async def test_basal_under_missing_seeded_profile_follows_stock(
 
     props = await hass.async_add_executor_job(lambda: wire.exchange(PROPERTIES, subject=reader))
     basal = ((props.get("basal") or {}).get("current") or {}).get("totalbasal")
-    async with _integration(hass, reader, monkeypatch) as (entry, entities, _):
+    async with _integration(hass, reader, wire.contract) as (entry, entities, _):
         _assert_basal_matches_stock(entry.runtime_data.data, _state(hass, entities, "basal"), basal)

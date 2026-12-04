@@ -18,8 +18,10 @@ import sys
 from homeassistant.const import UnitOfBloodGlucoseConcentration
 from homeassistant.util.unit_conversion import BloodGlucoseConcentrationConverter
 
-from .candidate_probe import DOMAIN, V3_PROTECTED
+from .candidate_probe import DOMAIN
+from .conftest import note_wire_evidence
 from .version_stock import DEBUG_PERMISSION, EPOCH, READABLE, instant, read_subject, request, require
+from .wire_trace import V3_PROTECTED
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = Path("custom_components") / DOMAIN
@@ -65,6 +67,8 @@ def _supports_v3(root):
 def _checkout():
     """The product under test is the checked-out code. It is never swapped for another branch's code."""
     if not _supports_v3(ROOT):
+        if os.environ.get("PARITY_REQUIRE_V3") == "1" and os.environ.get("PARITY_SUBJECT") != "legacy":
+            pytest.fail("required v3 candidate client is missing")
         pytest.skip("not applicable: the product under test has no v3 client")
     root = ROOT
     require(Path(_git(root, "rev-parse", "--show-toplevel")).resolve() == root.resolve(),
@@ -104,12 +108,24 @@ def _calendar_fields(row):
     }
 
 
-def _treatment_fields(identity, row):
+def _treatment_fields(api, identity, row):
+    # The private probe records the coordinator's amounts. The sensor and calendar
+    # comparisons below independently require a zero dose to behave like absence.
+    amounts = {}
+    for field in ("carbs", "insulin"):
+        value = row.get(field)
+        if api == 3 and value == "0":
+            # The v3 wire check retains the stored string. The HA projection is numeric.
+            amounts[field] = 0.0
+        elif type(value) in (int, float) and (api == 3 or value != 0):
+            amounts[field] = value
+        else:
+            amounts[field] = None
+    duration = row.get("duration")
     return {
         "id": identity, "time": instant(row["created_at"]).isoformat(), "event_type": row["eventType"],
         "notes": row["notes"], "entered_by": row["enteredBy"],
-        **{field: row.get(field) if type(row.get(field)) in (int, float) else None
-           for field in ("carbs", "insulin", "duration")},
+        **amounts, "duration": duration if type(duration) in (int, float) else None,
     }
 
 
@@ -175,7 +191,7 @@ def _expected(api, anchor, wire_fixture, calendar_range, history_range):
     return {
         "raw_current": {"sgv": current["sgv"], "time": current_time},
         "states": states,
-        "treatments": [_treatment_fields(identity, row) for identity, row in treatments.items()
+        "treatments": [_treatment_fields(api, identity, row) for identity, row in treatments.items()
                        if anchor - timedelta(hours=48) <= instant(row["created_at"]) < anchor + timedelta(days=62)],
         "calendar": calendar,
         "history": {
@@ -202,10 +218,11 @@ def _allowed_text(expected):
     return sorted(set(strings(expected)) | {"unknown", "unavailable", "partial"})
 
 
-def _child(directory, root, mode, subject, anchor, expected, calendar_range, history_range, treatment_ids):
+def _child(directory, root, mode, subject, anchor, expected, calendar_range, history_range, treatment_ids, native_lib):
     directory.mkdir()
     payload = {
-        "mode": mode, "product_root": str(root), "subject": subject, "clock": anchor.isoformat(),
+        "mode": mode, "product_root": str(root), "stock_lib": str(native_lib),
+        "subject": subject, "clock": anchor.isoformat(),
         "calendar_range": [time.isoformat() for time in calendar_range],
         "history_range": [time.isoformat() for time in history_range],
         "calendar_times": [row["start"] for row in expected["calendar"]],
@@ -237,10 +254,11 @@ def _route_differences(mode, result):
         expected_auth.update(dict.fromkeys(V3_PROTECTED, "bearer"))
     else:
         expected_auth.update(dict.fromkeys(LEGACY, "subject_digest"))
-    records = {tuple(row) for row in result.get("routes", [])}
-    missing = {(route, 200, auth) for route, auth in expected_auth.items()} - records
-    unexpected = {(route, status, auth) for route, status, auth in records if expected_auth.get(route) != auth}
-    differences = []
+    checked = {(route, status, auth) for route, status, auth, evidence in result.get("routes", [])
+               if evidence != "rejected"}
+    missing = {(route, 200, auth) for route, auth in expected_auth.items()} - checked
+    unexpected = {(route, status, auth) for route, status, auth in checked if expected_auth.get(route) != auth}
+    differences = [f"{route}: {reason}" for route, reason in result.get("wire_failures", [])]
     if missing:
         differences.append(f"missing successful expected routes {sorted(missing)}")
     if unexpected:
@@ -302,7 +320,7 @@ def _fence(reader):
     return tracked
 
 
-async def compare_candidate_modes(hass, stock, stock_versions, stock_wire, record_property, tmp_path):
+async def compare_candidate_modes(hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path):
     """Run both children in the same fixture lifetime and compare each with its own stock wire."""
     contract, name, anchor, docs, _ = stock_versions
     root, sha = await hass.async_add_executor_job(_checkout)
@@ -324,11 +342,12 @@ async def compare_candidate_modes(hass, stock, stock_versions, stock_wire, recor
         try:
             result = await hass.async_add_executor_job(
                 _child, tmp_path / mode, root, mode, reader.access, anchor, expected,
-                calendar_range, history_range, treatment_ids,
+                calendar_range, history_range, treatment_ids, native_lib,
             )
         except AssertionError as exc:
             failures.append(str(exc))
             continue
+        note_wire_evidence(f"candidate {mode}", result.get("routes", []), result.get("schema_differences", []))
         record_property(f"candidate_{mode}_routes", json.dumps(result.get("routes", [])))
         differences = _route_differences(mode, result)
         if result.get("pytest_exit") != 0 or result.get("phase") != "complete":
@@ -341,8 +360,8 @@ async def compare_candidate_modes(hass, stock, stock_versions, stock_wire, recor
             sources_by_mode[mode] = sources
             record_property(f"candidate_{mode}_loaded_sources", json.dumps(sources, sort_keys=True))
             known = COMMON | LEGACY | NEGOTIATION | V3_PROTECTED
-            successful_routes[mode] = sorted({route for route, status, _ in result["routes"]
-                                              if status == 200 and route in known})
+            successful_routes[mode] = sorted({route for route, status, _, evidence in result["routes"]
+                                              if status == 200 and evidence != "rejected" and route in known})
             observation = _indexed(result["observation"])
             observed[mode] = observation
             differences.extend(_compare(_indexed(expected), observation, "observation"))

@@ -201,6 +201,15 @@ def pytest_sessionfinish(session, exitstatus):
     }, default=str, ensure_ascii=False, indent=1))
 
 
+def note_wire_evidence(mode: str, routes: list, schema_differences: list) -> None:
+    """Record only safe route labels, status, authentication mode and schema diagnostics."""
+    entry = _entry(_ACTIVE["nodeid"])
+    entry.setdefault("wire", {})[mode] = {
+        "routes": routes,
+        "schema_differences": schema_differences,
+    }
+
+
 def note_exception(exception_id: str, item: dict) -> None:
     """Record that the current test accepted a difference from Nightscout under an approved exception."""
     _entry(_ACTIVE["nodeid"])["exceptions"].append({"id": exception_id, **item})

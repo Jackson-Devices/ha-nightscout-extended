@@ -1,32 +1,41 @@
 """Runs the integration inside Home Assistant's test harness against a fake Nightscout."""
 
+from datetime import datetime
 import json
 from pathlib import Path
 
 import pytest
 from homeassistant import config_entries
-from homeassistant.const import CONF_API_KEY, CONF_URL
+from homeassistant.const import CONF_API_KEY, CONF_URL, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
+from custom_components.nightscout_extended.api import NightscoutClient, NightscoutConnectionError
+from custom_components.nightscout_extended.calendar import NightscoutTreatmentsCalendar
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
 URL = "https://ns.example.com"
 TREATMENTS = json.loads((Path(__file__).parent.parent / "tests" / "fixtures" / "treatments.json").read_text())
 PROPS = json.loads((Path(__file__).parent.parent / "tests" / "fixtures" / "properties.json").read_text())
-STATUS = {"version": "15.0.9", "settings": {"units": "mg/dl", "customTitle": "Example NS"}}
+STATUS = {"version": "15.0.9", "settings": {
+    "units": "mg/dl", "customTitle": "Example NS",
+    "thresholds": {"bgLow": 55, "bgTargetBottom": 80, "bgTargetTop": 180, "bgHigh": 260},
+}}
 
 
 def _mock(aioclient_mock: AiohttpClientMocker, status=STATUS, ok=True, properties=PROPS):
     code = 200 if ok else 401
     aioclient_mock.get(f"{URL}/api/v1/status.json", json=status if ok else {}, status=code)
     aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json=properties if ok else {}, status=code)
+    aioclient_mock.get(f"{URL}/api/v1/devicestatus/", json=[], status=code)
     aioclient_mock.get(
         f"{URL}/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal", json=properties if ok else {}, status=code
     )
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=TREATMENTS if ok else [], status=code)
+    aioclient_mock.get(f"{URL}/api/v1/entries.json", json=[], status=code)
+    aioclient_mock.get(f"{URL}/api/v3/version", json={}, status=404)
 
 
 async def test_config_flow_creates_entry(hass: HomeAssistant, aioclient_mock):
@@ -51,7 +60,7 @@ async def test_config_flow_bad_auth(hass: HomeAssistant, aioclient_mock):
 
 @pytest.mark.parametrize(("units", "glucose", "unit"), [("mg/dl", "155", "mg/dL"), ("mmol", "8.6", "mmol/L")])
 async def test_sensors(hass: HomeAssistant, aioclient_mock, units, glucose, unit):
-    _mock(aioclient_mock, status={"version": "15.0.9", "settings": {"units": units}})
+    _mock(aioclient_mock, status={**STATUS, "settings": {**STATUS["settings"], "units": units}})
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=URL, title="NS",
         data={CONF_URL: URL, CONF_API_KEY: "readable-abc", CONF_USE_API_SECRET: False},
@@ -89,18 +98,30 @@ async def test_diagnostics_have_no_credentials_url_or_health_values(hass: HomeAs
         assert leaked not in diag, leaked
 
 
-async def _setup(hass, aioclient_mock):
-    _mock(aioclient_mock)
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=URL, title="NS",
-        data={CONF_URL: URL, CONF_API_KEY: "readable-abc", CONF_USE_API_SECRET: False},
-    )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    return entry
+@pytest.fixture
+def calendar_v1_window(monkeypatch):
+    """Apply the stock query and sort to this module's fixed HTTP response fixture."""
+    fetch = NightscoutClient._async_get_treatment_rows
+
+    async def bounded_rows(client, start, end, limit):
+        response = await fetch(client, start, end, limit)
+        matches = []
+        for item in response:
+            if not isinstance(item, dict):
+                continue
+            try:
+                stamp = datetime.fromisoformat(item.get("created_at", ""))
+            except ValueError:
+                continue
+            if start <= stamp <= end:
+                matches.append((stamp, item))
+        matches.sort(key=lambda item: item[0], reverse=True)
+        return [item for _, item in matches[:limit]]
+
+    monkeypatch.setattr(NightscoutClient, "_async_get_treatment_rows", bounded_rows)
 
 
+@pytest.mark.usefixtures("calendar_v1_window")
 async def test_last_treatment_sensors_and_calendar(hass: HomeAssistant, aioclient_mock, freezer):
     freezer.move_to("2026-01-01T17:00:00+00:00")
     await _setup(hass, aioclient_mock)
@@ -126,6 +147,35 @@ async def test_last_treatment_sensors_and_calendar(hass: HomeAssistant, aioclien
     ]
 
 
+@pytest.mark.usefixtures("calendar_v1_window")
+async def test_treatment_poll_failure_clears_live_calendar_without_blocking_range_reads(
+    hass: HomeAssistant, aioclient_mock, freezer, monkeypatch,
+):
+    freezer.move_to("2026-01-01T17:00:00+00:00")
+    entry = await _setup(hass, aioclient_mock)
+    coordinator = entry.runtime_data
+    calendar = NightscoutTreatmentsCalendar(coordinator)
+    calendar_id = "calendar.ns_treatments"
+    assert hass.states.get(calendar_id).attributes["message"].startswith("Planned meal: Dinner")
+
+    async def treatment_poll_failed(*_args, **_kwargs):
+        raise NightscoutConnectionError("Synthetic treatment poll failure")
+
+    monkeypatch.setattr(coordinator.client, "async_get_treatments", treatment_poll_failed)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.ns_glucose").state == "155"
+    assert hass.states.get(calendar_id).state == STATE_UNAVAILABLE
+    assert calendar.event is None
+    events = await calendar.async_get_events(
+        hass, datetime.fromisoformat("2026-01-01T17:00:00+00:00"),
+        datetime.fromisoformat("2026-01-02T00:00:00+00:00"),
+    )
+    assert any(event.summary.startswith("Planned meal: Dinner") for event in events)
+
+
+@pytest.mark.usefixtures("calendar_v1_window")
 @pytest.mark.parametrize("expected_lingering_timers", [True])  # the calendar trigger's own 15-min refresh
 async def test_calendar_trigger_fires_before_planned_meal(hass: HomeAssistant, aioclient_mock, freezer):
     from homeassistant.setup import async_setup_component
@@ -172,25 +222,25 @@ async def _setup(hass: HomeAssistant, aioclient_mock, status=STATUS, properties=
 async def test_glucose_sensor_exposes_site_thresholds(hass: HomeAssistant, aioclient_mock):
     status = {"version": "15.0.9", "settings": {
         "units": "mg/dl",
-        "thresholds": {"bgHigh": 250, "bgTargetTop": 170, "bgTargetBottom": 75, "bgLow": "bad"},
+        "thresholds": {"bgHigh": 250, "bgTargetTop": 170, "bgTargetBottom": 75, "bgLow": 52},
     }}
     await _setup(hass, aioclient_mock, status)
     attrs = hass.states.get("sensor.ns_glucose").attributes
-    # bgLow is unusable, so Nightscout's default fills that one in.
-    assert attrs["thresholds_mgdl"] == {"urgent_low": 55.0, "low": 75.0, "high": 170.0, "urgent_high": 250.0}
+    assert attrs["thresholds_mgdl"] == {"urgent_low": 52.0, "low": 75.0, "high": 170.0, "urgent_high": 250.0}
     assert attrs["direction"] == "FortyFiveUp"  # existing attributes are kept
 
 
-async def test_glucose_thresholds_default_when_status_has_none(hass: HomeAssistant, aioclient_mock):
-    await _setup(hass, aioclient_mock)
-    assert hass.states.get("sensor.ns_glucose").attributes["thresholds_mgdl"] == {
-        "urgent_low": 55.0, "low": 80.0, "high": 180.0, "urgent_high": 260.0
-    }
+async def test_glucose_omits_thresholds_when_status_has_none(hass: HomeAssistant, aioclient_mock):
+    await _setup(hass, aioclient_mock, {"settings": {"units": "mg/dl"}})
+    attrs = hass.states.get("sensor.ns_glucose").attributes
+    assert "thresholds_mgdl" not in attrs
+    assert attrs["thresholds_status"] == "thresholds_invalid"
 
 
 async def test_glucose_sensors_expose_canonical_mgdl_and_source_time(
-    hass: HomeAssistant, aioclient_mock
+    hass: HomeAssistant, aioclient_mock, freezer
 ):
+    freezer.move_to("2026-01-01T13:05:00+00:00")
     properties = json.loads(json.dumps(PROPS))
     properties["bgnow"]["mean"] = 180
     properties["bgnow"]["last"] = 180

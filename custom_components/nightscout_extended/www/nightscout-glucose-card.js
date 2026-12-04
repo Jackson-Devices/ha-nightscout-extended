@@ -27,8 +27,8 @@ const KEYS = {
 };
 
 const ARROWS = {
-  double_up: "⇈", single_up: "↑", forty_five_up: "↗", flat: "→",
-  forty_five_down: "↘", single_down: "↓", double_down: "⇊",
+  triple_up: "⤊", double_up: "⇈", single_up: "↑", forty_five_up: "↗", flat: "→",
+  forty_five_down: "↘", single_down: "↓", double_down: "⇊", triple_down: "⤋",
 };
 
 const DAY = {
@@ -85,11 +85,15 @@ const DEFAULT_CONFIG = {
 const CHART_LO = 40;   // mg/dL at the bottom of the chart
 const CHART_HI = 300;  // mg/dL at the top
 const FORECAST_AHEAD_MIN = 30;
+const HISTORY_ACTION = "get_glucose_history";
+const HISTORY_LABELS = { partial: "History partial", unavailable: "History unavailable", cached: "History cached" };
+
 
 /** Exposed for tests; pure functions with no DOM or hass access. */
 export const logic = {
   classify(value, ageMin, staleMin, t, thresholdDivisor = 1) {
     if (!Number.isFinite(value) || !Number.isFinite(ageMin) || ageMin > staleMin) return "stale";
+    if (!t) return "unknown";
     if (value < t.urgent_low / thresholdDivisor) return "urgent_low";
     if (value < t.low / thresholdDivisor) return "low";
     if (value <= t.high / thresholdDivisor) return "in_range";
@@ -249,6 +253,38 @@ function glucoseTimeMs(glucose, last) {
   return last ? new Date(last.state).getTime() : NaN;
 }
 
+function historyState(entity = null, connection = null) {
+  return {
+    entity, connection, mode: null, key: null, t: 0, busy: false, offline: false,
+    pts: [], missing: [], status: null, asOf: null,
+  };
+}
+
+function sourceHistory(data, start, end) {
+  if (data?.unit !== "mg/dL" || !["complete", "partial", "unavailable"].includes(data.status) ||
+      !Array.isArray(data.readings) || !Array.isArray(data.missing_ranges)) {
+    throw new Error("Invalid Nightscout history response");
+  }
+  const byID = new Map();
+  for (const row of data.readings) {
+    if (typeof row?.id !== "string" || !row.id || !Number.isSafeInteger(row.date) ||
+        row.date < start || row.date >= end || !Number.isFinite(row.sgv)) {
+      throw new Error("Invalid Nightscout history reading");
+    }
+    byID.set(row.id, row);
+  }
+  const readings = [...byID.values()].sort((a, b) => a.date - b.date || (a.id < b.id ? -1 : 1));
+  const missing = data.missing_ranges.map((range) => {
+    if (!Number.isSafeInteger(range?.start) || !Number.isSafeInteger(range?.end) ||
+        range.start < start || range.end > end || range.start >= range.end || data.status === "complete") {
+      throw new Error("Invalid Nightscout history coverage");
+    }
+    return [range.start, range.end];
+  });
+  const asOf = typeof data.as_of === "string" && Number.isFinite(Date.parse(data.as_of)) ? data.as_of : null;
+  return { pts: readings.map(({ date, sgv }) => [date, sgv >= 39 ? sgv : NaN]), missing, status: data.status, asOf };
+}
+
 class NightscoutGlucoseCard extends HTMLElement {
   static getStubConfig() {
     return {};
@@ -348,9 +384,15 @@ class NightscoutGlucoseCard extends HTMLElement {
       }
       if (problems.length) throw new Error(`colour_mode ${cfg.colour_mode}: ${problems.join("; ")}`);
     }
+    const previous = this._config;
     this._config = cfg;
-    this._history = { t: 0, key: null, pts: [], busy: false };
-    if (this._root) this._render();
+    if (!previous || previous.entity !== cfg.entity || previous.hours_to_show !== cfg.hours_to_show) {
+      this._history = historyState();
+    }
+    if (this._root) {
+      this._fetchHistory();
+      this._render();
+    }
   }
 
   set hass(hass) {
@@ -396,10 +438,11 @@ class NightscoutGlucoseCard extends HTMLElement {
       );
     }
     if (!glucoseId) {
-      // No registry info: only this integration's glucose sensor carries thresholds_mgdl.
-      glucoseId = Object.keys(hass.states).find(
-        (id) => id.startsWith("sensor.") && hass.states[id].attributes && hass.states[id].attributes.thresholds_mgdl
-      );
+      // Without registry information, use the site's threshold attributes to find our glucose sensor.
+      glucoseId = Object.keys(hass.states).find((id) => {
+        const attrs = hass.states[id].attributes;
+        return id.startsWith("sensor.") && (attrs?.thresholds_mgdl || attrs?.thresholds_status === "thresholds_invalid");
+      });
     }
     if (!glucoseId) return {};
 
@@ -428,35 +471,96 @@ class NightscoutGlucoseCard extends HTMLElement {
   // ---- history ----------------------------------------------------------
 
   _fetchHistory() {
-    const h = this._history;
+    const hass = this._hass;
     const id = this._ids && this._ids.glucose;
-    if (!this._config.show_chart || !id || !this._hass || !this._hass.callWS || h.busy) return;
-    const last = this._state("last");
-    const key = `${id}|${last ? last.state : ""}|${this._config.hours_to_show}`;
-    if (key === h.key && Date.now() - h.t < 60000) return;
+    const glucose = this._state("glucose");
+    if (!this._config?.show_chart || !id || !glucose || !hass?.callWS) return;
+    const connection = hass.connection ?? null;
+    let h = this._history;
+    if (h.entity !== id || h.connection !== connection) {
+      h = this._history = historyState(id, connection);
+    }
+    if (hass.connected === false) {
+      if (!h.offline) {
+        this._history = { ...h, offline: true, busy: false, key: null };
+        if (h.mode !== "legacy") this._history.status = h.pts.length ? "cached" : "unavailable";
+      }
+      return;
+    }
+    if (h.offline) {
+      h.offline = false;
+      if (h.mode === "legacy") h = this._history = historyState(id, connection);
+    }
+
+    const revision = glucose.attributes?.sgv_history_revision;
+    const key = JSON.stringify([revision, revision == null ? this._state("last")?.state : null,
+      glucose.state === "unavailable"]);
+    const end = Date.now();
+    const needsThrottle = revision == null || h.mode === "legacy";
+    if (h.busy || (key === h.key && (!needsThrottle || end - h.t < 60000))) return;
+    const start = Math.trunc(end - this._config.hours_to_show * 3600000);
     h.busy = true;
-    const mmol = isMmol(this._state("glucose"));
-    this._hass
-      .callWS({
-        type: "history/history_during_period",
-        start_time: new Date(Date.now() - this._config.hours_to_show * 3600000).toISOString(),
-        entity_ids: [id],
-        minimal_response: true,
-        no_attributes: true,
-        significant_changes_only: false,
+    h.key = key;
+    this._readHistory(h, hass, start, end, isMmol(glucose))
+      .catch((err) => {
+        if (h.mode === "legacy") return;
+        if (err?.code === "unauthorized" || (err?.code === "home_assistant_error" &&
+            ["Unauthorized", "UnknownUser"].includes(err.message))) {
+          h.mode = "source";
+          h.pts = [];
+          h.missing = [];
+          h.asOf = null;
+        }
+        h.status = h.pts.length ? "cached" : "unavailable";
       })
-      .then((r) => {
-        h.pts = ((r && r[id]) || [])
-          .map((p) => [(p.lu || p.last_updated_ts || 0) * 1000, Number(p.s) * (mmol ? MGDL_PER_MMOL : 1)])
-          .filter((p) => p[0] > 0 && Number.isFinite(p[1]));
-        h.key = key;
-      })
-      .catch(() => {})
       .finally(() => {
         h.t = Date.now();
         h.busy = false;
+        if (h !== this._history) return;
         this._render();
+        // An entity update may have arrived while this request was in flight.
+        this._fetchHistory();
       });
+  }
+
+  async _readHistory(h, hass, start, end, mmol) {
+    const startTime = new Date(start).toISOString();
+    if (h.mode !== "legacy") {
+      try {
+        const result = await hass.callWS({
+          type: "call_service",
+          domain: PLATFORM,
+          service: HISTORY_ACTION,
+          service_data: { entity_id: h.entity, start: startTime, end: new Date(end).toISOString() },
+          return_response: true,
+        });
+        if (h !== this._history) return;
+        h.mode = "source";
+        Object.assign(h, sourceHistory(result?.response, start, end));
+        return;
+      } catch (err) {
+        if (h !== this._history) return;
+        // Only HA's explicit response for the missing action enables legacy history.
+        if (err?.code !== "not_found" || h.mode === "source") throw err;
+        h.mode = "legacy";
+        h.status = h.asOf = null;
+      }
+    }
+
+    const recorded = await hass.callWS({
+      type: "history/history_during_period",
+      start_time: startTime,
+      entity_ids: [h.entity],
+      minimal_response: true,
+      no_attributes: true,
+      significant_changes_only: false,
+    });
+    if (h !== this._history) return;
+    // Retain nonnumeric Recorder observations as breaks in the legacy chart.
+    h.pts = (recorded?.[h.entity] || [])
+      .map((point) => [(point.lu || point.last_updated_ts || 0) * 1000,
+        num({ state: point.s }) * (mmol ? MGDL_PER_MMOL : 1)])
+      .filter(([time]) => Number.isFinite(time) && time > 0);
   }
 
   // ---- DOM --------------------------------------------------------------
@@ -485,6 +589,10 @@ class NightscoutGlucoseCard extends HTMLElement {
           font-size: calc(max(12px, min(5cqh, 3.2cqw)) * var(--ngc-text-scale, 1)); }
         .clock, .age { opacity: 0.85; }
         .age { justify-self: end; }
+        .age[data-timeago="warn"], .age[data-timeago="urgent"] {
+          padding: 0 0.3em; border-radius: 0.3em; color: #161616; background: #ffd54f;
+        }
+        .age[data-timeago="urgent"] { color: #fff; background: #a52626; }
         .name { font-size: 1.6em; font-weight: 500; text-align: center; white-space: nowrap;
           overflow: hidden; text-overflow: ellipsis; }
         .mid { display: flex; align-items: center; justify-content: center; gap: 2cqw; min-height: 0; }
@@ -547,18 +655,23 @@ class NightscoutGlucoseCard extends HTMLElement {
     const lastMs = glucoseTimeMs(g, last);
     const now = Date.now();
     const ageMin = (now - lastMs) / 60000;
-    const t = logic.thresholds(g.attributes && g.attributes.thresholds_mgdl);
+    const thresholdsInvalid = g.attributes?.thresholds_status === "thresholds_invalid";
+    const thresholdMessage = "Site thresholds unavailable";
+    const t = thresholdsInvalid ? null : logic.thresholds(g.attributes?.thresholds_mgdl);
     // Compare in the stored unit to avoid a floating-point round trip.
     const mmolFallback = !hasError && mmol && Number.isFinite(mgdl) && !Number.isFinite(g.attributes?.native_mgdl);
     const comparisonValue = mmolFallback ? value : mgdl;
     const comparisonDivisor = mmolFallback ? MGDL_PER_MMOL : 1;
     const staleAfter = logic.staleAfter(cfg, g.attributes);
-    const level = logic.classify(comparisonValue, ageMin, staleAfter, t, comparisonDivisor);
+    const serverFreshness = g.attributes?.timeago;
+    const ageClass = !cfg.stale_override && ["warn", "urgent"].includes(serverFreshness)
+      ? serverFreshness : null;
+    const level = ageClass ? "stale" : logic.classify(comparisonValue, ageMin, staleAfter, t, comparisonDivisor);
     const stale = level === "stale";
     const night = logic.isNight(new Date().getHours(), cfg);
     const theme = g.attributes?.site_theme;
     const themeMissing = cfg.colour_mode === "site" && typeof theme !== "string";
-    const c = logic.paint(themeMissing ? "stale" : level, cfg, theme, night);
+    const c = logic.paint(themeMissing || thresholdsInvalid ? "stale" : level, cfg, theme, night);
 
     el.wrap.style.setProperty("--ngc-bg", c.bg);
     el.wrap.style.setProperty("--ngc-fg", c.fg);
@@ -570,6 +683,9 @@ class NightscoutGlucoseCard extends HTMLElement {
       : "";
     el.name.textContent = cfg.name || "";
     el.age.textContent = logic.formatAge(ageMin);
+    el.age.setAttribute("data-timeago", ageClass || (level === "stale" ? "warn" : "current"));
+    el.age.title = ageClass === "urgent" ? "Urgently old reading"
+      : level === "stale" ? "Old reading" : "";
 
     el.value.textContent = hasError
       ? (errorCode === 9 ? "" : CGM_ERROR_TEXT[errorCode] || `${errorCode}??`)
@@ -591,9 +707,10 @@ class NightscoutGlucoseCard extends HTMLElement {
     const pct = Number.isFinite(ageMin) ? Math.max(0, Math.min(100, 100 - (ageMin / barSpan) * 100)) : 0;
     el.fill.style.width = `${pct}%`;
 
-    el.footer.hidden = !cfg.show_footer;
+    el.footer.hidden = !cfg.show_footer && !thresholdsInvalid;
+    const parts = [];
+    if (thresholdsInvalid) parts.push(`⚠ ${thresholdMessage}`);
     if (cfg.show_footer) {
-      const parts = [];
       if (stale) parts.push("⚠ No recent reading");
       if (themeMissing) parts.push("⚠ Site theme unavailable: update the integration or pick a colour mode");
       const iob = num(this._state("iob"));
@@ -601,20 +718,20 @@ class NightscoutGlucoseCard extends HTMLElement {
       const fc = displayGlucose(this._state("forecast"), mmol);
       if (Number.isFinite(iob)) parts.push(`IOB ${iob.toFixed(2)} U`);
       if (Number.isFinite(cob)) parts.push(`COB ${Math.round(cob)} g`);
-      if (Number.isFinite(fc) && !stale) parts.push(`30 min ≈ ${formatGlucose(fc, mmol)}`);
-      el.footer.replaceChildren(...parts.map((p) => Object.assign(document.createElement("span"), { textContent: p })));
+      if (Number.isFinite(fc)) parts.push(`30 min ≈ ${formatGlucose(fc, mmol)}`);
+      const status = cfg.show_chart && HISTORY_LABELS[this._history.status];
+      if (status) parts.push(status);
     }
+    el.footer.replaceChildren(...parts.map((p) => Object.assign(document.createElement("span"), { textContent: p })));
 
     const readingLabel = `${el.value.textContent} ${mmol ? "mmol/L" : "mg/dL"}`;
     const alarmLabel = alarm ? `, ${alarm}` : "";
-    el.wrap.setAttribute(
-      "aria-label",
-      stale ? `No recent glucose reading (${el.age.textContent})`
-        : `Glucose ${readingLabel}, ${el.delta.textContent}, ${el.age.textContent}${alarmLabel}`
-    );
+    const summary = stale ? `Glucose ${readingLabel}, old reading (${el.age.textContent})`
+      : `Glucose ${readingLabel}, ${el.delta.textContent}, ${el.age.textContent}${alarmLabel}`;
+    el.wrap.setAttribute("aria-label", thresholdsInvalid ? `${summary}, ${thresholdMessage}` : summary);
 
     el.chart.style.display = cfg.show_chart ? "" : "none";
-    if (cfg.show_chart) this._drawChart(c.fg, t, stale ? null : [lastMs, mgdl]);
+    if (cfg.show_chart) this._drawChart(c.fg, t, hasError ? null : [lastMs, mgdl]);
   }
 
   _sizeCard() {
@@ -639,37 +756,57 @@ class NightscoutGlucoseCard extends HTMLElement {
     const t1 = now + FORECAST_AHEAD_MIN * 60000;
     const X = (ms) => (((ms - t0) / (t1 - t0)) * 1000).toFixed(1);
     const pts = this._history.pts.filter((p) => p[0] >= t0);
-    if (current && Number.isFinite(current[0]) && Number.isFinite(current[1])
+    if (this._history.mode !== "source" && current && Number.isFinite(current[0]) && Number.isFinite(current[1])
         && (!pts.length || current[0] > pts[pts.length - 1][0])) pts.push(current);
 
-    const fc = this._state("forecast")?.attributes?.forecast;
-    const forecast = current && pts.length && Array.isArray(fc)
-      ? fc.map((p) => [new Date(p.time).getTime(), Number(p.mgdl)])
-        .filter(([time, mgdl]) => Number.isFinite(time) && Number.isFinite(mgdl))
+    const state = this._state("forecast");
+    const source = Date.parse(state?.attributes?.source_time);
+    const fc = state?.attributes?.forecast;
+    const forecast = state && Number.isFinite(num(state)) && Array.isArray(fc)
+      ? fc.map((p) => [Date.parse(p.time), num({ state: p.mgdl })])
+        .filter(([time, mgdl]) => time > now && Number.isFinite(mgdl))
       : [];
+    if (forecast.length && current && Number.isFinite(current[1]) &&
+        (source === current[0] || !Object.hasOwn(state.attributes, "source_time"))) {
+      forecast.unshift(current);
+    }
 
     // Keep the default chart scale whenever the visible data and target fit.
-    let lo = Math.min(CHART_LO, t.low, t.high);
-    let hi = Math.max(CHART_HI, t.low, t.high);
+    let lo = t ? Math.min(CHART_LO, t.low, t.high) : CHART_LO;
+    let hi = t ? Math.max(CHART_HI, t.low, t.high) : CHART_HI;
     for (const [time, mgdl] of pts.concat(forecast)) {
       if (time < t0 || time > t1 || !Number.isFinite(mgdl)) continue;
       lo = Math.min(lo, mgdl);
       hi = Math.max(hi, mgdl);
     }
     const Y = (v) => ((1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * 400).toFixed(1);
-    const line = pts.map(([time, mgdl], i) => `${i ? "L" : "M"}${X(time)},${Y(mgdl)}`).join("");
-
-    let fline = "";
-    if (forecast.length) {
-      const lastPt = pts[pts.length - 1];
-      fline = `M${X(lastPt[0])},${Y(lastPt[1])}` +
-        forecast.map(([time, mgdl]) => `L${X(time)},${Y(mgdl)}`).join("");
+    const gapMs = this._config.stale_minutes * 60000;
+    const segments = [];
+    let segment;
+    for (const point of pts) {
+      if (!Number.isFinite(point[1])) {
+        segment = undefined;
+        continue;
+      }
+      const previous = segment?.[segment.length - 1];
+      const missing = previous && (this._history.missing || []).some(([start, end]) => previous[0] < end && point[0] > start);
+      if (!previous || point[0] - previous[0] > gapMs || missing) {
+        segment = [];
+        segments.push(segment);
+      }
+      segment.push(point);
     }
+    const svgPath = (points) => points.map(([time, value], i) => `${i ? "L" : "M"}${X(time)},${Y(value)}`).join("");
+    // A zero-length stroke with a round cap shows a single measured point.
+    const line = segments.map((points) => svgPath(points.length === 1 && this._history.mode === "source" ? [points[0], points[0]] : points)).join("");
+
+    const fline = svgPath(forecast);
     const dash = 'vector-effect="non-scaling-stroke"';
-    this._el.chart.innerHTML = `
+    const bands = t ? `
       <rect x="0" y="${Y(t.high)}" width="1000" height="${Y(t.low) - Y(t.high)}" fill="${col}" opacity="0.18"/>
       <line x1="0" x2="1000" y1="${Y(t.high)}" y2="${Y(t.high)}" stroke="${col}" stroke-opacity="0.5" stroke-width="2" stroke-dasharray="10 8" ${dash}/>
-      <line x1="0" x2="1000" y1="${Y(t.low)}" y2="${Y(t.low)}" stroke="${col}" stroke-opacity="0.5" stroke-width="2" stroke-dasharray="10 8" ${dash}/>
+      <line x1="0" x2="1000" y1="${Y(t.low)}" y2="${Y(t.low)}" stroke="${col}" stroke-opacity="0.5" stroke-width="2" stroke-dasharray="10 8" ${dash}/>` : "";
+    this._el.chart.innerHTML = `${bands}
       <line x1="${X(now)}" x2="${X(now)}" y1="0" y2="400" stroke="${col}" stroke-opacity="0.15" stroke-dasharray="4 6" ${dash}/>
       <path d="${line}" fill="none" stroke="${col}" stroke-opacity="0.35" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" ${dash}/>
       <path d="${fline}" fill="none" stroke="${col}" stroke-opacity="0.3" stroke-width="3" stroke-dasharray="2 8" stroke-linecap="round" ${dash}/>`;

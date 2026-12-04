@@ -24,11 +24,30 @@
     "error": {
       "cannot_connect": "Couldn't reach Nightscout at that address, or it didn't answer like a Nightscout site.",
       "invalid_auth": "Nightscout rejected the token or API secret.",
-      "invalid_url": "That isn't a valid URL."
+      "invalid_url": "That isn't a valid URL.",
+      "status_units_invalid": "Nightscout status did not specify mg/dL or mmol as its display unit."
     },
     "abort": {
       "already_configured": "This Nightscout site is already set up.",
       "reauth_successful": "Reconnected to Nightscout."
+    }
+  },
+  "issues": {
+    "thresholds_invalid": {
+      "title": "Nightscout site thresholds unavailable",
+      "description": "Nightscout status is missing valid numeric thresholds for {keys}. Check the site's glucose threshold settings. The card displays current readings without site range colours or bands."
+    },
+    "status_units_invalid": {
+      "title": "Nightscout display unit unavailable",
+      "description": "Nightscout status did not report a valid display unit. Check the site's display units and confirm that the integration is connected to a compatible Nightscout server."
+    },
+    "status_units_changed": {
+      "title": "Nightscout display unit changed",
+      "description": "Reload the Nightscout Extended integration to use the site's new suggested display unit. A unit you set explicitly in Home Assistant still takes precedence."
+    },
+    "status_stale": {
+      "title": "Nightscout status is stale",
+      "description": "Nightscout has not provided valid site status for at least two hours. Check the site's status endpoint. The last valid chart settings remain available if the endpoint could not be reached."
     }
   },
   "options": {
@@ -36,15 +55,22 @@
       "init": {
         "description": "Leave a threshold blank to use the corresponding Nightscout setting. Overrides apply to Home Assistant only and use the alarm enable settings from Nightscout.",
         "data": {
+          "reservoir_uploader": "Reservoir uploader",
           "scan_interval": "Update interval",
+          "api_version": "Nightscout read API",
+          "sgv_history_days": "Days of glucose history to keep locally",
           "alarm_urgent_low_mgdl": "Urgent low threshold (mg/dL)",
           "alarm_low_mgdl": "Low threshold (mg/dL)",
           "alarm_high_mgdl": "High threshold (mg/dL)",
           "alarm_urgent_high_mgdl": "Urgent high threshold (mg/dL)"
+        },
+        "data_description": {
+          "reservoir_uploader": "Enter the exact Nightscout device label for your AAPS uploader. Leave blank to use the saved or uniquely discovered uploader."
         }
       }
     },
     "error": {
+      "invalid_history_days": "Enter a whole number of days between 1 and 30.",
       "invalid_alarm_threshold": "Enter a positive, finite number or leave this field blank.",
       "alarm_threshold_order": "The combined Nightscout and Home Assistant thresholds must increase from urgent low to low, high, and urgent high. Change or clear the conflicting overrides."
     }
@@ -60,6 +86,7 @@
       "glucose_trend": {
         "name": "Glucose trend",
         "state": {
+          "triple_up": "Rising very quickly",
           "double_up": "Rising quickly",
           "single_up": "Rising",
           "forty_five_up": "Rising slightly",
@@ -67,6 +94,7 @@
           "forty_five_down": "Falling slightly",
           "single_down": "Falling",
           "double_down": "Falling quickly",
+          "triple_down": "Falling very quickly",
           "not_computable": "Not computable",
           "rate_out_of_range": "Rate out of range",
           "none": "None"
@@ -83,6 +111,21 @@
       },
       "basal": {
         "name": "Current basal"
+      },
+      "insulin_age": {
+        "name": "Insulin age"
+      },
+      "cannula_age": {
+        "name": "Cannula age"
+      },
+      "sensor_age": {
+        "name": "CGM sensor age"
+      },
+      "pump_battery_age": {
+        "name": "Pump battery age"
+      },
+      "insulin_remaining": {
+        "name": "Insulin remaining"
       },
       "forecast_15": {
         "name": "Forecast in 15 minutes"
@@ -101,6 +144,26 @@
       "treatments": {
         "name": "Treatments"
       }
+    }
+  },
+  "issues": {
+    "malformed_treatments": {
+      "title": "Some Nightscout treatments have invalid fields",
+      "description": "Nightscout returned treatments with unusable timing or quantity fields. Review the treatment issue counts in the integration diagnostics and check the corresponding records in Nightscout."
+    }
+  },
+  "exceptions": {
+    "calendar_read_failed": {
+      "message": "Could not read treatments from Nightscout."
+    },
+    "calendar_range_truncated": {
+      "message": "Nightscout returned too many treatments for this calendar range. Open a shorter range."
+    },
+    "calendar_cursor_stalled": {
+      "message": "Nightscout returned too many treatments at the same time to read this calendar range completely."
+    },
+    "calendar_response_invalid": {
+      "message": "Nightscout returned an invalid or inconsistent calendar response."
     }
   }
 }

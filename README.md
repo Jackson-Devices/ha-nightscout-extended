@@ -25,12 +25,107 @@ integration only provides glucose. This one can run alongside it.
 | Last carbs | g | Most recent treatment with carbs; attributes `time`, `event_type`, `notes` |
 | Last insulin | U | Most recent treatment with insulin; same attributes |
 | Current basal | U/h | Disabled by default; enable it if you use a pump |
+| Insulin age | h | Hours since the latest nonfuture `Insulin Change` in the site's retained treatments. Attributes `source_time` (UTC) and `event_type` identify the change. |
+| Pump battery age | h | Hours since the latest nonfuture `Pump Battery Change` in retained treatments, with UTC `source_time` and `event_type`. Battery percentages and device uploads leave this age unchanged. |
+| CGM sensor age | h | Hours since the latest nonfuture `Sensor Start` or `Sensor Change` in the site's retained treatments. Attributes `source_time` (UTC) and `event_type` identify the event. |
+| Cannula age | h | Hours since the latest nonfuture `Site Change` in the site's retained treatments. Attributes `source_time` (UTC) and `event_type` identify the site change. |
+
+Insulin age uses the Nightscout treatments read permission. It is unknown when the retained history contains no eligible
+change, and unavailable when the lookup fails. Boluses leave the selected change timestamp intact. With the legacy API,
+the retained range uses the UTC `created_at` field that Nightscout writes for treatments. Older imports without a
+stored `created_at` field require v3 for age lookup.
+
+## Nightscout read APIs
+
+Under **Settings → Devices & services → Nightscout Extended → Configure**, choose the read API
+and the number of whole days of glucose history to retain locally (1–30, default 1).
+
+| Option | Glucose, treatments and history | Settings and calculated values |
+| --- | --- | --- |
+| Auto (default) | Tries v3 with a readable Nightscout subject token, otherwise uses the legacy paths below. | v1 settings and v2 calculated values |
+| v1 or v2 | v2 `bgnow`, `delta` and `direction` for current glucose, change and trend; v1 entries for history and v1 treatments for events. | v1 settings and v2 calculated values |
+| v3 | Uses v3 entries and treatments with a bearer token exchanged from the subject token. The v2 change applies only if its reading value and time agree with the current v3 reading. | v1 settings and v2 calculated values |
+
+The legacy path supports public sites, readable tokens and the API secret. Explicit v3 requires a readable
+subject token and reports errors if v3 is unavailable or permission is denied. All modes read status from
+`/api/v1/status.json` and use `/api/v2/properties` for calculated insulin on board, carbs on board, basal,
+and AR2. The integration uses the timestamp of the actual AR2 source to pick each horizon independently.
+A forecast point can expire while the other horizon still has a usable point. An unavailable AR2 plugin,
+a missing curve or an expired point leaves the corresponding forecast unknown.
+
+Glucose values use Nightscout's mg/dL readings regardless of an entry's `units` label. The newest CGM
+error is shown with its original timestamp. Readings of 39 and 401 mg/dL stay numeric. The last reading
+stays visible as it ages. The glucose sensor's `timeago` attribute follows your site's enabled warning
+and urgent thresholds, and the default card shows the age without the normal glucose range colour.
+Current v3 selection uses stock 15.0.6's two-day startup window. With a shorter local history window,
+an older current reading can be fetched and cached in memory without extending local retention.
+Earlier history remains available through the action below.
+
+## Glucose history
+
+The bundled card uses the history action and shows gaps where coverage is missing or measurements are far
+apart. Backfilled readings appear in this chart and in history action results. Home Assistant Recorder and
+automations continue to receive live entity updates only, without retroactive state changes or trigger replay.
+
+Use the site's primary **Glucose** sensor. The caller needs permission to read that entity. The range
+includes the start and excludes the end. Supply ISO 8601 timestamps with an offset.
+
+```yaml
+- action: nightscout_extended.get_glucose_history
+  data:
+    entity_id: sensor.nightscout_glucose
+    start: "2026-01-08T12:00:00+00:00"
+    end: "2026-01-08T13:00:00+00:00"
+  response_variable: glucose_history
+```
+
+- `readings` contains `id`, `date` (UTC epoch milliseconds), `sgv` (a number in mg/dL), and `direction`
+  (a string or null), sorted by measurement time and ID. `unit` is always `mg/dL`.
+- `status` is `complete` when the full range was checked, even if it contains no readings. `partial` means
+  some of the range is known. `unavailable` means none of the requested range could be verified.
+- `missing_ranges` lists uncovered intervals as `{start, end}` in UTC epoch milliseconds. `as_of` is
+  the oldest coverage check used in the response (an ISO UTC timestamp or null).
+
+Committed local history stays readable during an outage. Home Assistant asks Nightscout for uncovered
+dates on demand. Recently fetched ranges can be reused briefly in memory and do not extend local retention.
+V1 rereads the retained range on each poll. It adds returned readings and updates records with the same ID.
+An omitted record stays in local history until it ages out because V1 cannot establish whether it was
+hard-deleted. V3 applies reported soft deletes through the change feed and checks the retained range
+periodically for hard deletes and older uploads. Server limits or missing raw-read permission can leave
+gaps, even when a legacy current glucose reading is available. Recovery depends on the records
+Nightscout makes available.
+
+CGM sensor age uses the same treatment history. `Sensor Change` wins if both events have the same timestamp.
+New glucose readings leave the sensor event timestamp intact.
+
+### Insulin remaining
+
+The **Insulin remaining** sensor shows the amount reported by AAPS for a Dana-i pump, in U.
+It accepts zero and fractional values. Its `source_time` is the AAPS-observed pump-contact time,
+shown in UTC. A reading is available for up to and including 60 minutes after contact.
+
+Under **Configure**, you can enter the exact `device` label from your site's Nightscout device status
+as **Reservoir uploader**. The label identifies the uploader and can include the phone model.
+AAPS uploaders can share a label, so use a distinct source if you have multiple uploaders.
+If you leave the option blank, Home Assistant saves the first unambiguous uploader that supplies a
+valid reading. Reloading or restarting keeps that binding. An explicit choice takes precedence.
+The live `uploader` attribute shows the label and is excluded from Recorder attributes and diagnostics.
+
+This sensor uses `/api/v3/devicestatus` or the equivalent legacy `/api/v1/devicestatus/` read.
+Nightscout needs to permit device-status reads. A denied read, missing or stale contact, ambiguous
+uploader, or invalid or conflicting latest amount marks this sensor unavailable. Glucose and the
+treatments calendar continue to use their own reads.
 
 ## Treatments calendar
 
 `calendar.<site>_treatments` shows every Nightscout treatment as an event: meals, boluses, notes, temporary
 targets, and anything logged for a **future** time. The summary reads like `Meal Bolus: 30 g carbs`,
 `Correction Bolus: 0.5 U insulin`, or the first line of a note. The full note is in the event description.
+
+A calendar view reads treatments created up to 12 hours before the range starts, then displays events
+whose interval overlaps the range. Events with no positive interval are shown for five minutes so
+they are visible. A failed or incomplete read shows a calendar error. Open a shorter range if
+Nightscout returns too many treatments to complete the read.
 
 ### Example: an alarm before a planned meal
 
@@ -96,9 +191,9 @@ name: Sam
 The card finds the integration's sensors automatically. Set `entity` if you have more than one Nightscout site.
 Range colours, the reading, change and forecast use the sensors' canonical `native_mgdl` attributes. When the
 card displays native values in mmol/L, it uses Nightscout's rounding. Older entities without those attributes fall
-back through each entity's own displayed unit. Recorder chart history also reconstructs older displayed states and can therefore
-have lower precision than current readings. If you change the glucose sensor's unit, points recorded before the switch can
-appear at the wrong scale until they leave the chart window.
+back through each entity's own displayed unit. The chart falls back to Recorder when connected to an older
+integration that lacks the history action. That fallback reconstructs older displayed states, so it can have
+lower precision and can mis-scale points recorded before a glucose sensor unit change.
 
 | Option | Default | |
 |---|---|---|
@@ -153,6 +248,12 @@ enter a value in the corresponding field:
 Use mg/dL even when the site or card displays mmol/L. Clear a field and save to use the Nightscout value for that
 threshold again. Site alarm switches still apply. These options affect the badge and its glucose sensor attributes.
 The card's range colours still follow the site's glucose ranges.
+
+If a site threshold is missing or invalid, Home Assistant Repairs names the affected fields. The card still
+shows current glucose and its history, with neutral colours and no site threshold bands. If Nightscout status
+cannot be reached during a refresh, the card keeps the last site settings and hides the local alarm until a
+usable status response returns. Repairs reports a stale status after two hours and prompts you to reload
+the integration if the site changes its display unit.
 
 The badge reports a local threshold result. Nightscout handles its own settings, predictive alerts, notifications
 and acknowledgements. The integration makes no sound, sends no notifications and makes no changes to Nightscout.
