@@ -12,6 +12,7 @@ from tests_parity.stock_contract import (
     SCHEMA_SOURCES,
     StockContract,
 )
+from tests_parity.wire_trace import HAReadEvidence
 
 
 def _response(schema):
@@ -422,3 +423,37 @@ def test_source_auth_supports_status_with_sanitized_route_and_payload(contract):
     with pytest.raises(ContractViolation) as unsupported:
         check(gate, "/api/v2/authorization/request/example-value", {})
     assert "example-value" not in str(unsupported.value)
+
+def test_observed_product_query_mutation_fails_with_the_same_stock_response(contract):
+    gate, _ = contract
+    evidence = HAReadEvidence(gate, "offline-subject")
+    body = [{"created_at": "2026-01-01T12:00:00.000Z", "carbs": 0, "insulin": 0}]
+    exchange = ("GET", "/api/v1/treatments.json", {}, 200, "application/json", body)
+
+    evidence.record(*exchange, query=[("count", "10"), ("token", "offline-subject")])
+    evidence.record(*exchange, query=[("sort[unexpected]", "desc"), ("token", "offline-subject")])
+
+    assert evidence.routes == {
+        ("v1.treatments", 200, "subject_query", "schema"),
+        ("v1.treatments", 200, "subject_query", "rejected"),
+    }
+    assert evidence.failures == {("v1.treatments", "unsupported query parameter")}
+
+
+def test_observed_product_exchange_records_only_safe_route_evidence(contract):
+    gate, _ = contract
+    evidence = HAReadEvidence(gate, "offline-subject")
+    evidence.record(
+        "GET", "/api/v2/authorization/request/offline-subject", {}, 200, "application/json",
+        {"token": "offline-exchange-result", "iat": 1_800_000_000, "exp": 1_800_002_000}, query=[],
+    )
+    evidence.record(
+        "GET", "/api/v3/entries", {"Authorization": "Bearer offline-exchange-result"}, 200,
+        "application/json", {"status": 200, "result": [{"sgv": 120}]}, query=[("limit", "1")],
+    )
+
+    assert evidence.routes == {
+        ("v2.exchange", 200, "none", "stock-source"),
+        ("v3.entries", 200, "bearer", "schema-difference"),
+    }
+    assert not evidence.failures
