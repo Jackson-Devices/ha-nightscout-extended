@@ -108,5 +108,19 @@
       "title": "Some Nightscout treatments have invalid fields",
       "description": "Nightscout returned treatments with unusable timing or quantity fields. Review the treatment issue counts in the integration diagnostics and check the corresponding records in Nightscout."
     }
+  },
+  "exceptions": {
+    "calendar_read_failed": {
+      "message": "Could not read treatments from Nightscout."
+    },
+    "calendar_range_truncated": {
+      "message": "Nightscout returned too many treatments for this calendar range. Open a shorter range."
+    },
+    "calendar_cursor_stalled": {
+      "message": "Nightscout returned too many treatments at the same time to read this calendar range completely."
+    },
+    "calendar_response_invalid": {
+      "message": "Nightscout returned an invalid or inconsistent calendar response."
+    }
   }
 }

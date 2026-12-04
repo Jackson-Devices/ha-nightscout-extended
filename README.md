@@ -32,6 +32,11 @@ integration only provides glucose. This one can run alongside it.
 targets, and anything logged for a **future** time. The summary reads like `Meal Bolus: 30 g carbs`,
 `Correction Bolus: 0.5 U insulin`, or the first line of a note. The full note is in the event description.
 
+A calendar view reads treatments created up to 12 hours before the range starts, then displays events
+whose interval overlaps the range. Events with no positive interval are shown for five minutes so
+they are visible. A failed or incomplete read shows a calendar error. Open a shorter range if
+Nightscout returns too many treatments to complete the read.
+
 ### Example: an alarm before a planned meal
 
 Log a note at the meal's time in Nightscout (or let an app do it; Kitchen Carbs sends planned meals as
