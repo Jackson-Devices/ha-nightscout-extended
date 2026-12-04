@@ -108,12 +108,24 @@ def _calendar_fields(row):
     }
 
 
-def _treatment_fields(identity, row):
+def _treatment_fields(api, identity, row):
+    # The private probe records the coordinator's amounts. The sensor and calendar
+    # comparisons below independently require a zero dose to behave like absence.
+    amounts = {}
+    for field in ("carbs", "insulin"):
+        value = row.get(field)
+        if api == 3 and value == "0":
+            # The v3 wire check retains the stored string. The HA projection is numeric.
+            amounts[field] = 0.0
+        elif type(value) in (int, float) and (api == 3 or value != 0):
+            amounts[field] = value
+        else:
+            amounts[field] = None
+    duration = row.get("duration")
     return {
         "id": identity, "time": instant(row["created_at"]).isoformat(), "event_type": row["eventType"],
         "notes": row["notes"], "entered_by": row["enteredBy"],
-        **{field: row.get(field) if type(row.get(field)) in (int, float) else None
-           for field in ("carbs", "insulin", "duration")},
+        **amounts, "duration": duration if type(duration) in (int, float) else None,
     }
 
 
@@ -179,7 +191,7 @@ def _expected(api, anchor, wire_fixture, calendar_range, history_range):
     return {
         "raw_current": {"sgv": current["sgv"], "time": current_time},
         "states": states,
-        "treatments": [_treatment_fields(identity, row) for identity, row in treatments.items()
+        "treatments": [_treatment_fields(api, identity, row) for identity, row in treatments.items()
                        if anchor - timedelta(hours=48) <= instant(row["created_at"]) < anchor + timedelta(days=62)],
         "calendar": calendar,
         "history": {
