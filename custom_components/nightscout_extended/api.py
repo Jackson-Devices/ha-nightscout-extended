@@ -882,10 +882,13 @@ class NightscoutClient:
                     f"{field}$gte": start,
                     "sort$desc": field,
                     # The projector on that release only keeps literal top-level names.
-                    "fields": "identifier,device,pump,isValid,date,created_at",
+                    "fields": "identifier,_id,device,pump,isValid,date,created_at",
                 }
                 async for page in self._v3_pages(_V3_DEVICESTATUS, query, _V3_PAGE_SIZE):
-                    ids = {_source_id(row.get("identifier")) for row in page}
+                    ids = {
+                        _source_id(row.get("identifier")) or _source_id(row.get("_id"))
+                        for row in page
+                    }
                     if None in ids or (page and not ids.difference(seen)):
                         raise NightscoutConnectionError("Non-progressing v3 device-status range")
                     seen.update(identifier for identifier in ids if identifier is not None)

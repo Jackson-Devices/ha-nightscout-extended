@@ -80,8 +80,11 @@ def test_latest_contact_without_reservoir_suppresses_older_reading():
     assert api.select_reservoir([_status("older"), latest], NOW, DEVICE_A) is None
 
 
-@pytest.mark.parametrize("v3", [False, True], ids=["v1", "v3"])
-def test_device_status_acquisition_is_bounded_and_complete(v3, monkeypatch):
+@pytest.mark.parametrize(
+    ("v3", "legacy_identity"), [(False, False), (True, False), (True, True)],
+    ids=["v1", "v3", "v3-legacy-mongo-id"],
+)
+def test_device_status_acquisition_is_bounded_and_complete(v3, legacy_identity, monkeypatch):
     async def run():
         calls = []
         v3_filters = []
@@ -93,6 +96,9 @@ def test_device_status_acquisition_is_bounded_and_complete(v3, monkeypatch):
         # Its upload clock is ahead of HA; the pump contact still qualifies.
         rows[1]["created_at"] = "2026-01-08T12:00:30.000Z"
         del rows[1]["date"]  # v3 must also scan old storage with only created_at.
+        if legacy_identity:
+            del rows[1]["identifier"]
+            rows[1]["_id"] = "507f1f77bcf86cd799439011"
         saturated = False
         extra_rows = []
 
@@ -124,7 +130,7 @@ def test_device_status_acquisition_is_bounded_and_complete(v3, monkeypatch):
                 predicate = predicates[-1]
                 threshold = datetime.fromisoformat(query[predicate])
                 fields = query["fields"].split(",")
-                assert fields == ["identifier", "device", "pump", "isValid", "date", "created_at"]
+                assert set(fields) - {"_id"} == {"identifier", "device", "pump", "isValid", "date", "created_at"}
                 limit, skip = int(query["limit"]), int(query["skip"])
                 if limit > 1:
                     return web.json_response({"message": "Parameter limit out of tolerance"}, status=400)
