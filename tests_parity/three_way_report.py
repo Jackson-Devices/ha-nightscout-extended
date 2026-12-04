@@ -89,6 +89,34 @@ def render(current: dict, legacy: dict, exceptions: dict) -> str:
         cur, leg = current["tests"].get(name), legacy["tests"].get(name)
         lines.append(f"| `{_short(name)}` | {_status(leg)} | {_status(cur)} | {_meaning(leg, cur)} |")
 
+    lines += ["", "## Observed Home Assistant wire coverage", ""]
+    for label, suite in (("Legacy", legacy), ("Current", current)):
+        routes = set()
+        diagnostics = set()
+        for entry in suite["tests"].values():
+            for mode, evidence in entry.get("wire", {}).items():
+                routes.update((mode, *row) for row in evidence["routes"])
+                diagnostics.update((mode, *row) for row in evidence["schema_differences"])
+        lines.append(f"### {label}")
+        lines.append("")
+        if routes:
+            lines += [
+                "| Mode | Route | HTTP | Transport | Evidence |",
+                "|---|---|---|---|---|",
+            ]
+            lines += [
+                f"| {mode} | `{route}` | {status} | {auth} | {evidence} |"
+                for mode, route, status, auth, evidence in sorted(routes)
+            ]
+        else:
+            lines.append("No exchanges recorded.")
+        lines.append("")
+        lines += [
+            f"- {mode}, `{route}`: `{detail}`" for mode, route, detail in sorted(diagnostics)
+        ]
+        if diagnostics:
+            lines.append("")
+
     corrected = [n for n in names if (legacy["tests"].get(n) or {}).get("outcome") == "failed"
                  and (current["tests"].get(n) or {}).get("outcome") == "passed"]
     still = [n for n in names if (legacy["tests"].get(n) or {}).get("outcome") == "failed"

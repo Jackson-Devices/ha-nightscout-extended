@@ -37,22 +37,6 @@ SENSOR_FIELDS = {
     "pump_battery_age": ("source_time", "event_type"),
 }
 TIME_FIELDS = {"time", "source_time", "forecast_time"}
-ROUTES = {
-    "/api/v1/status.json": "v1.status",
-    "/api/v1/entries.json": "v1.entries",
-    "/api/v1/treatments.json": "v1.treatments",
-    "/api/v1/devicestatus": "v1.devicestatus",
-    "/api/v2/properties/bgnow": "v2.bgnow",
-    "/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal": "v2.properties",
-    "/api/v3/version": "v3.version",
-    "/api/v3/entries": "v3.entries",
-    "/api/v3/treatments": "v3.treatments",
-    "/api/v3/devicestatus": "v3.devicestatus",
-    "/api/v3/lastModified": "v3.last_modified",
-}
-V3_PROTECTED = {"v3.entries", "v3.treatments", "v3.devicestatus", "v3.last_modified", "v3.history"}
-EXCHANGE = "/api/v2/authorization/request/"
-HISTORY = "/api/v3/entries/history/"
 UNKNOWN = "<unexpected>"
 ID = re.compile(r"(?:[a-fA-F0-9]{24}|[a-fA-F0-9-]{36})\Z")
 
@@ -122,50 +106,6 @@ def _state(hass, row, role, allowed):
     return output
 
 
-def _trace(origin, subject, records):
-    """Attest live HTTP response status and exact auth transport without retaining auth material."""
-    from aiohttp import TraceConfig
-
-    digest = hashlib.sha1(subject.encode()).hexdigest()
-
-    async def started(_session, _context, params):
-        if str(params.url.origin()) != origin or params.method != "GET":
-            raise RuntimeError("candidate issued a non-stock or mutating request")
-
-    async def ended(_session, _context, params):
-        path = params.url.path
-        if path.startswith(EXCHANGE):
-            route = "v2.exchange" if path == EXCHANGE + subject else "unexpected"
-        elif path.startswith(HISTORY):
-            route = "v3.history"
-        else:
-            route = ROUTES.get(path.rstrip("/"), "unexpected")
-        query = params.url.query
-        headers = params.headers
-        if "api-secret" in headers and "token" not in query and "Authorization" not in headers:
-            auth = "subject_digest" if headers["api-secret"] == digest else "unexpected"
-        elif "token" in query and "Authorization" not in headers and "api-secret" not in headers:
-            auth = "subject_query" if query.getall("token") == [subject] else "unexpected"
-        elif "Authorization" in headers and "token" not in query and "api-secret" not in headers:
-            auth = "bearer" if headers["Authorization"].startswith("Bearer ") else "unexpected"
-        elif "Authorization" not in headers and "api-secret" not in headers and "token" not in query:
-            auth = "none"
-        else:
-            auth = "unexpected"
-        records.add((route, params.response.status, auth))
-
-    async def redirected(session, context, params):
-        await ended(session, context, params)
-        raise RuntimeError("candidate stock request redirected")
-
-    trace = TraceConfig()
-    trace.on_request_start.append(started)
-    trace.on_request_end.append(ended)
-    trace.on_request_redirect.append(redirected)
-    trace.freeze()
-    return trace
-
-
 def _source_hashes(component):
     sources = {}
     for name, module in tuple(sys.modules.items()):
@@ -207,11 +147,18 @@ async def test_private_candidate(socket_enabled, hass, freezer, enable_custom_in
     from pytest_homeassistant_custom_component.common import MockConfigEntry
     from pytest_socket import socket_allow_hosts
 
-    setup, config, component, result, records = candidate_input
+    setup, config, component, result, contract_type, evidence_type = candidate_input
     socket_allow_hosts([urlsplit(LOOPBACK).hostname], allow_unix_socket=True)
     freezer.move_to(datetime.fromisoformat(setup["clock"]))
     await hass.config.async_set_time_zone("UTC")
-    async_get_clientsession(hass).trace_configs.append(_trace(LOOPBACK, setup["subject"], records))
+    session = async_get_clientsession(hass)
+    contract = await hass.async_add_executor_job(contract_type.from_stock_lib, setup["stock_lib"])
+    async with session.get(f"{LOOPBACK}/swagger.json", allow_redirects=False) as response:
+        assert response.status == 200
+        contract.verify_served_v1(await response.json())
+    evidence = evidence_type(contract, setup["subject"])
+    trace = evidence.trace_config(LOOPBACK)
+    session.trace_configs.append(trace)
 
     result["phase"] = "product_source"
     assert Path(hass.config.config_dir) == config
@@ -263,9 +210,15 @@ async def test_private_candidate(socket_enabled, hass, freezer, enable_custom_in
         required = {"__init__.py", "api.py", "calendar.py", "coordinator.py", "sensor.py"}
         assert required <= sources.keys()
     finally:
-        if entry.state is ConfigEntryState.LOADED:
-            assert await hass.config_entries.async_unload(entry.entry_id)
-            await hass.async_block_till_done()
+        try:
+            if entry.state is ConfigEntryState.LOADED:
+                assert await hass.config_entries.async_unload(entry.entry_id)
+                await hass.async_block_till_done()
+        finally:
+            session.trace_configs.remove(trace)
+            result["routes"] = sorted(evidence.routes)
+            result["wire_failures"] = sorted(evidence.failures)
+            result["schema_differences"] = sorted(evidence.schema_differences)
     result["phase"] = "complete"
 
 
@@ -331,8 +284,17 @@ def _quiet():
                 os.close(previous)
 
 
-def _run(request, result, routes):
+def _run(request, result):
     import pytest
+
+    # Isolated Python omits the checkout from sys.path. Import only the test harness here;
+    # product imports still resolve through HA's temporary custom_components package.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    try:
+        from tests_parity.stock_contract import StockContract
+        from tests_parity.wire_trace import HAReadEvidence
+    finally:
+        sys.path.pop(0)
 
     root = Path(request["product_root"]).resolve(strict=True)
     component = (root / "custom_components" / DOMAIN).resolve(strict=True)
@@ -363,7 +325,7 @@ def _run(request, result, routes):
         class ProbeInput:
             @pytest.fixture
             def candidate_input(self):
-                return request, config, component, result, routes
+                return request, config, component, result, StockContract, HAReadEvidence
 
         return pytest.main(
             ["-q", "--noconftest", "--import-mode=importlib", "--tb=no", "--capture=no", "-c", str(ini),
@@ -375,7 +337,6 @@ def _run(request, result, routes):
 
 def main():
     result = {"phase": "private_input"}
-    routes = set()
     request = None
     try:
         with _quiet():
@@ -384,10 +345,9 @@ def main():
             if request["mode"] not in {"legacy", "v3"} or not isinstance(subject, str) or not subject:
                 raise ValueError("invalid private probe mode or subject")
             result["phase"] = "fixture_setup"
-            result["pytest_exit"] = int(_run(request, result, routes))
+            result["pytest_exit"] = int(_run(request, result))
     except Exception as exc:
         result["launcher_error"] = type(exc).__name__
-    result["routes"] = sorted(routes)
     output = json.dumps(result, allow_nan=False)
     if isinstance(request, dict) and isinstance(subject := request.get("subject"), str) and subject:
         digest = hashlib.sha1(subject.encode()).hexdigest()
