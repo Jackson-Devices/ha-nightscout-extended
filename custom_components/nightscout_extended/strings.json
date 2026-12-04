@@ -37,6 +37,8 @@
         "description": "Leave a threshold blank to use the corresponding Nightscout setting. Overrides apply to Home Assistant only and use the alarm enable settings from Nightscout.",
         "data": {
           "scan_interval": "Update interval",
+          "api_version": "Nightscout read API",
+          "sgv_history_days": "Days of glucose history to keep locally",
           "alarm_urgent_low_mgdl": "Urgent low threshold (mg/dL)",
           "alarm_low_mgdl": "Low threshold (mg/dL)",
           "alarm_high_mgdl": "High threshold (mg/dL)",
@@ -45,6 +47,7 @@
       }
     },
     "error": {
+      "invalid_history_days": "Enter a whole number of days between 1 and 30.",
       "invalid_alarm_threshold": "Enter a positive, finite number or leave this field blank.",
       "alarm_threshold_order": "The combined Nightscout and Home Assistant thresholds must increase from urgent low to low, high, and urgent high. Change or clear the conflicting overrides."
     }
@@ -60,6 +63,7 @@
       "glucose_trend": {
         "name": "Glucose trend",
         "state": {
+          "triple_up": "Rising very quickly",
           "double_up": "Rising quickly",
           "single_up": "Rising",
           "forty_five_up": "Rising slightly",
@@ -67,6 +71,7 @@
           "forty_five_down": "Falling slightly",
           "single_down": "Falling",
           "double_down": "Falling quickly",
+          "triple_down": "Falling very quickly",
           "not_computable": "Not computable",
           "rate_out_of_range": "Rate out of range",
           "none": "None"

@@ -27,6 +27,8 @@ def _mock(aioclient_mock: AiohttpClientMocker, status=STATUS, ok=True, propertie
         f"{URL}/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal", json=properties if ok else {}, status=code
     )
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=TREATMENTS if ok else [], status=code)
+    aioclient_mock.get(f"{URL}/api/v1/entries.json", json=[], status=code)
+    aioclient_mock.get(f"{URL}/api/v3/version", json={}, status=404)
 
 
 async def test_config_flow_creates_entry(hass: HomeAssistant, aioclient_mock):
@@ -189,8 +191,9 @@ async def test_glucose_thresholds_default_when_status_has_none(hass: HomeAssista
 
 
 async def test_glucose_sensors_expose_canonical_mgdl_and_source_time(
-    hass: HomeAssistant, aioclient_mock
+    hass: HomeAssistant, aioclient_mock, freezer
 ):
+    freezer.move_to("2026-01-01T13:05:00+00:00")
     properties = json.loads(json.dumps(PROPS))
     properties["bgnow"]["mean"] = 180
     properties["bgnow"]["last"] = 180

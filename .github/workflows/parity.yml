@@ -57,7 +57,7 @@ jobs:
       - name: Current product against native (gate)
         run: |
           set +e
-          PARITY_SUBJECT=current PARITY_REPORT="$RUNNER_TEMP/parity-report/current.json" \
+          PARITY_SUBJECT=current PARITY_REQUIRE_V3=1 PARITY_REPORT="$RUNNER_TEMP/parity-report/current.json" \
             "$RUNNER_TEMP/parity-venv/bin/python" -m pytest tests_parity --ignore=tests_parity/test_stock_contract.py \
             -c tests_parity/pytest.ini -p no:cacheprovider --show-capture=no --tb=short -v
           echo "$?" > "$RUNNER_TEMP/current-exit"

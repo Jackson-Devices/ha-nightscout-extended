@@ -33,6 +33,7 @@ MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
 
 # Nightscout's trend names (direction plugin) -> HA state keys, which must be snake_case.
 DIRECTIONS = {
+    "TripleUp": "triple_up",
     "DoubleUp": "double_up",
     "SingleUp": "single_up",
     "FortyFiveUp": "forty_five_up",
@@ -40,6 +41,7 @@ DIRECTIONS = {
     "FortyFiveDown": "forty_five_down",
     "SingleDown": "single_down",
     "DoubleDown": "double_down",
+    "TripleDown": "triple_down",
     "NOT COMPUTABLE": "not_computable",
     "RATE OUT OF RANGE": "rate_out_of_range",
     "NONE": "none",
@@ -51,6 +53,7 @@ class NightscoutSensorDescription(SensorEntityDescription):
     value_fn: Callable[[NightscoutData], Any]
     attrs_fn: Callable[[NightscoutData], dict[str, Any]] | None = None
     glucose: bool = False  # follows the site's mg/dL or mmol/L setting
+    forecast_minutes: int | None = None
 
 
 def _forecast_attrs(data: NightscoutData) -> dict[str, Any]:
@@ -165,6 +168,7 @@ SENSORS: tuple[NightscoutSensorDescription, ...] = (
         glucose=True,
         device_class=SensorDeviceClass.BLOOD_GLUCOSE_CONCENTRATION,
         value_fn=_forecast(15),
+        forecast_minutes=15,
     ),
     NightscoutSensorDescription(
         key="forecast_30",
@@ -172,6 +176,7 @@ SENSORS: tuple[NightscoutSensorDescription, ...] = (
         glucose=True,
         device_class=SensorDeviceClass.BLOOD_GLUCOSE_CONCENTRATION,
         value_fn=_forecast(30),
+        forecast_minutes=30,
         attrs_fn=_forecast_attrs,
     ),
 )
@@ -252,7 +257,22 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
         self._cancel_alarm_expiry = cancel
 
     @property
+    def available(self) -> bool:
+        if not super().available:
+            return False
+        key = self.entity_description.key
+        if key in ("last_carbs", "last_insulin"):
+            return self.coordinator.treatments_available
+        if key in ("glucose", "last_reading", "glucose_trend", "glucose_delta"):
+            return self.coordinator.glucose_available
+        return self.coordinator.calculations_available
+
+    @property
     def native_value(self) -> float | int | str | datetime | None:
+        if (minutes := self.entity_description.forecast_minutes) is not None:
+            deadline = self.coordinator.forecast_deadline(minutes)
+            if deadline is None or dt_util.utcnow() >= deadline:
+                return None
         value = self.entity_description.value_fn(self.coordinator.data)
         if isinstance(value, float) and value.is_integer():
             return int(value)  # Nightscout's mg/dL values are whole numbers; avoid "155.0"
@@ -267,13 +287,21 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
             else None
         )
         if self.entity_description.glucose:
-            native_mgdl = self.entity_description.value_fn(data)
+            native_mgdl = self.native_value
             if (
                 isinstance(native_mgdl, (int, float))
                 and not isinstance(native_mgdl, bool)
                 and isfinite(native_mgdl)
             ):
                 attrs = {**(attrs or {}), "native_mgdl": native_mgdl}
+        if (minutes := self.entity_description.forecast_minutes) is not None:
+            point = data.forecast_at(minutes)
+            source = data.forecast_source_time
+            attrs = {
+                **(attrs or {}),
+                "source_time": source.isoformat() if source else None,
+                "forecast_time": point.time.isoformat() if point else None,
+            }
         if self.entity_description.key == "glucose":
             # For the bundled card: colour the reading by the site's own alarm levels.
             attrs = {**(attrs or {}), "thresholds_mgdl": self.coordinator.thresholds_mgdl}
@@ -295,6 +323,10 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
                 attrs["site_units"] = units
             if data.cgm_error_code is not None:
                 attrs["cgm_error_code"] = data.cgm_error_code
+            if (revision := self.coordinator.history.revision) is not None:
+                attrs["sgv_history_revision"] = revision
+            if (freshness := self.coordinator.timeago(data.glucose_time, dt_util.utcnow())) is not None:
+                attrs["timeago"] = freshness
             if (timeago := self.coordinator.timeago_minutes) is not None:
                 attrs["timeago_warn_minutes"] = timeago["warn"]
                 attrs["timeago_urgent_minutes"] = timeago["urgent"]

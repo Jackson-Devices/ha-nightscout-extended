@@ -31,6 +31,7 @@ _V3_TREATMENTS = "/api/v3/treatments"
 _V3_PAGE_SIZE = 100
 _V3_MAX_PAGES = 100
 _V3_SGV_CLOCK_SKEW = timedelta(seconds=60)
+_CURRENT_SGV_MAX_AGE = timedelta(days=2)
 
 
 class NightscoutAuthError(Exception):
@@ -305,9 +306,18 @@ def js_number(value: Any) -> float | None:
     return _num(value)
 
 
-def raw_sgv_value(value: Any) -> float | None:
-    """Apply the 15.0.6 loader's truthy SGV check and Number conversion."""
-    if value is None or value is False or (type(value) in (int, float, str) and not value):
+def _js_truthy(value: Any) -> bool:
+    if type(value) is float and math.isnan(value):
+        return False
+    return value is not None and value is not False and not (
+        type(value) in (int, float, str) and not value
+    )
+
+
+def raw_sgv_value(row: dict[str, Any]) -> float | None:
+    """Classify entries as stock does, checking MBG before SGV."""
+    value = row.get("sgv")
+    if _js_truthy(row.get("mbg")) or not _js_truthy(value):
         return None
     return js_number(value)
 
@@ -321,8 +331,12 @@ def _make_treatment(
             return js_number(value) if value is not None else None
         return _num(value)
 
-    duration_ms = js_number(item.get("durationInMilliseconds"))
-    duration = duration_ms / 60_000 if duration_ms else js_number(item.get("duration")) or None
+    duration = None
+    if "durationInMilliseconds" in item:
+        if (duration_ms := js_number(item["durationInMilliseconds"])) is not None:
+            duration = duration_ms / 60_000
+    elif "duration" in item:
+        duration = js_number(item["duration"])
     notes = item.get("notes")
     return Treatment(
         uid=uid or str(item.get("_id") or item.get("identifier") or f"{item.get('eventType')}-{when.isoformat()}"),
@@ -421,7 +435,10 @@ def _merge_v3_treatments(
 ) -> list[Treatment]:
     treatments = []
     for uid, row in _current_treatment_rows(rows):
-        when = _ms_to_dt(row.get("date")) or _parse_iso(row.get("created_at")) or _ms_to_dt(row.get("mills"))
+        if "mills" in row:
+            when = _ms_to_dt(row["mills"])
+        else:
+            when = _ms_to_dt(row.get("date")) or _parse_iso(row.get("created_at"))
         if when is not None and start <= when < end:
             treatments.append(_make_treatment(row, uid, when, raw_amounts=True))
     treatments.sort(key=lambda treatment: treatment.time)
@@ -620,7 +637,10 @@ class NightscoutClient:
             raise NightscoutConnectionError(f"Invalid page limit for {path}")
         size = min(limit, _V3_PAGE_SIZE)
         skip = 0
-        for _ in range(_V3_MAX_PAGES):
+        for page_number in range(_V3_MAX_PAGES + 1):
+            if page_number == _V3_MAX_PAGES:
+                # A one-row probe distinguishes an exact full limit from overflow.
+                size = 1
             while True:
                 try:
                     payload = await self._protected_v3(path, {**query, "limit": str(size), "skip": str(skip)})
@@ -633,11 +653,14 @@ class NightscoutClient:
             page = _v3_result(payload, path, list)
             if len(page) > size or any(not isinstance(row, dict) for row in page):
                 raise NightscoutConnectionError(f"Invalid collection page from {path}")
+            if page_number == _V3_MAX_PAGES:
+                if page:
+                    raise NightscoutConnectionError(f"Collection paging bound exceeded for {path}")
+                return
             yield page
             if len(page) < size:
                 return
             skip += size
-        raise NightscoutConnectionError(f"Collection paging bound exceeded for {path}")
 
     async def _v3_glucose(
         self, now: datetime, bgnow_time: datetime | None, bgnow_glucose: float | None,
@@ -650,14 +673,19 @@ class NightscoutClient:
             and timedelta(0) < bgnow_time - now < _V3_SGV_CLOCK_SKEW
         ):
             future_bgnow = bgnow_time
-        query = {"type": "sgv", "date$lte": _v3_iso(future_bgnow or now), "sort$desc": "date"}
+        query = {"date$lte": _v3_iso(future_bgnow or now), "sort$desc": "date"}
+        earliest = now - _CURRENT_SGV_MAX_AGE
         async for page in self._v3_pages(_V3_ENTRIES, query, _V3_PAGE_SIZE):
             candidates = []
+            crossed_cutoff = False
             for row in page:
-                if row.get("type") != "sgv" or row.get("isValid") is False:
+                if row.get("isValid") is False:
                     continue
-                when = _ms_to_dt(row.get("date")) or _parse_iso(row.get("dateString"))
-                value = raw_sgv_value(row.get("sgv"))
+                when = _ms_to_dt(row.get("date"))
+                if when is not None and when < earliest:
+                    crossed_cutoff = True
+                    continue
+                value = raw_sgv_value(row)
                 if when is None or value is None:
                     continue
                 if when > now and (when != future_bgnow or value != bgnow_glucose):
@@ -665,6 +693,8 @@ class NightscoutClient:
                 candidates.append((when, value, _text(row.get("direction"))))
             if candidates:
                 return max(candidates, key=lambda sample: sample[0])
+            if crossed_cutoff:
+                return None
         return None
 
     async def _v3_treatments(

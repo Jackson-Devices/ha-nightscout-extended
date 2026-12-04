@@ -26,6 +26,65 @@ integration only provides glucose. This one can run alongside it.
 | Last insulin | U | Most recent treatment with insulin; same attributes |
 | Current basal | U/h | Disabled by default; enable it if you use a pump |
 
+## Nightscout read APIs
+
+Under **Settings → Devices & services → Nightscout Extended → Configure**, choose the read API
+and the number of whole days of glucose history to retain locally (1–30, default 1).
+
+| Option | Glucose, treatments and history | Settings and calculated values |
+| --- | --- | --- |
+| Auto (default) | Tries v3 with a readable Nightscout subject token, otherwise uses the legacy paths below. | v1 settings and v2 calculated values |
+| v1 or v2 | v2 `bgnow`, `delta` and `direction` for current glucose, change and trend; v1 entries for history and v1 treatments for events. | v1 settings and v2 calculated values |
+| v3 | Uses v3 entries and treatments with a bearer token exchanged from the subject token. The v2 change applies only if its reading value and time agree with the current v3 reading. | v1 settings and v2 calculated values |
+
+The legacy path supports public sites, readable tokens and the API secret. Explicit v3 requires a readable
+subject token and reports errors if v3 is unavailable or permission is denied. All modes read status from
+`/api/v1/status.json` and use `/api/v2/properties` for calculated insulin on board, carbs on board, basal,
+and AR2. The integration uses the timestamp of the actual AR2 source to pick each horizon independently.
+A forecast point can expire while the other horizon still has a usable point. An unavailable AR2 plugin,
+a missing curve or an expired point leaves the corresponding forecast unknown.
+
+Glucose values use Nightscout's mg/dL readings regardless of an entry's `units` label. The newest CGM
+error is shown with its original timestamp. Readings of 39 and 401 mg/dL stay numeric. The last reading
+stays visible as it ages. The glucose sensor's `timeago` attribute follows your site's enabled warning
+and urgent thresholds, and the default card shows the age without the normal glucose range colour.
+Current v3 selection uses the retained measurements within stock 15.0.6's two-day startup window.
+Earlier history remains available through the action below.
+
+## Glucose history
+
+The bundled card uses the history action and shows gaps where coverage is missing or measurements are far
+apart. Backfilled readings appear in this chart and in history action results. Home Assistant Recorder and
+automations continue to receive live entity updates only, without retroactive state changes or trigger replay.
+
+Use the site's primary **Glucose** sensor. The caller needs permission to read that entity. The range
+includes the start and excludes the end. Supply ISO 8601 timestamps with an offset.
+
+```yaml
+- action: nightscout_extended.get_glucose_history
+  data:
+    entity_id: sensor.nightscout_glucose
+    start: "2026-01-08T12:00:00+00:00"
+    end: "2026-01-08T13:00:00+00:00"
+  response_variable: glucose_history
+```
+
+- `readings` contains `id`, `date` (UTC epoch milliseconds), `sgv` (a number in mg/dL), and `direction`
+  (a string or null), sorted by measurement time and ID. `unit` is always `mg/dL`.
+- `status` is `complete` when the full range was checked, even if it contains no readings. `partial` means
+  some of the range is known. `unavailable` means none of the requested range could be verified.
+- `missing_ranges` lists uncovered intervals as `{start, end}` in UTC epoch milliseconds. `as_of` is
+  the oldest coverage check used in the response (an ISO UTC timestamp or null).
+
+Committed local history stays readable during an outage. Home Assistant asks Nightscout for uncovered
+dates on demand. Recently fetched ranges can be reused briefly in memory and do not extend local retention.
+V1 rereads the retained range on each poll. It adds returned readings and updates records with the same ID.
+An omitted record stays in local history until it ages out because V1 cannot establish whether it was
+hard-deleted. V3 applies reported soft deletes through the change feed and checks the retained range
+periodically for hard deletes and older uploads. Server limits or missing raw-read permission can leave
+gaps, even when a legacy current glucose reading is available. Recovery depends on the records
+Nightscout makes available.
+
 ## Treatments calendar
 
 `calendar.<site>_treatments` shows every Nightscout treatment as an event: meals, boluses, notes, temporary
