@@ -8,7 +8,6 @@ from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from itertools import pairwise
 from math import floor, isfinite
-import re
 from time import monotonic
 from typing import Literal, TypedDict
 
@@ -25,6 +24,8 @@ from .api import (
     NightscoutConnectionError,
     NightscoutData,
     _apply_v3_glucose,
+    _js_truthy,
+    js_number,
 )
 from .sgv_history import SGVHistory
 from .const import (
@@ -73,27 +74,13 @@ def finite_threshold_mgdl(value: object) -> float | None:
     return number if isfinite(number) else None
 
 
-_JS_DECIMAL = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
-
-
 def timeago_limit_minutes(value: object, default: float) -> float | None:
     """A Time Ago limit as lib/plugins/timeago.js uses it: `Mins || default`, then JavaScript arithmetic.
 
     Environment overrides are served as strings (ALARM_TIMEAGO_WARN_MINS=20 serves "20"), defaults as numbers.
     Returns None when the result is not a finite number: stock's `age > NaN` is never true, so it never fires.
     """
-    if value is None or value is False or value == "" or (isinstance(value, (int, float)) and not value):
-        value = default  # JavaScript falsy: null, false, 0, NaN, ""
-    if isinstance(value, bool):
-        number = float(value)
-    elif isinstance(value, (int, float)):
-        number = float(value)
-    elif isinstance(value, str):  # Number(string): surrounding whitespace ignored, decimal notation only
-        text = value.strip()
-        number = 0.0 if not text else float(text) if _JS_DECIMAL.fullmatch(text) else float("nan")
-    else:
-        return None
-    return number if isfinite(number) else None
+    return js_number(value if _js_truthy(value) else default)
 
 
 def thresholds_ordered(thresholds: Mapping[str, float]) -> bool:

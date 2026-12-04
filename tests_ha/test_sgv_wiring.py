@@ -1,6 +1,6 @@
 """Home Assistant wiring for the SGV history response action and options."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -89,6 +89,30 @@ def _entry(hass: HomeAssistant, name="Alpha", *, hostname=None, options=None):
 async def _load(hass: HomeAssistant, entry):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_timeago_accepts_stock_numeric_settings_and_strict_boundaries(hass, freezer):
+    freezer.move_to(END)
+    entry = _entry(hass)
+    await _load(hass, entry)
+    coordinator = entry.runtime_data
+    settings = coordinator.status["settings"]
+    settings.update(
+        alarmTimeagoWarn=True, alarmTimeagoWarnMins="0x10",
+        alarmTimeagoUrgent=True, alarmTimeagoUrgentMins=30,
+    )
+    warn = READING + timedelta(minutes=16)
+    urgent = READING + timedelta(minutes=30)
+    one_ms = timedelta(milliseconds=1)
+    assert coordinator.timeago(READING, warn - one_ms) == "current"
+    assert coordinator.timeago(READING, warn) == "current"
+    assert coordinator.timeago(READING, warn + one_ms) == "warn"
+    assert coordinator.timeago(READING, urgent) == "warn"
+    assert coordinator.timeago(READING, urgent + one_ms) == "urgent"
+    settings["alarmTimeagoUrgent"] = False
+    assert coordinator.timeago(READING, urgent + one_ms) == "warn"
+    settings["alarmTimeagoWarn"] = False
+    assert coordinator.timeago(READING, urgent + one_ms) == "current"
 
 
 async def _history(hass: HomeAssistant, entity_id=PROJECTION, *, user_id=None, **bounds):

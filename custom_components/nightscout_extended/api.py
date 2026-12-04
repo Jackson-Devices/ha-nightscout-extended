@@ -702,10 +702,20 @@ class NightscoutClient:
     ) -> list[Treatment]:
         # The server filters stored values before reading/normalizing them. Older
         # documents can have created_at and no v3 date in storage.
-        rows = []
+        if start >= end:
+            return []
+        rows: list[dict[str, Any]] = []
         end_predicate = "lte" if include_end_ms else "lt"
+        wire_end = _v3_iso(end)
+        upper = end.replace(microsecond=end.microsecond // 1000 * 1000)
         for key in ("date", "created_at"):
-            query = {f"{key}$gte": _v3_iso(start), f"{key}${end_predicate}": _v3_iso(end), "sort$desc": key}
+            # 15.0.6 assigns each Mongo filter[field] once per predicate.
+            # Supply one bound and stop at the local lower bound in store order.
+            query = {f"{key}${end_predicate}": wire_end, "sort$desc": key}
+            # Use the whole start second for legacy created_at strings that omit
+            # fractional digits. The effective timestamp is filtered exactly below.
+            lower = start if key == "date" else _v3_iso(start)[:19]
+            previous = None
             seen = set()
             async for page in self._v3_pages(_V3_TREATMENTS, query, limit):
                 ids = {_treatment_identity(row) for row in page}
@@ -714,7 +724,19 @@ class NightscoutClient:
                 if page and not ids.difference(seen):
                     raise NightscoutConnectionError(f"Non-progressing collection page from {_V3_TREATMENTS}")
                 seen.update(ids)
-                rows.extend(page)
+                for row in page:
+                    raw = row.get(key)
+                    when = _ms_to_dt(raw) if key == "date" else _parse_iso(raw)
+                    order = when if key == "date" else raw
+                    if when is None or (previous is not None and order > previous):
+                        raise NightscoutConnectionError(f"Unordered {key} page from {_V3_TREATMENTS}")
+                    previous = order
+                    if order < lower:
+                        continue
+                    if when < upper or (include_end_ms and when == upper):
+                        rows.append(row)
+                if previous is not None and previous < lower:
+                    break
         return _merge_v3_treatments(rows, start, end)
 
     async def _legacy_treatment_range(self, start: str, end: str, limit: int) -> Any:

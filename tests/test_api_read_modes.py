@@ -118,3 +118,54 @@ def test_v3_treatment_dose_and_duration_follow_numeric_coercion():
     }], when - timedelta(seconds=1), when + timedelta(seconds=1))
     assert len(treatments) == 1
     assert (treatments[0].carbs, treatments[0].insulin, treatments[0].duration_min) == (6.5, 1, 15)
+
+
+def test_stock_treatment_search_stops_before_large_out_of_window_history(monkeypatch):
+    from custom_components.nightscout_extended import api
+
+    start = datetime.fromisoformat("2026-12-01T12:00:00+00:00")
+    end = start + timedelta(hours=1)
+    monkeypatch.setattr(api, "_V3_MAX_PAGES", 2)
+    client = NightscoutClient(None, "https://nightscout.example", "sample-subject")
+    by_date = [
+        ("upper-excluded", end), ("newest", end - timedelta(seconds=1)),
+        ("second", end - timedelta(minutes=1)), ("at-start", start),
+        ("other-at-start", start), ("before-start", start - timedelta(milliseconds=1)),
+    ]
+    by_created_at = [("legacy-only", start + timedelta(minutes=1))]
+    historical = [(f"archived-{i}", start - timedelta(days=i + 1)) for i in range(200)]
+
+    def wire_value(when, field):
+        if field == "date":
+            return int(when.timestamp() * 1000)
+        return when.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    requests = []
+
+    async def stock(path, query):
+        assert path == "/api/v3/treatments"
+        field = query["sort$desc"]
+        # 15.0.6 stores one predicate per field. Binding a second operator
+        # overwrites the first before Mongo sees the query.
+        filters = {}
+        for param, value in query.items():
+            if param.startswith(field + "$"):
+                filters[field] = (param.split("$")[-1], wire_value(datetime.fromisoformat(value), field))
+        requests.append((field, tuple(p for p in query if p.startswith(field + "$")), int(query["skip"])))
+        fixtures = by_date if field == "date" else by_created_at
+        op, bound = filters[field]
+        matches = [
+            {"identifier": name, field: wire_value(when, field)}
+            for name, when in [*fixtures, *historical]
+            if (wire_value(when, field) < bound if op == "lt" else wire_value(when, field) <= bound)
+        ]
+        matches.sort(key=lambda row: row[field], reverse=True)
+        offset, limit = int(query["skip"]), int(query["limit"])
+        return {"status": 200, "result": matches[offset:offset + limit]}
+
+    monkeypatch.setattr(client, "_protected_v3", stock)
+    result = asyncio.run(client._v3_treatments(start, end, 4))
+    assert [item.uid for item in result] == ["at-start", "other-at-start", "legacy-only", "second", "newest"]
+    assert requests == [
+        ("date", ("date$lt",), 0), ("date", ("date$lt",), 4), ("created_at", ("created_at$lt",), 0),
+    ]
