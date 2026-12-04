@@ -26,6 +26,7 @@ integration only provides glucose. This one can run alongside it.
 | Last insulin | U | Most recent treatment with insulin; same attributes |
 | Current basal | U/h | Disabled by default; enable it if you use a pump |
 | Insulin age | h | Hours since the latest nonfuture `Insulin Change` in the site's retained treatments. Attributes `source_time` (UTC) and `event_type` identify the change. |
+| Pump battery age | h | Hours since the latest nonfuture `Pump Battery Change` in retained treatments, with UTC `source_time` and `event_type`. Battery percentages and device uploads leave this age unchanged. |
 | CGM sensor age | h | Hours since the latest nonfuture `Sensor Start` or `Sensor Change` in the site's retained treatments. Attributes `source_time` (UTC) and `event_type` identify the event. |
 | Cannula age | h | Hours since the latest nonfuture `Site Change` in the site's retained treatments. Attributes `source_time` (UTC) and `event_type` identify the site change. |
 

@@ -98,6 +98,9 @@
       "sensor_age": {
         "name": "CGM sensor age"
       },
+      "pump_battery_age": {
+        "name": "Pump battery age"
+      },
       "forecast_15": {
         "name": "Forecast in 15 minutes"
       },
