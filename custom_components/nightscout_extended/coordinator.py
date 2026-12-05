@@ -285,7 +285,9 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
             _async_set_status_issue(self.hass, entry_id, "status_units_changed", units != self._initial_units)
             _async_set_status_issue(self.hass, entry_id, "status_stale", False)
 
-    async def _async_refresh_status(self) -> None:
+    async def _async_refresh_status(self) -> bool | None:
+        """Return a scoped read outcome when this poll establishes one."""
+        available = None
         if monotonic() >= self._status_refresh_due:
             uses_api_secret = self.client.uses_api_secret
             try:
@@ -297,12 +299,17 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
                 # A failed status-only read must not invalidate healthy readings or chart bands.
                 self.client.set_uses_api_secret(uses_api_secret)
                 self._alarm_status_available = False
+                available = False
             else:
                 self._async_apply_status(status)
+                # Malformed status follows Repairs and cannot clear a read outage.
+                if self._alarm_status_available:
+                    available = True
             finally:
                 self._status_refresh_due = monotonic() + _STATUS_REFRESH_SECONDS
         if monotonic() - self._status_checked_at >= _STATUS_STALE_SECONDS:
             _async_set_status_issue(self.hass, self.config_entry.entry_id, "status_stale", True)
+        return available
 
     def _timeago_deadlines(self, when: datetime | None) -> dict[str, datetime]:
         limits = self.timeago_minutes
@@ -388,16 +395,16 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
             self.client.async_get_age_markers(),
             return_exceptions=True,
         )
-        failed_groups: set[str] = set()
+        sources: dict[str, bool] = {}
         for name, result in (
             ("calculated values", properties), ("treatments", treatments), ("SGV history", history),
             ("age markers", age_markers),
         ):
+            sources[name] = not isinstance(result, BaseException)
             if not isinstance(result, BaseException):
                 continue
             if not isinstance(result, _READ_ERRORS):
                 raise result
-            failed_groups.add(name)
             if (
                 isinstance(result, NightscoutAuthError)
                 and name != "age markers"
@@ -412,9 +419,9 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
                     translation_key="auth_failed",
                 ) from result
 
-        for name in failed_groups - self._failed_groups:
-            _LOGGER.warning("Nightscout %s could not be refreshed", name)
-        if len(failed_groups) == 4:
+        if not any(sources.values()):
+            # Home Assistant owns the total-outage transition. Keep open scoped
+            # failures until a later poll observes whether those sources recover.
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="nightscout_update_failed",
@@ -441,20 +448,21 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
                             translation_domain=DOMAIN,
                             translation_key="auth_failed",
                         ) from err
-                    if "current SGV" not in self._failed_groups:
-                        _LOGGER.warning("Nightscout current SGV window could not be read: %s", err)
-                    failed_groups.add("current SGV")
+                    sources["current SGV"] = False
                     self.glucose_available = False
+                else:
+                    sources["current SGV"] = True
             _apply_v3_glucose(data, sample)
 
-        self._failed_groups = failed_groups
         if isinstance(treatments, list):
             data.treatments = treatments
             data.treatment_issues = treatment_issues
         elif self.data is not None:
             data.treatments = self.data.treatments
             data.treatment_issues = self.data.treatment_issues
-        await self._async_refresh_status()
+        status_available = await self._async_refresh_status()
+        if status_available is not None:
+            sources["status"] = status_available
         if self.treatments_available:
             self._update_treatment_issue(data)
         data.age_markers = age_markers if isinstance(age_markers, dict) else None
@@ -465,7 +473,21 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
             except _READ_ERRORS:
                 # The pump property can fail independently of the other values.
                 data.reservoir = None
+                sources["pump reservoir"] = False
+            else:
+                sources["pump reservoir"] = True
+        self._log_source_transitions(sources)
         return data
+
+    def _log_source_transitions(self, sources: Mapping[str, bool]) -> None:
+        """Log changes for observed sources using only fixed source labels."""
+        for name, available in sources.items():
+            if available and name in self._failed_groups:
+                self._failed_groups.remove(name)
+                _LOGGER.info("Nightscout %s recovered", name)
+            elif not available and name not in self._failed_groups:
+                self._failed_groups.add(name)
+                _LOGGER.warning("Nightscout %s could not be refreshed", name)
 
     def _update_treatment_issue(self, data: NightscoutData) -> None:
         issue_id = f"malformed_treatments_{self.config_entry.entry_id}"

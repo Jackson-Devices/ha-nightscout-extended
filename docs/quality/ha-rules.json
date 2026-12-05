@@ -952,6 +952,10 @@
         {
           "path": "custom_components/nightscout_extended/api.py",
           "anchor": "class NightscoutClient"
+        },
+        {
+          "path": "tests_ha/test_outage_logging.py",
+          "anchor": "def test_partial_total_and_repeated_outages"
         }
       ]
     },
@@ -1134,10 +1138,6 @@
           "anchor": "async def async_get_config_entry_diagnostics("
         },
         {
-          "path": "custom_components/nightscout_extended/diagnostics.py",
-          "anchor": "TO_REDACT ="
-        },
-        {
           "path": "tests_ha/test_integration.py",
           "anchor": "test_diagnostics_have_no_credentials_url_or_health_values"
         },
@@ -1156,6 +1156,10 @@
         {
           "path": "tests_ha/test_coordinator_contracts.py",
           "anchor": "def test_treatment_repair_and_cached_diagnostics_survive_outage_until_empty_poll"
+        },
+        {
+          "path": "tests_ha/test_diagnostics_privacy.py",
+          "anchor": "def test_download_uses_closed_projection_for_equivalent_sites"
         }
       ]
     },

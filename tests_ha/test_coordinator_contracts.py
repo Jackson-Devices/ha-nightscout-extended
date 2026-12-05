@@ -224,7 +224,7 @@ async def test_current_sgv_read_failure_is_scoped_and_recovers(hass, aioclient_m
             assert _state(hass, "glucose").state == STATE_UNAVAILABLE
             assert _state(hass, "insulin_on_board").state == "1.35"
             assert _state(hass, "last_carbs").state == "30"
-    assert caplog.text.count("Nightscout current SGV window could not be read") == 1
+    assert caplog.text.count("Nightscout current SGV could not be refreshed") == 1
     await _refresh(hass, entry)
     assert _state(hass, "glucose").state == "153"
 

@@ -353,11 +353,9 @@ data that Nightscout still serves.
 | Calendar fails to load or reports too many treatments | Check treatment read permission. Open a shorter range if the read exceeded the server or pagination limits. For malformed treatments, check the treatment issue counts in diagnostics and correct the affected records in Nightscout. |
 | Card has no range colour or badge, or the display unit changed | Open **Settings → System → Repairs**. Check the site’s glucose thresholds, display unit and `/api/v1/status.json` if Repairs reports missing or stale settings. A local threshold badge also needs a fresh reading and enabled site alarms. If prompted after a site unit change, reload the entry. An explicit Home Assistant sensor unit still takes precedence. |
 
-To collect more detail, open the site entry’s **⋮ → Download diagnostics** in **Settings → Devices & services →
-Nightscout Extended**. The export redacts the site URL and credential. It reports plugin and display-unit
-configuration, which readings were present and treatment issue counts. If the cause is still unclear, enable
-debug logging from the integration menu, reproduce the issue, then disable logging and download the log. Review
-diagnostics, logs and screenshots for private information before sharing them. [Home Assistant troubleshooting](https://www.home-assistant.io/docs/configuration/troubleshooting/)
+To download a report, open the site's **⋮ → Download diagnostics** under **Settings → Devices & services → Nightscout Extended**. The integration reports whether it received status, whether it recognizes the glucose unit, which data fields are populated, and counts of forecast points, treatments and known treatment parsing issues. It omits the site address, credentials, alarm thresholds, glucose and insulin values, measurement times, notes, uploader names and server-supplied text.
+
+Home Assistant adds system and installed-integration metadata, setup timings and Repairs information. The download filename contains the HA config entry ID. Review the full file before sharing it. If you also collect debug logs, review them separately; HA setup messages can include the entry title. [Home Assistant troubleshooting](https://www.home-assistant.io/docs/configuration/troubleshooting/)
 
 ## Example: forecast chart
 
