@@ -1,6 +1,10 @@
 """Check the repository's Actions entry points and mandatory preflight edges."""
 
+import argparse
+import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -16,10 +20,49 @@ SUCCESS = "needs.preflight.result == 'success'"
 OPT_IN = "vars.CODEQL_ADVANCED_ENABLED == 'true'"
 READ = {"contents": "read"}
 SECURITY_WRITE = {**READ, "security-events": "write"}
-KNOWN_VALIDATE_JOBS = {
+FORK = "Jackson-Devices/ha-nightscout-extended"
+VALIDATE_PATH = ".github/workflows/validate.yml"
+MAIN = "main"
+RELEASE_EVENTS = {"push", "workflow_dispatch"}
+RELEASE_BRANCH_CONDITION = (
+    "github.ref == 'refs/heads/main' && "
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
+)
+RELEASE_READY_CONDITION = f"{SUCCESS} && needs.evidence.result == 'success'"
+FORK_CONDITION = f"{SUCCESS} && github.repository == '{FORK}'"
+ACTION_READ = {**READ, "actions": "read"}
+VALIDATE_GATES = {
     "preflight", "hassfest", "hacs", "tests", "tests-card", "tests-ha",
-    "lint", "dependency-review", "codeql-enabled", "codeql",
+    "lint", "dependency-review", "codeql-enabled", "codeql", "parity",
 }
+SITES = ["mgdl-default", "mgdl-custom", "mmol-custom"]
+LANGUAGES = ["python", "javascript-typescript", "actions"]
+BRANCH_PROOF = "release-proof"
+HA_INVENTORY = "python -B tools/quality/check_ha_rules.py --mode inventory"
+HA_READINESS = "python -B tools/quality/check_ha_rules.py --mode readiness"
+HA_RULES_CONTROLS = "python -B -m unittest discover -s tools/quality -p test_ha_rules.py"
+INSTALL_PREFLIGHT = (
+    "python -m pip --disable-pip-version-check install --only-binary :all: --require-hashes "
+    "-r .github/scripts/requirements-preflight.txt"
+)
+HA_ENV = '"$RUNNER_TEMP/ha-toolchain/bin/python"'
+HA_INSTALL = (
+    'uv venv --python 3.14 "$RUNNER_TEMP/ha-toolchain"\n'
+    f'uv pip install --python {HA_ENV} -r tests_ha/requirements.txt -r tools/quality/requirements-ha-toolchain.txt'
+)
+TYPING_AFTER_INSTALL = "!cancelled() && steps.ha_toolchain.outcome == 'success'"
+CURRENT_PARITY = (
+    "set +e\n"
+    'PARITY_SUBJECT=current PARITY_REQUIRE_V3=1 PARITY_REPORT="$RUNNER_TEMP/parity-report/current.json" \\\n'
+    '  "$RUNNER_TEMP/parity-venv/bin/python" -m pytest tests_parity --ignore=tests_parity/test_stock_contract.py \\\n'
+    "  -c tests_parity/pytest.ini -p no:cacheprovider --show-capture=no --tb=short -v\n"
+    'echo "$?" > "$RUNNER_TEMP/current-exit"'
+)
+RELEASE_CHECK = (
+    'commit=$(git rev-parse --verify HEAD)\n'
+    'test "$commit" = "$(git rev-parse --verify "$GITHUB_SHA^{commit}")"\n'
+    f'{HA_READINESS} --validate-sha "$commit"'
+)
 
 
 class WorkflowLoader(yaml.SafeLoader):
@@ -82,15 +125,18 @@ def check_lint_job(job, error, has_parity):
             error(f"{key} must be an unconditional Bash step")
     if isinstance(steps[0], dict) and steps[0].get("with") != {"persist-credentials": False}:
         error("preflight must check out the workflow commit without persistent credentials")
+    if any(isinstance(step, dict) and set(step) - {"uses", "with", "name", "shell", "run"} for step in steps):
+        error("preflight steps have unapproved options")
     gate_step = steps[2]
     gate_run = gate_step.get("run") if isinstance(gate_step, dict) else None
     commands = [
-        "python -m pip --disable-pip-version-check install --only-binary :all: --require-hashes "
-        "-r .github/scripts/requirements-preflight.txt",
+        INSTALL_PREFLIGHT,
         "python .github/scripts/check_workflow_gates.py",
         "python .github/scripts/test_workflow_gates.py",
         "python .github/scripts/check_exception_register.py",
         "python .github/scripts/test_policy_checks.py",
+        HA_INVENTORY,
+        HA_RULES_CONTROLS,
     ]
     if has_parity:
         commands.extend([
@@ -101,41 +147,139 @@ def check_lint_job(job, error, has_parity):
         error("preflight must execute the repository workflow gate checker and its controls")
 
 
-def check_entry_jobs(name, jobs, has_parity, error):
+def check_entry_jobs(name, jobs, error):
     if jobs.get("preflight") != {"uses": LINT}:
         error("preflight must be an unconditional same-commit call to workflow-lint.yml")
     required = {
-        "validate.yml": KNOWN_VALIDATE_JOBS | ({"parity"} if has_parity else set()),
+        "validate.yml": VALIDATE_GATES | {BRANCH_PROOF},
         "codeql.yml": {"preflight", "scan"},
-        "release.yml": {"preflight", "release"},
+        "release.yml": {"preflight", "evidence", "release"},
         "pr-policy.yml": {"preflight", "pr-policy"},
     }[name]
     if required - jobs.keys():
         error(f"required jobs missing: {', '.join(sorted(required - jobs.keys()))}")
-    if name == "validate.yml" and has_parity != ("parity" in jobs):
-        error("stock parity caller and reusable workflow must be present together")
 
     for job_id, job in jobs.items():
         if job_id == "preflight":
             continue
-        if job.get("needs") not in ("preflight", ["preflight"]):
-            error(f"{job_id} must directly need preflight")
-        # Every job runs on every push and pull request once preflight passes: no path or draft skips.
         condition = SUCCESS
+        expected_permissions = None
         is_scan = (name, job_id) in {("validate.yml", "codeql"), ("codeql.yml", "scan")}
         if is_scan:
             condition += f" && {OPT_IN}"
+            expected_permissions = SECURITY_WRITE
+        target = SCAN if is_scan else PARITY if (name, job_id) == ("validate.yml", "parity") else None
+        if (name, job_id) == ("validate.yml", BRANCH_PROOF):
+            needs = job.get("needs")
+            if not isinstance(needs, list) or sorted(needs, key=str) != sorted(jobs.keys() - {BRANCH_PROOF}):
+                error("release-proof must require every Validate job")
+            condition = RELEASE_BRANCH_CONDITION
+            check_release_proof(job, error)
+        elif (name, job_id) == ("release.yml", "release"):
+            if job.get("needs") != ["preflight", "evidence"]:
+                error("release must directly need preflight and evidence")
+            condition = RELEASE_READY_CONDITION
+            expected_permissions = {"contents": "write"}
+        else:
+            if job.get("needs") not in ("preflight", ["preflight"]):
+                error(f"{job_id} must directly need preflight")
+            if (name, job_id) == ("release.yml", "evidence"):
+                condition = FORK_CONDITION
+                expected_permissions = ACTION_READ
+                check_release_evidence_job(job, error)
         if not checked_condition(job.get("if"), condition):
             error(f"{job_id} has an unapproved gate condition")
-        target = SCAN if is_scan else PARITY if (name, job_id) == ("validate.yml", "parity") and has_parity else None
         if job.get("uses") != target:
             error(f"{job_id} has an unapproved reusable workflow target")
         if "with" in job or "secrets" in job:
             error(f"{job_id} must not take caller inputs or secrets")
-        is_release = (name, job_id) == ("release.yml", "release")
-        expected_permissions = SECURITY_WRITE if is_scan else {"contents": "write"} if is_release else None
         if job.get("permissions") != expected_permissions:
             error(f"{job_id} changes its approved permissions")
+
+    if name == "validate.yml":
+        check_validate_commands(jobs, error)
+
+
+def check_release_proof(job, error):
+    if (
+        set(job) != {"needs", "if", "runs-on", "timeout-minutes", "steps"}
+        or job.get("runs-on") != "ubuntu-24.04"
+        or job.get("timeout-minutes") != 2
+        or job.get("steps") != [{"run": 'echo "All required Validate jobs succeeded on main."'}]
+    ):
+        error("release-proof has an unapproved structure")
+
+
+def is_pinned_step(step, action, inputs=None):
+    expected_keys = {"uses"} if inputs is None else {"uses", "with"}
+    if not isinstance(step, dict) or set(step) != expected_keys or step.get("with") != inputs:
+        return False
+    reference = step["uses"]
+    return isinstance(reference, str) and reference.startswith(action + "@") and PIN.fullmatch(reference)
+
+
+def has_exact_run(steps, command, **options):
+    return any(
+        isinstance(step, dict)
+        and {key: value.rstrip() if key == "run" and isinstance(value, str) else value
+             for key, value in step.items() if key != "name"} == {"run": command, **options}
+        for step in steps
+    )
+
+
+def check_release_evidence_job(job, error):
+    steps = job.get("steps")
+    if (
+        set(job) != {"needs", "if", "runs-on", "timeout-minutes", "permissions", "steps"}
+        or job.get("runs-on") != "ubuntu-24.04"
+        or job.get("timeout-minutes") != 5
+        or not isinstance(steps, list)
+        or len(steps) != 4
+        or not is_pinned_step(steps[0], "actions/checkout", {"persist-credentials": False})
+        or not is_pinned_step(steps[1], "actions/setup-python", {"python-version": "3.14", "cache": ""})
+        or not has_exact_run(steps[2:3], INSTALL_PREFLIGHT)
+        or not has_exact_run(steps[3:4], RELEASE_CHECK, env={"GH_TOKEN": expression("github.token")})
+    ):
+        error("evidence has an unapproved release check")
+
+
+def require_command(jobs, job_id, command, error):
+    steps = jobs.get(job_id, {}).get("steps")
+    if not isinstance(steps, list) or not has_exact_run(steps, command):
+        error(f"{job_id} missing mandatory command: {command}")
+
+
+def check_validate_commands(jobs, error):
+    require_command(
+        jobs, "tests", "uv run --python 3.13 --with-requirements tests/requirements.txt pytest tests -q", error
+    )
+    require_command(jobs, "tests-card", "node --test tests_js/*.test.mjs", error)
+    for job_id, action, inputs in (
+        ("hassfest", "home-assistant/actions/hassfest", None),
+        ("hacs", "hacs/action", {"category": "integration", "comment": False}),
+    ):
+        steps = jobs.get(job_id, {}).get("steps")
+        if not isinstance(steps, list) or not any(is_pinned_step(step, action, inputs) for step in steps):
+            error(f"{job_id} missing its mandatory pinned validator")
+    ha = jobs.get("tests-ha", {})
+    steps = ha.get("steps")
+    if not isinstance(steps, list) or len(steps) != 5:
+        error("tests-ha must set up its checked-out toolchain and enforce coverage and typing")
+        return
+    if (
+        set(ha) != {"needs", "if", "runs-on", "timeout-minutes", "steps"}
+        or not is_pinned_step(steps[0], "actions/checkout", {"persist-credentials": False})
+        or not is_pinned_step(steps[1], "astral-sh/setup-uv", {"prune-cache": True})
+        or not has_exact_run(steps[2:3], HA_INSTALL, id="ha_toolchain")
+    ):
+        error("tests-ha has an unapproved toolchain setup")
+    if not has_exact_run(steps[3:4], f"{HA_ENV} tools/quality/ha_toolchain.py coverage --enforce"):
+        error("tests-ha missing mandatory enforced coverage")
+    if not has_exact_run(
+        steps[4:5], f"{HA_ENV} tools/quality/ha_toolchain.py typing --enforce",
+        **{"if": expression(TYPING_AFTER_INSTALL)},
+    ):
+        error("tests-ha missing mandatory enforced typing")
 
 
 def validate(root):
@@ -163,8 +307,7 @@ def validate(root):
         },
     }
     has_parity = "parity.yml" in paths
-    if has_parity:
-        triggers["parity.yml"] = {"workflow_call": None}
+    triggers["parity.yml"] = {"workflow_call": None}
     errors.extend(f"{name}: missing required workflow" for name in sorted(triggers.keys() - paths.keys()))
 
     for name, path in sorted(paths.items()):
@@ -204,7 +347,7 @@ def validate(root):
             ):
                 error(f"{job_id} cannot use continue-on-error")
         if name in {"validate.yml", "release.yml", "codeql.yml", "pr-policy.yml"}:
-            check_entry_jobs(name, jobs, has_parity, error)
+            check_entry_jobs(name, jobs, error)
             continue
         if name == "workflow-lint.yml":
             if jobs.keys() != {"workflow-lint"}:
@@ -227,13 +370,127 @@ def validate(root):
             error(f"{job_id} has unapproved permissions or another workflow edge")
         if not checked_condition(job.get("if"), " || ".join(map(caller, filenames))):
             error(f"{job_id} has an unapproved caller condition")
+        strategy = job.get("strategy")
+        expected_matrix = {"language": LANGUAGES} if job_id == "analyze" else {"site": SITES}
+        if not isinstance(strategy, dict) or strategy.get("matrix") != expected_matrix:
+            error(f"{job_id} must run every reviewed matrix entry")
+        steps = job.get("steps")
+        if job_id == "stock" and (
+            not isinstance(steps, list) or not has_exact_run(steps, CURRENT_PARITY)
+            or not has_exact_run(steps, 'exit "$(cat "$RUNNER_TEMP/current-exit")"')
+        ):
+            error("stock must run the mandatory current-product parity suite and propagate failures")
+        if job_id == "analyze" and (
+            not isinstance(steps, list) or len(steps) != 3
+            or not is_pinned_step(steps[1], "github/codeql-action/init", {
+                "languages": expression("matrix.language"), "build-mode": "none", "queries": "security-extended",
+            })
+            or not is_pinned_step(
+                steps[2], "github/codeql-action/analyze", {"category": "/language:" + expression("matrix.language")}
+            )
+        ):
+            error("analyze must initialize and run every mandatory CodeQL scan")
     return errors
 
 
-if __name__ == "__main__":
+def verify_release_validation(runs, jobs_for_attempt, repository_id, sha):
+    trusted_paths = {VALIDATE_PATH, f"{VALIDATE_PATH}@main", f"{VALIDATE_PATH}@refs/heads/main"}
+    trusted_runs = [
+        run for run in runs
+        if run.get("path") in trusted_paths
+        and run.get("event") in RELEASE_EVENTS
+        and run.get("head_branch") == MAIN
+        and run.get("head_sha") == sha
+        and (run.get("repository") or {}).get("id") == repository_id
+        and (run.get("head_repository") or {}).get("id") == repository_id
+    ]
+    if not trusted_runs:
+        raise ValueError("no trusted Validate push or dispatch on main for this repository and tag commit")
+    # Evaluate the newest eligible run, including when it is pending or failed.
+    if any(type(run.get("run_number")) is not int or run["run_number"] < 1 for run in trusted_runs):
+        raise ValueError("invalid trusted Validate run number")
+    run = max(trusted_runs, key=lambda entry: entry["run_number"])
+    if run.get("status") != "completed" or run.get("conclusion") != "success":
+        raise ValueError("latest trusted Validate run is not a completed success")
+    run_id, attempt = run.get("id"), run.get("run_attempt")
+    if type(run_id) is not int or run_id < 1 or type(attempt) is not int or attempt < 1:
+        raise ValueError("invalid Validate run or attempt identifier")
+    jobs = jobs_for_attempt(run_id, attempt)
+    labels = [
+        {"preflight / workflow-lint", "workflow-lint"},
+        *({job_id} for job_id in sorted((VALIDATE_GATES | {BRANCH_PROOF}) - {"preflight", "codeql", "parity"})),
+        *({f"parity / stock ({site})", f"stock ({site})"} for site in SITES),
+        *({f"codeql / Analyze ({language})", f"Analyze ({language})"} for language in LANGUAGES),
+    ]
+    for choices in labels:
+        matching = [job for job in jobs if job.get("name") in choices]
+        if len(matching) != 1:
+            raise ValueError(f"missing or ambiguous Validate job evidence for {sorted(choices)[0]}")
+    if any(
+        job.get("status") != "completed" or job.get("conclusion") != "success"
+        or job.get("run_id") != run_id or job.get("head_sha") != sha
+        for job in jobs
+    ):
+        raise ValueError("Validate job evidence contains skipped, stale or unsuccessful results")
+    return run_id, attempt
+
+
+def github_rows(endpoint, key, query=()):
+    result = subprocess.run(
+        [
+            "gh", "api", "--method", "GET", "--paginate", "--slurp",
+            "--header", "Accept: application/vnd.github+json",
+            "--header", "X-GitHub-Api-Version: 2022-11-28",
+            endpoint, "-F", "per_page=100", *query,
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode:
+        raise ValueError("could not read the GitHub Actions evidence API")
+    pages = json.loads(result.stdout)
+    rows = [row for page in pages for row in page[key]]
+    if not pages or len(rows) < pages[0]["total_count"]:
+        raise ValueError("incomplete GitHub Actions evidence response")
+    return rows
+
+
+def require_release_validation(sha):
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    repository_id = int(os.environ.get("GITHUB_REPOSITORY_ID", "0"))
+    if repository.casefold() != FORK.casefold() or repository_id < 1 or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("expected the designated release repository and a full tag commit SHA")
+    base = f"/repos/{repository}/actions"
+    runs = github_rows(f"{base}/workflows/validate.yml/runs", "workflow_runs", ("-f", f"head_sha={sha}"))
+
+    def jobs_for_attempt(run_id, attempt):
+        return github_rows(f"{base}/runs/{run_id}/attempts/{attempt}/jobs", "jobs")
+
+    run_id, attempt = verify_release_validation(runs, jobs_for_attempt, repository_id, sha)
+    print(f"Validate run {run_id}, attempt {attempt}, proves release commit {sha}.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-sha", help="require trusted Validate evidence for a tag commit")
+    args = parser.parse_args()
+    if args.release_sha is not None:
+        try:
+            require_release_validation(args.release_sha)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            # API output and authentication data never enter workflow logs.
+            message = str(error) if type(error) is ValueError else "unusable GitHub Actions evidence"
+            print(f"Release blocked: {message}", file=sys.stderr)
+            return 1
+        return 0
+
     errors = validate(Path.cwd())
     for error in errors:
         print(error, file=sys.stderr)
     if errors:
-        sys.exit(1)
+        return 1
     print("Workflow preflight topology passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

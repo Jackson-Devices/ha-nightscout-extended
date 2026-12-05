@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.3.0 to publish a release. The notes come from that version's section in CHANGELOG.md.
+# Publishing a v* tag requires strict HA rule readiness and successful Validate on main at the tag's commit.
 on:
   push:
     tags: ["v*"]
@@ -12,9 +12,37 @@ jobs:
   preflight:
     uses: ./.github/workflows/workflow-lint.yml
 
-  release:
+  evidence:
     needs: preflight
-    if: ${{ needs.preflight.result == 'success' }}
+    if: ${{ needs.preflight.result == 'success' && github.repository == 'Jackson-Devices/ha-nightscout-extended' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: ''
+      - name: Install workflow gate checker dependency
+        run: >-
+          python -m pip --disable-pip-version-check install --only-binary :all: --require-hashes
+          -r .github/scripts/requirements-preflight.txt
+      - name: Require strict HA rule readiness and Validate evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(git rev-parse --verify HEAD)
+          test "$commit" = "$(git rev-parse --verify "$GITHUB_SHA^{commit}")"
+          python -B tools/quality/check_ha_rules.py --mode readiness --validate-sha "$commit"
+
+  release:
+    needs: [preflight, evidence]
+    if: ${{ needs.preflight.result == 'success' && needs.evidence.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

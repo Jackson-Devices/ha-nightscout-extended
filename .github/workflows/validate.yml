@@ -79,7 +79,7 @@ jobs:
     needs: preflight
     if: ${{ needs.preflight.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -87,7 +87,16 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           prune-cache: true
-      - run: uv run --python 3.14 --with-requirements tests_ha/requirements.txt pytest tests_ha -q -c tests_ha/pytest.ini -p no:cacheprovider
+      - name: Install strict HA toolchain
+        id: ha_toolchain
+        run: |
+          uv venv --python 3.14 "$RUNNER_TEMP/ha-toolchain"
+          uv pip install --python "$RUNNER_TEMP/ha-toolchain/bin/python" -r tests_ha/requirements.txt -r tools/quality/requirements-ha-toolchain.txt
+      - name: Test HA and enforce coverage
+        run: '"$RUNNER_TEMP/ha-toolchain/bin/python" tools/quality/ha_toolchain.py coverage --enforce'
+      - name: Enforce strict HA typing
+        if: ${{ !cancelled() && steps.ha_toolchain.outcome == 'success' }}
+        run: '"$RUNNER_TEMP/ha-toolchain/bin/python" tools/quality/ha_toolchain.py typing --enforce'
 
   lint:
     needs: preflight
@@ -148,3 +157,13 @@ jobs:
     needs: preflight
     if: ${{ needs.preflight.result == 'success' }}
     uses: ./.github/workflows/parity.yml
+
+  # A workflow can conclude success with skipped jobs. This job must itself succeed
+  # on the trusted branch, after every direct and reusable Validate job succeeds.
+  release-proof:
+    needs: [preflight, hassfest, hacs, tests, tests-card, tests-ha, lint, dependency-review, codeql-enabled, codeql, parity]
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "All required Validate jobs succeeded on main."
