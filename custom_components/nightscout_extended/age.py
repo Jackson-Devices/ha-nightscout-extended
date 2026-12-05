@@ -11,4 +11,5 @@ class AgeSignal:
 
 AGE_SIGNALS = (
     AgeSignal("insulin_age", "iage"),
+    AgeSignal("cannula_age", "cage"),
 )

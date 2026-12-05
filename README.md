@@ -26,6 +26,7 @@ integration only provides glucose. This one can run alongside it.
 | Last insulin | U | Most recent treatment with insulin; same attributes |
 | Current basal | U/h | Disabled by default; enable it if you use a pump |
 | Insulin age | h | Whole hours reported by Nightscout’s `iage` plugin. |
+| Cannula age | h | Whole hours reported by Nightscout’s `cage` plugin. |
 
 The age sensors use `/api/v2/properties/iage,cage,sage,bage` for both legacy and v3 collection modes.
 Enable the corresponding Nightscout plugins and allow reads of entries and treatments. Home Assistant uses
