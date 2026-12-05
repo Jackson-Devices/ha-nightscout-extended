@@ -175,7 +175,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: NightscoutConfigEntry) 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: NightscoutConfigEntry) -> None:
-    """Delete the owned private cache only when removing its config entry."""
+    """Remove the private SGV cache for the config entry."""
     source = NightscoutSGVSource(_create_client(hass, entry))
     await _create_history(hass, entry, source).async_remove()
     async_clear_status_issues(hass, entry.entry_id)

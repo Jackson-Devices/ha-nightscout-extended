@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import NightscoutConfigEntry
 
-TO_REDACT = {CONF_API_KEY, CONF_URL, "customTitle", "baseURL"}
+TO_REDACT = {CONF_API_KEY, CONF_URL, "reservoir_uploader", "customTitle", "baseURL"}
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: NightscoutConfigEntry) -> dict[str, Any]:
@@ -26,7 +26,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Nightsc
     issues = values.pop("treatment_issues", {})
     return {
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
-        "options": dict(entry.options),
+        "options": async_redact_data(dict(entry.options), TO_REDACT),
         "nightscout": {
             "version": status.get("version"),
             "units": (status.get("settings") or {}).get("units"),

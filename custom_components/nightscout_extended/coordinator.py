@@ -446,6 +446,13 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         if self.treatments_available:
             self._update_treatment_issue(data)
         data.age_markers = age_markers if isinstance(age_markers, dict) else None
+        enabled = self._site_settings.get("enable")
+        if isinstance(enabled, list) and "pump" in enabled:
+            try:
+                data.reservoir = await self.client.async_get_reservoir()
+            except _READ_ERRORS:
+                # The pump property can fail independently of the other values.
+                data.reservoir = None
         return data
 
     def _update_treatment_issue(self, data: NightscoutData) -> None:

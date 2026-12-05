@@ -120,6 +120,9 @@
       "pump_battery_age": {
         "name": "Pump battery age"
       },
+      "insulin_remaining": {
+        "name": "Insulin remaining"
+      },
       "forecast_15": {
         "name": "Forecast in 15 minutes"
       },

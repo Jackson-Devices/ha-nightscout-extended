@@ -121,6 +121,14 @@ class Treatment:
 
 
 @dataclass(frozen=True)
+class ReservoirReading:
+    """The numeric amount and source metadata of Nightscout's selected pump."""
+
+    units: float
+    source_time: datetime | None
+    uploader: str | None
+
+@dataclass(frozen=True)
 class AgeMarker:
     """Age in whole hours and original event time reported by a Nightscout plugin."""
 
@@ -145,6 +153,7 @@ class NightscoutData:
     forecast: list[ForecastPoint] = field(default_factory=list)
     treatments: list[Treatment] = field(default_factory=list)  # sorted by time, past and future
     age_markers: dict[str, AgeMarker] | None = None
+    reservoir: ReservoirReading | None = None
     alarm_glucose: float | None = None
     alarm_glucose_time: datetime | None = None
     forecast_source_time: datetime | None = None
@@ -803,6 +812,21 @@ class NightscoutClient:
             # Storage membership was checked above. The calendar applies overlap to the occurrence.
             return _project_treatments(rows, raw_amounts=True, on_issue=on_issue)
         return _merge_v3_treatments(rows, start, end, on_issue=on_issue)
+
+    async def async_get_reservoir(self) -> ReservoirReading | None:
+        """Read Nightscout's native pump selection in either API mode."""
+        properties = await self._get("/api/v2/properties/pump")
+        if not isinstance(properties, dict):
+            raise NightscoutConnectionError("Unexpected pump properties response")
+        selected = _object(properties.get("pump"))
+        raw = _object(selected.get("pump")).get("reservoir")
+        if type(raw) is not int and (type(raw) is not float or not math.isfinite(raw)):
+            return None
+
+        # Native clockMills already reflects the pump.clock and upload-time
+        # fallback used to choose this row.
+        source_time = _ms_to_dt(selected.get("clockMills"))
+        return ReservoirReading(raw, source_time, _source_id(selected.get("device")))
 
     async def _async_get_treatment_rows(self, start: datetime, end: datetime, limit: int) -> Any:
         return await self._get(

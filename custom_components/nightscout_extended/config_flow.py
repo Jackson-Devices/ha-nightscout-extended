@@ -148,6 +148,7 @@ class NightscoutExtendedOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             options = dict(current_options)
+            options.pop("reservoir_uploader", None)
             options[CONF_SCAN_INTERVAL] = int(user_input[CONF_SCAN_INTERVAL])
             options[CONF_API_VERSION] = user_input.get(CONF_API_VERSION, current_options.get(CONF_API_VERSION, "auto"))
             days = float(

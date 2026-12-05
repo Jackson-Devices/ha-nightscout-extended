@@ -98,6 +98,19 @@ periodically for hard deletes and older uploads. Server limits or missing raw-re
 gaps, even when a legacy current glucose reading is available. Recovery depends on the records
 Nightscout makes available.
 
+### Insulin remaining
+
+The **Insulin remaining** sensor shows the numeric reservoir amount in U for the pump selected by
+Nightscout. Enable the `pump` plugin on your site. Both legacy and v3 modes read the calculated
+`/api/v2/properties/pump` response with the same read permissions as other v2 properties.
+Nightscout pools pump records from its upload window and decides which is current using its pump clock
+rules and your site's `PUMP_URGENT_CLOCK` setting. A stale-clock warning can accompany a reported amount.
+
+The sensor keeps zero and fractional values. Its `source_time` and `uploader` attributes use the clock
+and device that Nightscout exposes for the selected record. A disabled plugin, missing property,
+denied read, or missing numeric amount leaves the sensor unavailable. Text such as `50+ U` cannot supply
+an exact reading. The other sensor and calendar reads are independent.
+
 ## Treatments calendar
 
 `calendar.<site>_treatments` shows every Nightscout treatment as an event: meals, boluses, notes, temporary
