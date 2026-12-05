@@ -90,6 +90,7 @@ const FORECAST_AHEAD_MIN = 30;
 export const logic = {
   classify(value, ageMin, staleMin, t, thresholdDivisor = 1) {
     if (!Number.isFinite(value) || !Number.isFinite(ageMin) || ageMin > staleMin) return "stale";
+    if (!t) return "unknown";
     if (value < t.urgent_low / thresholdDivisor) return "urgent_low";
     if (value < t.low / thresholdDivisor) return "low";
     if (value <= t.high / thresholdDivisor) return "in_range";
@@ -396,10 +397,11 @@ class NightscoutGlucoseCard extends HTMLElement {
       );
     }
     if (!glucoseId) {
-      // No registry info: only this integration's glucose sensor carries thresholds_mgdl.
-      glucoseId = Object.keys(hass.states).find(
-        (id) => id.startsWith("sensor.") && hass.states[id].attributes && hass.states[id].attributes.thresholds_mgdl
-      );
+      // Without registry information, use the site's threshold attributes to find our glucose sensor.
+      glucoseId = Object.keys(hass.states).find((id) => {
+        const attrs = hass.states[id].attributes;
+        return id.startsWith("sensor.") && (attrs?.thresholds_mgdl || attrs?.thresholds_status === "thresholds_invalid");
+      });
     }
     if (!glucoseId) return {};
 
@@ -547,7 +549,9 @@ class NightscoutGlucoseCard extends HTMLElement {
     const lastMs = glucoseTimeMs(g, last);
     const now = Date.now();
     const ageMin = (now - lastMs) / 60000;
-    const t = logic.thresholds(g.attributes && g.attributes.thresholds_mgdl);
+    const thresholdsInvalid = g.attributes?.thresholds_status === "thresholds_invalid";
+    const thresholdMessage = "Site thresholds unavailable";
+    const t = thresholdsInvalid ? null : logic.thresholds(g.attributes?.thresholds_mgdl);
     // Compare in the stored unit to avoid a floating-point round trip.
     const mmolFallback = !hasError && mmol && Number.isFinite(mgdl) && !Number.isFinite(g.attributes?.native_mgdl);
     const comparisonValue = mmolFallback ? value : mgdl;
@@ -558,7 +562,7 @@ class NightscoutGlucoseCard extends HTMLElement {
     const night = logic.isNight(new Date().getHours(), cfg);
     const theme = g.attributes?.site_theme;
     const themeMissing = cfg.colour_mode === "site" && typeof theme !== "string";
-    const c = logic.paint(themeMissing ? "stale" : level, cfg, theme, night);
+    const c = logic.paint(themeMissing || thresholdsInvalid ? "stale" : level, cfg, theme, night);
 
     el.wrap.style.setProperty("--ngc-bg", c.bg);
     el.wrap.style.setProperty("--ngc-fg", c.fg);
@@ -591,9 +595,10 @@ class NightscoutGlucoseCard extends HTMLElement {
     const pct = Number.isFinite(ageMin) ? Math.max(0, Math.min(100, 100 - (ageMin / barSpan) * 100)) : 0;
     el.fill.style.width = `${pct}%`;
 
-    el.footer.hidden = !cfg.show_footer;
+    el.footer.hidden = !cfg.show_footer && !thresholdsInvalid;
+    const parts = [];
+    if (thresholdsInvalid) parts.push(`⚠ ${thresholdMessage}`);
     if (cfg.show_footer) {
-      const parts = [];
       if (stale) parts.push("⚠ No recent reading");
       if (themeMissing) parts.push("⚠ Site theme unavailable: update the integration or pick a colour mode");
       const iob = num(this._state("iob"));
@@ -602,16 +607,14 @@ class NightscoutGlucoseCard extends HTMLElement {
       if (Number.isFinite(iob)) parts.push(`IOB ${iob.toFixed(2)} U`);
       if (Number.isFinite(cob)) parts.push(`COB ${Math.round(cob)} g`);
       if (Number.isFinite(fc) && !stale) parts.push(`30 min ≈ ${formatGlucose(fc, mmol)}`);
-      el.footer.replaceChildren(...parts.map((p) => Object.assign(document.createElement("span"), { textContent: p })));
     }
+    el.footer.replaceChildren(...parts.map((p) => Object.assign(document.createElement("span"), { textContent: p })));
 
     const readingLabel = `${el.value.textContent} ${mmol ? "mmol/L" : "mg/dL"}`;
     const alarmLabel = alarm ? `, ${alarm}` : "";
-    el.wrap.setAttribute(
-      "aria-label",
-      stale ? `No recent glucose reading (${el.age.textContent})`
-        : `Glucose ${readingLabel}, ${el.delta.textContent}, ${el.age.textContent}${alarmLabel}`
-    );
+    const summary = stale ? `No recent glucose reading (${el.age.textContent})`
+      : `Glucose ${readingLabel}, ${el.delta.textContent}, ${el.age.textContent}${alarmLabel}`;
+    el.wrap.setAttribute("aria-label", thresholdsInvalid ? `${summary}, ${thresholdMessage}` : summary);
 
     el.chart.style.display = cfg.show_chart ? "" : "none";
     if (cfg.show_chart) this._drawChart(c.fg, t, stale ? null : [lastMs, mgdl]);
@@ -649,8 +652,8 @@ class NightscoutGlucoseCard extends HTMLElement {
       : [];
 
     // Keep the default chart scale whenever the visible data and target fit.
-    let lo = Math.min(CHART_LO, t.low, t.high);
-    let hi = Math.max(CHART_HI, t.low, t.high);
+    let lo = t ? Math.min(CHART_LO, t.low, t.high) : CHART_LO;
+    let hi = t ? Math.max(CHART_HI, t.low, t.high) : CHART_HI;
     for (const [time, mgdl] of pts.concat(forecast)) {
       if (time < t0 || time > t1 || !Number.isFinite(mgdl)) continue;
       lo = Math.min(lo, mgdl);
@@ -666,10 +669,11 @@ class NightscoutGlucoseCard extends HTMLElement {
         forecast.map(([time, mgdl]) => `L${X(time)},${Y(mgdl)}`).join("");
     }
     const dash = 'vector-effect="non-scaling-stroke"';
-    this._el.chart.innerHTML = `
+    const bands = t ? `
       <rect x="0" y="${Y(t.high)}" width="1000" height="${Y(t.low) - Y(t.high)}" fill="${col}" opacity="0.18"/>
       <line x1="0" x2="1000" y1="${Y(t.high)}" y2="${Y(t.high)}" stroke="${col}" stroke-opacity="0.5" stroke-width="2" stroke-dasharray="10 8" ${dash}/>
-      <line x1="0" x2="1000" y1="${Y(t.low)}" y2="${Y(t.low)}" stroke="${col}" stroke-opacity="0.5" stroke-width="2" stroke-dasharray="10 8" ${dash}/>
+      <line x1="0" x2="1000" y1="${Y(t.low)}" y2="${Y(t.low)}" stroke="${col}" stroke-opacity="0.5" stroke-width="2" stroke-dasharray="10 8" ${dash}/>` : "";
+    this._el.chart.innerHTML = `${bands}
       <line x1="${X(now)}" x2="${X(now)}" y1="0" y2="400" stroke="${col}" stroke-opacity="0.15" stroke-dasharray="4 6" ${dash}/>
       <path d="${line}" fill="none" stroke="${col}" stroke-opacity="0.35" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" ${dash}/>
       <path d="${fline}" fill="none" stroke="${col}" stroke-opacity="0.3" stroke-width="3" stroke-dasharray="2 8" stroke-linecap="round" ${dash}/>`;

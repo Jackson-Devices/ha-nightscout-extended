@@ -36,6 +36,10 @@ class NightscoutConnectionError(Exception):
     """Nightscout could not be reached or answered with something unexpected."""
 
 
+class NightscoutStatusError(NightscoutConnectionError):
+    """Nightscout replied with a JSON value that has no status settings."""
+
+
 class NightscoutResponseError(NightscoutConnectionError):
     """Nightscout did not send valid JSON."""
 
@@ -351,7 +355,7 @@ class NightscoutClient:
             self._use_secret = True
             status = await self._get("/api/v1/status.json")
         if not isinstance(status, dict) or "settings" not in status:
-            raise NightscoutConnectionError("This doesn't look like a Nightscout site")
+            raise NightscoutStatusError("This doesn't look like a Nightscout site")
         # Older Nightscout returns status without auth, so prove the credential on a protected call.
         await self._get("/api/v2/properties/bgnow")
         return status
