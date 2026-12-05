@@ -26,6 +26,7 @@ integration only provides glucose. This one can run alongside it.
 | Last insulin | U | Most recent treatment with insulin; same attributes |
 | Current basal | U/h | Disabled by default; enable it if you use a pump |
 | Insulin age | h | Whole hours reported by Nightscout’s `iage` plugin. |
+| Pump battery age | h | Whole hours reported by Nightscout’s `bage` plugin. |
 | CGM sensor age | h | Whole hours reported by Nightscout’s `sage` plugin, with the selected sensor event type. |
 | Cannula age | h | Whole hours reported by Nightscout’s `cage` plugin. |
 
