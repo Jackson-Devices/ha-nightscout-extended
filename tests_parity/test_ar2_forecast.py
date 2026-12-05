@@ -20,14 +20,14 @@ def _stock_predictions(properties):
 
 
 async def test_stock_ar2_timestamps_clear_and_recover_in_loaded_ha(
-    hass, stock, stock_versions, stock_wire, monkeypatch,
+    hass, stock, stock_versions, stock_wire,
 ):
     contract, name, _, docs, alternate = stock_versions
     wire, _, _, _, fresh = stock_wire
     reader = await hass.async_add_executor_job(read_subject, stock, name, contract)
     stale = alternate[0]
 
-    async with parity._integration(hass, reader, monkeypatch) as (entry, entities, _):
+    async with parity._integration(hass, reader, contract) as (entry, entities, _):
         def forecast_state(minutes):
             return parity._state(hass, entities, f"forecast_{minutes}")
 
