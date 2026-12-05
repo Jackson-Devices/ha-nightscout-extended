@@ -1,7 +1,5 @@
 """Exercise credential reconfiguration through the Home Assistant entry flow."""
 
-import hashlib
-
 import pytest
 from homeassistant import config_entries
 from homeassistant.const import CONF_API_KEY, CONF_URL
@@ -21,7 +19,9 @@ from signal_site import _mock_disabled_ages, _mock_v1_sgv
 URL = "https://reconfigure.example.invalid"
 STATUS = f"{URL}/api/v1/status.json"
 READ_PROBE = f"{URL}/api/v2/properties/bgnow"
-VALID_SECRET = "fixture-new-secret"
+VALID_SECRET = "abc"
+# Known SHA-1 test vector for the ASCII fixture above.
+EXPECTED_SECRET_HEADER = "a9993e364706816aba3e25717850c26c9cd0d89d"
 
 
 def _mock_legacy_setup_reads(aioclient_mock):
@@ -54,11 +54,9 @@ async def test_credential_flow_validates_saved_site_then_reloads_once(
     entry = MockConfigEntry(domain=DOMAIN, unique_id=URL, title="Saved site", data=old_data, options=old_options)
     entry.add_to_hass(hass)
     entry_id = entry.entry_id
-    secret_digest = hashlib.sha1(VALID_SECRET.encode()).hexdigest()
-
     async def read_probe(method, url, _data):
         headers = aioclient_mock.mock_calls[-1][3] or {}
-        authorized = url.query.get("token") == "fixture-old" or headers.get("api-secret") == secret_digest
+        authorized = url.query.get("token") == "fixture-old" or headers.get("api-secret") == EXPECTED_SECRET_HEADER
         return AiohttpClientMockResponse(method, url, status=200 if authorized else 401, json={})
 
     _mock_legacy_setup_reads(aioclient_mock)
@@ -110,7 +108,7 @@ async def test_credential_flow_validates_saved_site_then_reloads_once(
     # One secret-mode validation succeeds after token mode fails. Setup then
     # uses the saved secret mode, so only two successful probes are expected.
     assert sum(
-        url.path.endswith("/bgnow") and (headers or {}).get("api-secret") == secret_digest
+        url.path.endswith("/bgnow") and (headers or {}).get("api-secret") == EXPECTED_SECRET_HEADER
         for _method, url, _data, headers in calls
     ) == 2
 
