@@ -126,6 +126,8 @@ class _Nightscout:
             return reply({"version": "15.0.9", "settings": {"units": "mg/dl", "customTitle": self.name}})
         if url.path in {"/api/v2/properties/bgnow", PROPERTIES}:
             return reply({"bgnow": self.bgnow})
+        if url.path == "/api/v2/properties/iage,cage,sage,bage":
+            return reply({})
         if url.path == "/api/v3/version":
             if not self.v3:
                 return reply({}, status=404)

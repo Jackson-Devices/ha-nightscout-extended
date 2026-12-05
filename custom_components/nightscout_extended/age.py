@@ -1,0 +1,14 @@
+"""Mapping between the installed age sensors and stock Nightscout properties."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class AgeSignal:
+    key: str
+    plugin: str
+
+
+AGE_SIGNALS = (
+    AgeSignal("insulin_age", "iage"),
+)

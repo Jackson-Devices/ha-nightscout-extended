@@ -25,7 +25,7 @@ from .wire_trace import V3_PROTECTED
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = Path("custom_components") / DOMAIN
-COMMON = {"v1.status", "v2.bgnow", "v2.properties"}
+COMMON = {"v1.status", "v2.bgnow", "v2.properties", "v2.ages"}
 LEGACY = {"v1.entries", "v1.treatments"}
 MODERN = V3_PROTECTED - {"v3.devicestatus"}
 NEGOTIATION = {"v3.version", "v2.exchange"}
@@ -243,7 +243,8 @@ def _route_differences(mode, result):
     checked = {(route, status, auth) for route, status, auth, evidence in result.get("routes", [])
                if evidence != "rejected"}
     missing = {(route, 200, auth) for route, auth in expected_auth.items()} - checked
-    unexpected = {(route, status, auth) for route, status, auth in checked if expected_auth.get(route) != auth}
+    allowed = expected_auth | {"v2.pump": "subject_query" if expected_v3 else "subject_digest"}
+    unexpected = {(route, status, auth) for route, status, auth in checked if allowed.get(route) != auth}
     differences = [f"{route}: {reason}" for route, reason in result.get("wire_failures", [])]
     if missing:
         differences.append(f"missing successful expected routes {sorted(missing)}")

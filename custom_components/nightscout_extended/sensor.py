@@ -14,7 +14,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfBloodGlucoseConcentration
+from homeassistant.const import UnitOfBloodGlucoseConcentration, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_point_in_utc_time
@@ -23,6 +23,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .alarm import evaluate_simple_alarm
+from .age import AGE_SIGNALS, AgeSignal
 from .api import NightscoutData
 from .const import UNIT_MMOL
 from .coordinator import NightscoutConfigEntry, NightscoutCoordinator
@@ -53,6 +54,7 @@ class NightscoutSensorDescription(SensorEntityDescription):
     value_fn: Callable[[NightscoutData], Any]
     attrs_fn: Callable[[NightscoutData], dict[str, Any]] | None = None
     glucose: bool = False  # follows the site's mg/dL or mmol/L setting
+    available_fn: Callable[[NightscoutData], bool] | None = None
     forecast_minutes: int | None = None
 
 
@@ -86,6 +88,31 @@ def _forecast(minutes: int) -> Callable[[NightscoutData], float | None]:
         point = data.forecast_at(minutes)
         return point.mgdl if point else None
     return fn
+
+
+def _age_description(signal: AgeSignal) -> NightscoutSensorDescription:
+    def hours(data: NightscoutData) -> int | None:
+        marker = (data.age_markers or {}).get(signal.plugin)
+        return marker.hours if marker is not None else None
+
+    def attributes(data: NightscoutData) -> dict[str, Any]:
+        marker = (data.age_markers or {}).get(signal.plugin)
+        if marker is None:
+            return {}
+        attrs = {"source_time": marker.time.isoformat(), "source_plugin": signal.plugin}
+        if marker.event_type is not None:
+            attrs["event_type"] = marker.event_type
+        return attrs
+
+    return NightscoutSensorDescription(
+        key=signal.key,
+        translation_key=signal.key,
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        value_fn=hours,
+        attrs_fn=attributes,
+        available_fn=lambda data: data.age_markers is not None,
+    )
 
 
 SENSORS: tuple[NightscoutSensorDescription, ...] = (
@@ -179,6 +206,7 @@ SENSORS: tuple[NightscoutSensorDescription, ...] = (
         forecast_minutes=30,
         attrs_fn=_forecast_attrs,
     ),
+    *(_age_description(signal) for signal in AGE_SIGNALS),
 )
 
 
@@ -260,6 +288,9 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
     def available(self) -> bool:
         if not super().available:
             return False
+        check = self.entity_description.available_fn
+        if check is not None:
+            return check(self.coordinator.data)
         key = self.entity_description.key
         if key in ("last_carbs", "last_insulin"):
             return self.coordinator.treatments_available

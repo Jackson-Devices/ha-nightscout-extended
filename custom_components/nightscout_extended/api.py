@@ -21,6 +21,7 @@ from urllib.parse import quote
 import aiohttp
 from yarl import URL
 
+from .age import AGE_SIGNALS
 from .treatment_time import treatment_end, treatment_start
 
 _LOGGER = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ ApiVersion = Literal["auto", "v1", "v2", "v3"]
 API_VERSIONS = ("auto", "v1", "v2", "v3")
 
 PROPERTIES = "bgnow,delta,direction,iob,cob,ar2,basal"
+AGE_PROPERTIES_PATH = "/api/v2/properties/iage,cage,sage,bage"
 _V1_TREATMENTS = "/api/v1/treatments.json"
 _TREATMENT_LIMIT = 1000
 _CALENDAR_PAGE_SIZE = 1000
@@ -118,6 +120,15 @@ class Treatment:
         return self.event_type
 
 
+@dataclass(frozen=True)
+class AgeMarker:
+    """Age in whole hours and original event time reported by a Nightscout plugin."""
+
+    hours: int
+    time: datetime
+    event_type: str | None = None
+
+
 @dataclass
 class NightscoutData:
     """One poll's worth of values. Glucose values are always mg/dL here."""
@@ -133,6 +144,7 @@ class NightscoutData:
     basal: float | None = None
     forecast: list[ForecastPoint] = field(default_factory=list)
     treatments: list[Treatment] = field(default_factory=list)  # sorted by time, past and future
+    age_markers: dict[str, AgeMarker] | None = None
     alarm_glucose: float | None = None
     alarm_glucose_time: datetime | None = None
     forecast_source_time: datetime | None = None
@@ -927,6 +939,34 @@ class NightscoutClient:
         treatments = parse_treatments(items, on_issue=report)
         finish()
         return treatments
+
+    async def async_get_age_markers(self) -> dict[str, AgeMarker]:
+        """Read what the enabled stock age plugins expose in either API mode."""
+        properties = await self._get(AGE_PROPERTIES_PATH)
+        if not isinstance(properties, dict):
+            raise NightscoutConnectionError("Invalid Nightscout age properties response")
+
+        markers = {}
+        for signal in AGE_SIGNALS:
+            if signal.plugin not in properties:
+                continue
+            raw = _object(properties[signal.plugin])
+            event_type = None
+            if signal.plugin == "sage":
+                event_type = raw.get("min")
+                if event_type not in ("Sensor Start", "Sensor Change"):
+                    raise NightscoutConnectionError("Invalid Nightscout sensor age selection")
+                raw = _object(raw.get(event_type))
+
+            if raw.get("found") is False:
+                continue
+            hours = raw.get("age")
+            clock = raw.get("treatmentDate")
+            when = _ms_to_dt(clock) if type(clock) in (int, float) and clock > 0 else None
+            if raw.get("found") is not True or type(hours) is not int or hours < 0 or when is None:
+                raise NightscoutConnectionError("Invalid Nightscout age property")
+            markers[signal.plugin] = AgeMarker(hours, when, event_type)
+        return markers
 
     async def async_get_data(
         self, past: timedelta = timedelta(hours=48), ahead: timedelta = timedelta(days=62),

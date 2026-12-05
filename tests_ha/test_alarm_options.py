@@ -17,7 +17,7 @@ from custom_components.nightscout_extended.const import (
     DOMAIN,
 )
 
-from signal_site import _mock_v1_sgv
+from signal_site import _mock_disabled_ages, _mock_v1_sgv
 
 
 URL = "https://ns.example.com"
@@ -47,6 +47,7 @@ async def _setup(hass, aioclient_mock, status=STATUS, options=None):
         f"{URL}/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal", json={}
     )
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
+    _mock_disabled_ages(aioclient_mock, site_url=URL)
     _mock_v1_sgv(aioclient_mock, site_url=URL)
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_URL: URL}, options=options or {})
     entry.add_to_hass(hass)

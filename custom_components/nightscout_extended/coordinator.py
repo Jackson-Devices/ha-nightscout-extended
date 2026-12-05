@@ -376,17 +376,19 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
     async def _async_poll(self) -> NightscoutData:
         now = dt_util.utcnow()
         treatment_issues: dict[str, int | dict[str, int]] = {}
-        properties, treatments, history = await asyncio.gather(
+        properties, treatments, history, age_markers = await asyncio.gather(
             self.client.async_get_data(calculated_only=True),
             self.client.async_get_treatments(
                 now - timedelta(hours=48), now + timedelta(days=62), issues=treatment_issues,
             ),
             self.history.async_refresh(now),
+            self.client.async_get_age_markers(),
             return_exceptions=True,
         )
         failed_groups: set[str] = set()
         for name, result in (
             ("calculated values", properties), ("treatments", treatments), ("SGV history", history),
+            ("age markers", age_markers),
         ):
             if not isinstance(result, BaseException):
                 continue
@@ -395,6 +397,7 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
             failed_groups.add(name)
             if (
                 isinstance(result, NightscoutAuthError)
+                and name != "age markers"
                 and (name != "SGV history" or self.client.uses_v3)
                 and (
                     result.status != 403
@@ -405,7 +408,7 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
 
         for name in failed_groups - self._failed_groups:
             _LOGGER.warning("Nightscout %s could not be refreshed", name)
-        if len(failed_groups) == 3:
+        if len(failed_groups) == 4:
             raise UpdateFailed("No Nightscout data source responded successfully")
 
         self.calculations_available = isinstance(properties, NightscoutData)
@@ -442,6 +445,7 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         await self._async_refresh_status()
         if self.treatments_available:
             self._update_treatment_issue(data)
+        data.age_markers = age_markers if isinstance(age_markers, dict) else None
         return data
 
     def _update_treatment_issue(self, data: NightscoutData) -> None:
