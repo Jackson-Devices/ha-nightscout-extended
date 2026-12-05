@@ -23,6 +23,10 @@ jobs:
     if: ${{ needs.preflight.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -38,3 +42,10 @@ jobs:
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
           python3 .github/scripts/check_pr_policy.py
+      # U-8: an agent cannot approve its own work. Every recorded approval must be a comment the owner typed;
+      # one posted through an app (Codex, Claude Code) fails.
+      - name: Check owner approvals were typed by a person
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python3 .github/scripts/check_approval_authors.py

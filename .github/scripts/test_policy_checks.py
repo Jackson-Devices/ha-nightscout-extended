@@ -3,6 +3,7 @@
 from pathlib import Path
 import unittest
 
+from check_approval_authors import check as check_authors
 from check_exception_register import check
 from check_pr_policy import REQUIRED_HEADINGS, changelog_errors, template_errors
 
@@ -95,6 +96,45 @@ class PullRequestPolicyTests(unittest.TestCase):
         self.assertTrue(changelog_errors(["custom_components/nightscout_extended/api.py"]))
         self.assertEqual(changelog_errors(["custom_components/nightscout_extended/api.py", "CHANGELOG.md"]), [])
         self.assertEqual(changelog_errors(["tests_parity/conftest.py", ".github/workflows/parity.yml"]), [])
+
+
+class ApprovalAuthorTests(unittest.TestCase):
+    URL = f"https://github.com/{REPO}/pull/15#issuecomment-123"
+
+    def comment(self, **fields):
+        base = {"issue_url": f"https://api.github.com/repos/{REPO}/issues/15", "performed_via_github_app": None,
+                "body": "Approved: docs-conditions exempt."}
+        base.update(fields)
+        return lambda path: base
+
+    def test_comment_typed_by_a_person_passes(self):
+        self.assertEqual(check_authors([("x", self.URL)], REPO, self.comment()), [])
+
+    def test_codex_connector_comment_fails(self):
+        errors = check_authors([("x", self.URL)], REPO,
+                               self.comment(performed_via_github_app={"slug": "chatgpt-codex-connector"}))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("chatgpt-codex-connector", errors[0])
+
+    def test_claude_comment_fails(self):
+        errors = check_authors([("x", self.URL)], REPO, self.comment(performed_via_github_app={"slug": "claude"}))
+        self.assertIn("'claude'", errors[0])
+
+    def test_missing_comment_fails(self):
+        self.assertIn("does not exist", check_authors([("x", self.URL)], REPO, lambda path: None)[0])
+
+    def test_comment_on_another_pull_request_fails(self):
+        errors = check_authors([("x", self.URL)], REPO,
+                               self.comment(issue_url=f"https://api.github.com/repos/{REPO}/issues/16"))
+        self.assertIn("is not on #15", errors[0])
+
+    def test_link_outside_the_repository_fails(self):
+        errors = check_authors([("x", "https://github.com/someone/else/pull/1#issuecomment-1")], REPO,
+                               self.comment())
+        self.assertIn("is not a comment on", errors[0])
+
+    def test_empty_comment_fails(self):
+        self.assertIn("is empty", check_authors([("x", self.URL)], REPO, self.comment(body="  "))[0])
 
 
 if __name__ == "__main__":

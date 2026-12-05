@@ -85,6 +85,16 @@ class WorkflowGateTests(unittest.TestCase):
         self.change("validate.yml", lambda document: document["jobs"].pop("codeql-enabled"))
         self.assert_rejected("required jobs missing: codeql-enabled")
 
+    def test_pr_policy_cannot_gain_write_permission(self):
+        def widen(document):
+            document["jobs"]["pr-policy"]["permissions"]["pull-requests"] = "write"
+        self.change("pr-policy.yml", widen)
+        self.assert_rejected("pr-policy changes its approved permissions")
+
+    def test_pr_policy_cannot_drop_its_read_permissions(self):
+        self.change("pr-policy.yml", lambda document: document["jobs"]["pr-policy"].pop("permissions"))
+        self.assert_rejected("pr-policy changes its approved permissions")
+
     def test_duplicate_yaml_keys_are_rejected(self):
         path = self.workflows / "release.yml"
         with path.open("a", encoding="utf-8") as target:

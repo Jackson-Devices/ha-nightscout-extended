@@ -13,6 +13,7 @@ LINT = "./.github/workflows/workflow-lint.yml"
 SCAN = "./.github/workflows/codeql-scan.yml"
 PARITY = "./.github/workflows/parity.yml"
 SUCCESS = "needs.preflight.result == 'success'"
+POLICY_READ = {"contents": "read", "issues": "read", "pull-requests": "read"}
 OPT_IN = "vars.CODEQL_ADVANCED_ENABLED == 'true'"
 READ = {"contents": "read"}
 SECURITY_WRITE = {**READ, "security-events": "write"}
@@ -133,7 +134,10 @@ def check_entry_jobs(name, jobs, has_parity, error):
         if "with" in job or "secrets" in job:
             error(f"{job_id} must not take caller inputs or secrets")
         is_release = (name, job_id) == ("release.yml", "release")
-        expected_permissions = SECURITY_WRITE if is_scan else {"contents": "write"} if is_release else None
+        # pr-policy reads the approval comments it checks (check_approval_authors.py); read-only.
+        is_policy = (name, job_id) == ("pr-policy.yml", "pr-policy")
+        expected_permissions = (SECURITY_WRITE if is_scan else {"contents": "write"} if is_release
+                                else POLICY_READ if is_policy else None)
         if job.get("permissions") != expected_permissions:
             error(f"{job_id} changes its approved permissions")
 
