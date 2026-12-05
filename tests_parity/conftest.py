@@ -17,10 +17,15 @@ import urllib.request
 import pytest
 import pytest_socket
 
+from . import support
+from .support import _ACTIVE, _RESULTS, _entry
+
 pytest_plugins = ["pytest_homeassistant_custom_component"]
 
 ROOT = Path(__file__).resolve().parents[1]
-HERE = Path(__file__).resolve().parent
+HERE = support.HERE
+node = support.node
+report = support.report
 BASE_URL = "http://127.0.0.1:1337"
 NS_CONTAINER = "parity-ns"
 MONGO_CONTAINER = "parity-mongo"
@@ -126,16 +131,6 @@ def native_lib(stock: Stock, tmp_path_factory) -> Path:
     return stock.copy_native(tmp_path_factory.mktemp("native"))
 
 
-def node(script: Path, payload) -> object:
-    """Run a Node script with a JSON payload on stdin and return its JSON output."""
-    result = subprocess.run(
-        ["node", str(script)], input=json.dumps(payload), capture_output=True, text=True, timeout=120, check=False,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"{script.name} failed: {result.stderr.strip()}")
-    return json.loads(result.stdout)
-
-
 def approved_exceptions() -> dict[str, dict]:
     """Owner-approved exceptions that relax a default-configuration comparison (CONTRIBUTING.md, U-8)."""
     return json.loads((HERE / "exceptions.json").read_text())["approved"]
@@ -147,15 +142,7 @@ def approved_exceptions() -> dict[str, dict]:
 # relied on are written to that JSON file. tests_parity/three_way_report.py compares the current product's
 # report with the legacy (upstream) product's report on the same stock site.
 
-_RESULTS: dict[str, dict] = {}
-_ACTIVE: dict[str, str | None] = {"nodeid": None}
 _RANK = {"passed": 0, "skipped": 1, "failed": 2}
-
-
-def _entry(nodeid: str | None) -> dict:
-    return _RESULTS.setdefault(nodeid or "<session>", {
-        "outcome": "passed", "message": "", "mismatches": [], "exceptions": [],
-    })
 
 
 def pytest_runtest_setup(item):
@@ -214,15 +201,3 @@ def note_exception(exception_id: str, item: dict) -> None:
     """Record that the current test accepted a difference from Nightscout under an approved exception."""
     _entry(_ACTIVE["nodeid"])["exceptions"].append({"id": exception_id, **item})
 
-
-def report(mismatches: list, limit: int = 8) -> str:
-    """Summarise mismatches by kind, with up to `limit` examples of each kind, and record them for the report."""
-    _entry(_ACTIVE["nodeid"])["mismatches"].extend(mismatches)
-    groups: dict[str, list] = {}
-    for item in mismatches:
-        groups.setdefault(str(item.get("what", item.get("field", "mismatch"))), []).append(item)
-    lines = [f"{len(mismatches)} mismatch(es) with stock Nightscout, in {len(groups)} kind(s):"]
-    for kind, items in groups.items():
-        lines.append(f"- {kind}: {len(items)}")
-        lines += [f"    {json.dumps(item, default=str, ensure_ascii=False)}" for item in items[:limit]]
-    return "\n".join(lines)
