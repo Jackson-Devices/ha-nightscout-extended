@@ -28,7 +28,7 @@ mmol thresholds entered in mmol):
 
 | Name | What it is | Role |
 |---|---|---|
-| **Native** | Stock Nightscout 15.0.6 and MongoDB 5.0.32, pinned by image digest | The oracle. Expected values come from its responses, its stylesheet and its own source run from the container. |
+| **Native** | Stock Nightscout 15.0.9 (gate) and 14.2.6 (trace) with MongoDB 5.0.32, pinned by image digest (`tests_parity/versions.py`; differences in `docs/parity/nightscout-versions.md`) | The oracle. Expected values come from its responses, its stylesheet and its own source run from the container. |
 | **Current** | The checked-out code of the commit being tested | **Gates the merge.** Any difference from native fails, apart from owner-approved exceptions. |
 | **Legacy** | Upstream `aperetti/ha-nightscout-extended` at the fork point, `a8acabe` | **Report only.** The same suite runs against it on a clean site of the same profile. Its differences never fail the job. |
 

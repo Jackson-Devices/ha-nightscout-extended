@@ -1,11 +1,13 @@
 # Nightscout stock read coverage
 
-Pinned stock Nightscout 15.0.6 code and its observed wire behavior define parity. The two OpenAPI 3.0 documents identify published requests and provide a separate record of response-schema differences. The image is pinned to `sha256:868f024f0aaf746aa9c6f639b4add7a78b07bcf4382f9955c5af61d413cad989`. Before validating reads, the harness checks both files from the running image against the SHA-256 values below and compares decoded live GET `/swagger.json` with the copied v1 file. Stock serves that file unchanged and loads the v3 file into `/api3-docs`. [Stock publication code](https://github.com/nightscout/cgm-remote-monitor/blob/9cd304f78a5c12401c9711cbd56d2a12eaca0632/lib/server/app.js#L254-L277)
+Pinned stock Nightscout code and its observed wire behavior define parity: 15.0.9 is the gate and 14.2.6 the trace server (`tests_parity/versions.py`; behaviour differences in `docs/parity/nightscout-versions.md`). Links below to 15.0.6 source at 9cd304f record where each rule was first measured. The two OpenAPI 3.0 documents identify published requests and provide a separate record of response-schema differences. Each image is pinned by digest in `tests_parity/versions.py`. Before validating reads, the harness checks both files from the running image against the SHA-256 values below and compares decoded live GET `/swagger.json` with the copied v1 file. Stock serves that file unchanged and loads the v3 file into `/api3-docs`. [Stock publication code](https://github.com/nightscout/cgm-remote-monitor/blob/9cd304f78a5c12401c9711cbd56d2a12eaca0632/lib/server/app.js#L254-L277)
 
-| Published input | Stock Git blob | SHA-256 checked against image bytes |
-| --- | --- | --- |
-| [lib/server/swagger.json](https://github.com/nightscout/cgm-remote-monitor/blob/9cd304f78a5c12401c9711cbd56d2a12eaca0632/lib/server/swagger.json) | `b041d5a2850e5e64c49ebc5dce321f151c9bc193` | `c3777a701b3e319e515389dd2de4f3f0826e31a886b00a5957db880ca2f7b478` |
-| [lib/api3/swagger.json](https://github.com/nightscout/cgm-remote-monitor/blob/9cd304f78a5c12401c9711cbd56d2a12eaca0632/lib/api3/swagger.json) | `20a8830a2142215cc5b4b57bff03e26aaa64752c` | `76e53f883a1604a763412b11e6d0ba61b902b8f1a529656d24175790fc59d7f6` |
+| Version | Published input | Stock Git blob | SHA-256 checked against image bytes |
+| --- | --- | --- | --- |
+| 15.0.9 | lib/server/swagger.json | `bc23837bd405bb0c629cabdd938888a3ccd731eb` | `ed150108cca3cffd6442e165c903a92c2c36035a34d61cf0825997636bb3c7ab` |
+| 15.0.9 | lib/api3/swagger.json | `62abb35abaa0a1658e30106909ba7df4c1035116` | `60afd6b5b33c7ce5da959239ad61ab92091dccfa52dde9cdb0458ef957e35aea` |
+| 14.2.6 | lib/server/swagger.json | `b041d5a2850e5e64c49ebc5dce321f151c9bc193` | `c3777a701b3e319e515389dd2de4f3f0826e31a886b00a5957db880ca2f7b478` |
+| 14.2.6 | lib/api3/swagger.json | `67a54d97d95301753648d881d051d0b7353ae3de` | `23a4f28ec23c24df24e8f1b76e28371633d2d9bb71f13a0bcb348a396241197f` |
 
 ## Fork main and PR 10
 

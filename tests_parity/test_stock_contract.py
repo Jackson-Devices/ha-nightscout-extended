@@ -422,3 +422,43 @@ def test_source_auth_supports_status_with_sanitized_route_and_payload(contract):
     with pytest.raises(ContractViolation) as unsupported:
         check(gate, "/api/v2/authorization/request/example-value", {})
     assert "example-value" not in str(unsupported.value)
+
+
+# Query deserialisation follows the published OpenAPI style of each Nightscout release (D-12 in
+# docs/parity/nightscout-versions.md): 15.0.9 publishes v3 filter_parameters as a spaceDelimited array of
+# strings, 14.2.6 and 15.0.6 as a plain string.
+_FILTER_15_0_9 = {"style": "spaceDelimited", "explode": False, "schema": {"type": "array", "items": {"type": "string"}}}
+_FILTER_15_0_6 = {"style": "form", "explode": True, "schema": {"type": "string"}}
+
+
+@pytest.mark.parametrize(
+    ("parameter", "sent", "expected"),
+    [
+        (_FILTER_15_0_9, "1764979200000", ["1764979200000"]),
+        (_FILTER_15_0_9, "a b", ["a", "b"]),
+        (_FILTER_15_0_9, "Flat|FortyFiveUp", ["Flat|FortyFiveUp"]),
+        ({"style": "pipeDelimited", "explode": False, "schema": {"type": "array"}}, "a|b", ["a", "b"]),
+        ({"style": "form", "explode": False, "schema": {"type": "array"}}, "a,b", ["a", "b"]),
+        ({"schema": {"type": "array"}}, "a,b", ["a,b"]),  # form defaults to explode: one value per name
+        (_FILTER_15_0_6, "1764979200000", "1764979200000"),
+        ({"schema": {"type": "integer"}}, "12", 12),
+    ],
+)
+def test_query_value_follows_published_style(parameter, sent, expected):
+    from tests_parity.stock_contract import _query_value
+
+    assert _query_value(sent, "filter_parameters", parameter) == expected
+
+
+def test_query_value_rejects_an_unknown_array_style():
+    from tests_parity.stock_contract import _query_value
+
+    with pytest.raises(ContractViolation, match="unsupported published array style deepObject"):
+        _query_value("a", "x", {"style": "deepObject", "explode": False, "schema": {"type": "array"}})
+
+
+def test_query_value_rejects_a_non_integer_count():
+    from tests_parity.stock_contract import _query_value
+
+    with pytest.raises(ContractViolation, match="count: expected an integer query value"):
+        _query_value("1.5", "count", {"schema": {"type": "integer"}})

@@ -1,4 +1,4 @@
-"""Validate Nightscout 15.0.6 stock GETs using the running image's own Swagger JSON."""
+"""Validate stock Nightscout GETs using the running image's own Swagger JSON (tests_parity/versions.py)."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -7,6 +7,7 @@ from email.utils import parsedate_to_datetime
 from hashlib import sha256
 import json
 import math
+import os
 from pathlib import Path
 import re
 from urllib.parse import quote
@@ -16,29 +17,21 @@ from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT4
 
+from .versions import GATE, SchemaSource, release
 
-STOCK_COMMIT = "9cd304f78a5c12401c9711cbd56d2a12eaca0632"
-
-
-@dataclass(frozen=True)
-class SchemaSource:
-    image_path: str
-    git_blob: str
-    sha256: str
+__all__ = ["SchemaSource"]  # re-exported for the offline controls
 
 
-SCHEMA_SOURCES = {
-    "v1": SchemaSource(
-        "server/swagger.json",
-        "b041d5a2850e5e64c49ebc5dce321f151c9bc193",
-        "c3777a701b3e319e515389dd2de4f3f0826e31a886b00a5957db880ca2f7b478",
-    ),
-    "v3": SchemaSource(
-        "api3/swagger.json",
-        "20a8830a2142215cc5b4b57bff03e26aaa64752c",
-        "76e53f883a1604a763412b11e6d0ba61b902b8f1a529656d24175790fc59d7f6",
-    ),
-}
+def _running_version() -> str:
+    """The version tests_parity/stock.sh started, or the gate version when no server state exists."""
+    state = Path(os.environ.get("PARITY_STATE_DIR") or Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "ns-parity")
+    marker = state / "version"
+    return marker.read_text().strip() if marker.exists() else GATE
+
+
+STOCK_VERSION = _running_version()
+# Mutable so the offline controls can substitute their own excerpts.
+SCHEMA_SOURCES = dict(release(STOCK_VERSION).schemas)
 
 _V1_GETS = {
     "/entries": "/entries",
@@ -118,7 +111,7 @@ def _pointer(parts):
 class _Schema:
     def __init__(self, api, stock_lib):
         source = SCHEMA_SOURCES[api]
-        self.origin = f"{STOCK_COMMIT}:lib/{source.image_path}"
+        self.origin = f"Nightscout {STOCK_VERSION}:lib/{source.image_path}"
         self.digest = source.sha256
         try:
             raw = (stock_lib / source.image_path).read_bytes()
@@ -145,7 +138,7 @@ class _Schema:
             raise ContractViolation(
                 f"unsupported stock schema format or mount ({self.origin}, {self.digest})"
             )
-        self.uri = f"urn:nightscout:15.0.6:{api}"
+        self.uri = f"urn:nightscout:{STOCK_VERSION}:{api}"
         self.registry = Registry().with_resource(
             self.uri, Resource(contents=self.doc, specification=DRAFT4)
         )
@@ -321,7 +314,24 @@ def _numeric_query(value):
         return False
 
 
-def _query_value(value, name, schema):
+_ARRAY_SEPARATORS = {("form", False): ",", ("spaceDelimited", False): " ", ("pipeDelimited", False): "|"}
+
+
+def _query_value(value, name, parameter):
+    """Deserialise one query value as the published parameter's OpenAPI style says.
+
+    Nightscout 15.0.9 publishes v3 filter_parameters as a spaceDelimited array of strings; earlier releases
+    publish a plain string. A scalar schema is checked as sent.
+    """
+    schema = parameter["schema"]
+    if schema.get("type") == "array" and isinstance(value, str):
+        style = parameter.get("style", "form")
+        explode = parameter.get("explode", style == "form")
+        if explode:
+            return [value]
+        if (style, explode) not in _ARRAY_SEPARATORS:
+            raise ContractViolation(f"{name}: unsupported published array style {style}")
+        return value.split(_ARRAY_SEPARATORS[(style, explode)])
     if name == "count" or schema.get("type") == "integer":
         if type(value) is int:
             number = value
@@ -391,7 +401,7 @@ def _parameters(schema, route, location, operation, params, headers):
     def check(kind, name, value):
         index, parameter = declarations[(kind, name)]
         candidate = (
-            _query_value(value, name, parameter["schema"]) if kind == "query" else value
+            _query_value(value, name, parameter) if kind == "query" else value
         )
         issues.extend(
             str(issue)

@@ -193,7 +193,8 @@ def test_stock_stores_entries_as_sent_and_reads_them_as_mgdl(stock, seeded):
 def test_stock_serves_thresholds_in_mgdl(stock):
     """On every site, including mmol sites configured in mmol, /api/v1/status serves mg/dL thresholds.
 
-    15.0.6 lib/settings.js converts all four from mmol when bgHigh < 50; a configured 0 (BG_LOW=0, as in the
+    lib/settings.js converts mmol thresholds: 14.2.6 converts all four when bgHigh < 50; 15.0.9 converts each
+    one below 30 on its own (docs/parity/nightscout-versions.md, D-2). A configured 0 (BG_LOW=0, as in the
     mgdl-custom profile) stays 0, so the three target and high limits carry the unit check.
     """
     thresholds = stock.get("/api/v1/status.json")["settings"]["thresholds"]

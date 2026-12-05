@@ -1,4 +1,4 @@
-"""Loopback-only stock 15.0.6 fixture and independent HTTP observation."""
+"""Loopback-only stock fixture (15.0.9 or 14.2.6) and independent HTTP observation."""
 
 from __future__ import annotations
 
@@ -20,17 +20,12 @@ import pytest
 import pytest_socket
 
 from .conftest import BASE_URL, MONGO_CONTAINER, NS_CONTAINER
-from .stock_contract import PublishedResponseDifference, StockContract
+from .stock_contract import STOCK_VERSION, PublishedResponseDifference, StockContract
+from .versions import MONGO_IMAGE, release
 
-STOCK_VERSION = "15.0.6"
-STOCK_IMAGE = (
-    "docker.io/nightscout/cgm-remote-monitor:15.0.6@sha256:"
-    "868f024f0aaf746aa9c6f639b4add7a78b07bcf4382f9955c5af61d413cad989"
-)
-MONGO_IMAGE = (
-    "docker.io/library/mongo:5.0.32@sha256:"
-    "5e3e87afd24d75e722884d777c5713d254f7e88ba65381b5d6484f75a21b73e3"
-)
+# The release tests_parity/stock.sh started (tests_parity/versions.py).
+STOCK_IMAGE = release(STOCK_VERSION).image
+
 SUBJECTS = "/api/v2/authorization/subjects"
 AUTH_REQUEST = "/api/v2/authorization/request"
 DEBUG_PERMISSION = "/api/v2/authorization/debug/check"

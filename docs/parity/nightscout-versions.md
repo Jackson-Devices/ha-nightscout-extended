@@ -44,6 +44,24 @@ The thresholds these functions read are site settings (`BG_HIGH`, `BG_TARGET_TOP
 | D-9 | Temporary target units (`lib/data/ddata.js`) | never converted: the conversion is applied to a clone inside the `filter` callback (:268–292), and `filter` keeps the original | `units: 'mmol'` converts both values; without units, both are converted if either is `< 20` | as 15.0.6 (:455–485) | On 14.2.6 an mmol temporary target such as 5.5 stays 5.5 mg/dL. |
 | D-10 | Write and query validation (`lib/api/entries/index.js`, `lib/api/treatments/index.js`) | | | batch writes limited to 10,000 documents; malformed queries answered with HTTP 400; delete status normalised | Read responses for valid queries are unchanged. |
 | D-11 | Live-update permission (docs: setup variables, `AUTH_DEFAULT_ROLES`) | | | the websocket applies the read permission | Sites using the default `readable` role are not affected. |
+| D-12 | Published v3 filter parameter (`lib/api3/swagger.yaml` `filterParams`) | `type: string` (:686–690) | same | `type: array` of strings, `style: spaceDelimited` (:608–615) | Documentation only: requests such as `date$gte=…` are served the same. The parity suite's contract checker deserialises each query value by the published style, so it checks 15.0.9 requests against 15.0.9's own schema. |
+| D-13 | `GET /api/v2/properties` | builds a new sandbox for each request (`lib/api/properties.js:23–25`); no read permission checked | serves the sandbox from the last data load (`lib/api2/properties.js:25,39`); needs `api:entries:read` and `api:treatments:read` (:21–22) | as 15.0.6 (:44–45, :75); selection returns only top-level keys the sandbox has (:78–83) | Values on 15.x can be up to one data-load cycle older than on 14.2.6. A token without both read permissions is refused on 15.x and accepted on 14.2.6. `_pick` (14.2.6, 15.0.6) also accepts dotted paths such as `bgnow.last`; 15.0.9 does not. |
+| D-14 | Deleted records (`isValid: false`, written by API v3 DELETE and by AndroidAPS) | returned by v1 reads and counted by the data loader | same | left out of v1 reads, the data loader and cache, and the websocket for entries, treatments, device status, food and profile (`lib/server/soft-deleted.js:34`; `treatments.js:289`, `entries.js:246`, `cache.js:141`) unless the `find` names `isValid` | **A deleted bolus or carb entry still counts in IOB and COB on 14.2.6 and 15.0.6 and does not on 15.0.9.** Traced in the code; a run-time check on both servers is still to be written. |
+| D-15 | v1 `count` (`lib/api/index.js:97–140`, `lib/server/count.js`) | `limit(parseInt(count))`: `count=0` returns the whole collection; `1e2` reads as 1 | same (`treatments.js:108–109`) | `count=0` with no date window: the default count; with a two-sided date window: everything in the window; `1?…` reads the leading number; any other non-whole number: refused | Reads that send a whole number ≥ 1 are unchanged. |
+| D-16 | `api-secret` header comparison (`lib/server/enclave.js:51`) | case-sensitive SHA-1 hex | SHA-1 hex compared lower-cased | as 15.0.6 | An upper-case SHA-1 secret is refused on 14.2.6 only. |
+| D-17 | v3 search sort (`lib/api3/generic/search/input.js:186–192`) | no tie-break | same | `_id` added as the last sort key | With equal sort values (bulk imports, burst uploads) 14.2.6 and 15.0.6 can return a document on two pages and skip another; 15.0.9 cannot. |
+
+## Changed text, same behaviour
+
+Cited files whose text differs but whose result is the same for every input, checked line by line:
+
+| File | 15.0.9 change | Why the result is the same |
+|---|---|---|
+| `lib/plugins/errorcodes.js:71` | `_.each(rawValues, …)` became `rawValues?.forEach(…)` | `rawValues` is always the array from `value.split(' ')`; both visit the same items in the same order. `code2Display` is unchanged. |
+| `static/css/main.css` | added `.pill:hover` (:221) and `.focus-range li:hover`/`:active` (:452–457) | Hover and press styles only. The current-reading paint the card copies is unchanged. |
+| `lib/api3/generic/search/operation.js:46–47` | `_each` became `forEach` | Same array, same order. |
+| `lib/authorization/endpoints.js` | subject list adds `notes`; storage name errors return 400 | Admin subject endpoints only; the integration does not call them. |
+| `lib/server/app.js` | content-security and frame headers, trusted-proxy setting | Response headers only; data is unchanged. |
 
 ## What this means for the integration
 

@@ -1,4 +1,4 @@
-// Observe the 15.0.6 threshold plugin's requested alarm without a notifier.
+// Observe the running stock version's threshold plugin's requested alarm without a notifier.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";

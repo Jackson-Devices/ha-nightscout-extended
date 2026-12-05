@@ -15,7 +15,8 @@ import json
 from pathlib import Path
 import sys
 
-NATIVE = "stock Nightscout 15.0.6 (`nightscout/cgm-remote-monitor@sha256:868f024f…`)"
+from versions import RELEASES
+
 EXAMPLES = 3
 
 
@@ -24,6 +25,14 @@ def _load(path: str) -> dict:
     if not file.exists():
         return {"missing": True, "tests": {}}
     return json.loads(file.read_text())
+
+
+def _native(current: dict, legacy: dict) -> str:
+    version = current.get("nightscout") or legacy.get("nightscout")
+    if version not in RELEASES:
+        return f"**unknown stock version ({version!r}): no result can be trusted**"
+    found = RELEASES[version]
+    return f"stock Nightscout {version}, {found.role} (`{found.image.split('@')[1][:19]}…`)"
 
 
 def _short(nodeid: str) -> str:
@@ -70,10 +79,11 @@ def _examples(items: list) -> list[str]:
 
 def render(current: dict, legacy: dict, exceptions: dict) -> str:
     profile = current.get("profile") or legacy.get("profile") or "unknown"
+    version = current.get("nightscout") or legacy.get("nightscout") or "unknown"
     lines = [
-        f"# Parity: native vs legacy vs current ({profile})",
+        f"# Parity: native vs legacy vs current (Nightscout {version}, {profile})",
         "",
-        f"- **Native:** {NATIVE}",
+        f"- **Native:** {_native(current, legacy)}",
         f"- **Legacy:** upstream `aperetti/ha-nightscout-extended` at `{legacy.get('product_sha', 'not run')[:12]}`"
         + (" (legacy run produced no report)" if legacy.get("missing") else ""),
         f"- **Current:** `{current.get('product_sha', 'not run')[:12]}`"

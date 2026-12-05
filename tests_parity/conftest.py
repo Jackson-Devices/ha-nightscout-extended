@@ -48,13 +48,14 @@ class Stock:
             raise RuntimeError(f"No stock server state in {STATE_DIR}; run tests_parity/stock.sh start <profile>")
         self.secret = secret_file.read_text()
         self.profile = (STATE_DIR / "profile").read_text()
+        self.version = (STATE_DIR / "version").read_text().strip()
         # Session fixtures are created before the per-test socket fixture runs.
         pytest_socket.enable_socket()
         pytest_socket.socket_allow_hosts(["127.0.0.1"], allow_unix_socket=True)
 
     @property
     def setup_headers(self) -> dict[str, str]:
-        """15.0.6 lib/server/enclave.js accepts a SHA-512 hex digest for fixture setup."""
+        """lib/server/enclave.js (14.2.6 and 15.0.9) accepts a SHA-512 hex digest for fixture setup."""
         return {"api-secret": hashlib.sha512(self.secret.encode()).hexdigest()}
 
     # ---- HTTP -------------------------------------------------------------
@@ -99,8 +100,8 @@ class Stock:
     def copy_native(self, destination: Path) -> Path:
         """Copy the running server's lib/ directory out of the container, unchanged.
 
-        Its lodash is copied beside it (destination/node_modules), so modules such as lib/plugins/bgnow.js and
-        lib/sandbox.js load exactly as the server loads them.
+        The server's own node_modules is copied beside it, so modules such as lib/plugins/bgnow.js and
+        lib/sandbox.js load with exactly the dependencies that version ships (15.0.9 needs more than lodash).
         """
         for app in ("/opt/app", "/app", "/usr/src/app"):
             probe = subprocess.run(
@@ -109,9 +110,7 @@ class Stock:
             )
             if probe.returncode == 0:
                 subprocess.run(["docker", "cp", f"{NS_CONTAINER}:{app}/lib", str(destination)], check=True)
-                (destination / "node_modules").mkdir()
-                subprocess.run(["docker", "cp", f"{NS_CONTAINER}:{app}/node_modules/lodash",
-                                str(destination / "node_modules" / "lodash")], check=True)
+                subprocess.run(["docker", "cp", f"{NS_CONTAINER}:{app}/node_modules", str(destination)], check=True)
                 return destination / "lib"
         raise RuntimeError("Could not find Nightscout's lib/ directory in the stock container")
 
@@ -194,9 +193,11 @@ def pytest_sessionfinish(session, exitstatus):
     sha = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True,
                          check=False).stdout.strip()
     profile = (STATE_DIR / "profile").read_text() if (STATE_DIR / "profile").exists() else ""
+    version = (STATE_DIR / "version").read_text().strip() if (STATE_DIR / "version").exists() else ""
     Path(target).parent.mkdir(parents=True, exist_ok=True)
     Path(target).write_text(json.dumps({
         "subject": os.environ.get("PARITY_SUBJECT", "current"), "product_sha": sha, "profile": profile,
+        "nightscout": version,
         "exit_status": int(exitstatus), "tests": _RESULTS,
     }, default=str, ensure_ascii=False, indent=1))
 

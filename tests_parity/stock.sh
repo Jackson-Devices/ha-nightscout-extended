@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
 # Start or stop a disposable stock Nightscout and MongoDB for the parity tests.
 #
-#   tests_parity/stock.sh start <profile>
+#   tests_parity/stock.sh start <profile> [version]
 #   tests_parity/stock.sh stop
 #
-# Profiles set the site settings the parity tests compare against. The images are pinned by digest; they
-# are the same pins as the stock-contract harness (tests_contract/harness/versions.lock on the QA branches).
+# Profiles set the site settings the parity tests compare against. Versions (docs/parity/nightscout-versions.md):
+#   15.0.9  latest stable, the gate (default)
+#   14.2.6  a much earlier release, to trace behaviour that changed between versions
+# Images are pinned by digest.
 set -euo pipefail
 umask 077
 
-NS_IMAGE="docker.io/nightscout/cgm-remote-monitor:15.0.6@sha256:868f024f0aaf746aa9c6f639b4add7a78b07bcf4382f9955c5af61d413cad989"
+ns_image() {
+  case "$1" in
+    15.0.9) echo "docker.io/nightscout/cgm-remote-monitor:15.0.9@sha256:28ec928271a293745724f934df2ed9f2cddaf66442de734c2780662171b611a2" ;;
+    14.2.6) echo "docker.io/nightscout/cgm-remote-monitor:14.2.6@sha256:3b5972cf3d0f42b86d41359acf564309bf8855a557ce212149c086509608612a" ;;
+    *) echo "unknown Nightscout version: $1 (expected 15.0.9 or 14.2.6)" >&2; return 2 ;;
+  esac
+}
 MONGO_IMAGE="docker.io/library/mongo:5.0.32@sha256:5e3e87afd24d75e722884d777c5713d254f7e88ba65381b5d6484f75a21b73e3"
 STATE_DIR="${PARITY_STATE_DIR:-${RUNNER_TEMP:-/tmp}/ns-parity}"
 NET=parity-net
@@ -29,7 +37,7 @@ stop() {
       docker rm -fv "$container" >/dev/null
     fi
   done
-  rm -f -- "$STATE_DIR/secret" "$STATE_DIR/profile"
+  rm -f -- "$STATE_DIR/secret" "$STATE_DIR/profile" "$STATE_DIR/version"
   if docker network inspect "$NET" >/dev/null 2>&1; then
     if [[ $(docker network inspect --format '{{ index .Labels "org.nightscout.parity.disposable" }}' "$NET") != true ]]; then
       echo "Refusing to remove unrelated network $NET" >&2
@@ -40,7 +48,9 @@ stop() {
 }
 
 start() {
-  local profile="$1"
+  local profile="$1" version="${2:-15.0.9}"
+  local NS_IMAGE
+  NS_IMAGE="$(ns_image "$version")"
   local -a site
   case "$profile" in
     mgdl-default)
@@ -61,6 +71,7 @@ start() {
   secret="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   printf '%s' "$secret" > "$STATE_DIR/secret"
   printf '%s' "$profile" > "$STATE_DIR/profile"
+  printf '%s' "$version" > "$STATE_DIR/version"
 
   docker network create --label "$LABEL=true" "$NET" >/dev/null
   docker run -d --name "$MONGO" --label "$LABEL=true" --network "$NET" "$MONGO_IMAGE" >/dev/null
@@ -73,7 +84,13 @@ start() {
 
   for _ in $(seq 1 90); do
     if curl -fsS "http://127.0.0.1:$PORT/api/v1/status.json" >/dev/null 2>&1; then
-      echo "stock Nightscout ($profile) is up"
+      local served
+      served="$(curl -fsS "http://127.0.0.1:$PORT/api/v1/status.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+      if [[ "$served" != "$version" ]]; then
+        echo "stock server reports version $served, expected $version" >&2
+        exit 1
+      fi
+      echo "stock Nightscout $version ($profile) is up"
       return 0
     fi
     sleep 2
@@ -84,7 +101,7 @@ start() {
 }
 
 case "${1:-}" in
-  start) start "${2:?profile}" ;;
+  start) start "${2:?profile}" "${3:-15.0.9}" ;;
   stop) stop ;;
-  *) echo "usage: $0 start <profile> | stop" >&2; exit 2 ;;
+  *) echo "usage: $0 start <profile> [15.0.9|14.2.6] | stop" >&2; exit 2 ;;
 esac

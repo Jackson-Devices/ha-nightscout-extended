@@ -1,7 +1,9 @@
 name: Parity
 
 # Called by Validate after preflight passes; a red preflight stops this before any server starts.
-# Native: a pinned stock Nightscout. Current: the checked-out code, which gates the merge.
+# Native: pinned stock Nightscout 15.0.9 (gate) and 14.2.6 (trace; tests_parity/versions.py). Current: the
+# checked-out code. Its result on 15.0.9 gates the merge; its result on 14.2.6 is reported beside it so a
+# behaviour change between versions can be traced (docs/parity/nightscout-versions.md).
 # Legacy: the upstream integration at the fork point, run against the same stock site for the three-way report
 # only. Its differences from Nightscout are a record for the upstream developer and never fail this job.
 on:
@@ -12,17 +14,18 @@ permissions:
 
 jobs:
   stock:
-    name: stock (${{ matrix.site }})
+    name: stock (${{ matrix.site }}, Nightscout ${{ matrix.nightscout }})
     if: >-
       ${{
         startsWith(github.workflow_ref, format('{0}/.github/workflows/validate.yml@', github.repository))
       }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         site: [mgdl-default, mgdl-custom, mmol-custom]
+        nightscout: ['15.0.9', '14.2.6']
     env:
       # Upstream aperetti/ha-nightscout-extended main at the fork point (Adam Peretti, 2026-11-21).
       LEGACY_SHA: a8acabe41d6380f6647f9863c37bc9d776ffc9cc
@@ -50,9 +53,9 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/parity-venv/bin/python" \
             -r tests_ha/requirements.txt -r tests_parity/requirements.txt
 
-      - name: Start stock Nightscout (${{ matrix.site }})
+      - name: Start stock Nightscout ${{ matrix.nightscout }} (${{ matrix.site }})
         id: stock_start
-        run: tests_parity/stock.sh start "${{ matrix.site }}"
+        run: tests_parity/stock.sh start "${{ matrix.site }}" "${{ matrix.nightscout }}"
 
       - name: Current product against native (gate)
         run: |
@@ -64,7 +67,7 @@ jobs:
 
       - name: Start a clean site for the legacy product
         id: legacy_site
-        run: tests_parity/stock.sh start "${{ matrix.site }}"
+        run: tests_parity/stock.sh start "${{ matrix.site }}" "${{ matrix.nightscout }}"
 
       - name: Legacy product against native (report only)
         run: |
@@ -81,17 +84,25 @@ jobs:
         run: |
           python3 tests_parity/three_way_report.py "$RUNNER_TEMP/parity-report/current.json" \
             "$RUNNER_TEMP/parity-report/legacy.json" tests_parity/exceptions.json \
-            > "$RUNNER_TEMP/parity-report/three-way-${{ matrix.site }}.md"
-          cat "$RUNNER_TEMP/parity-report/three-way-${{ matrix.site }}.md" >> "$GITHUB_STEP_SUMMARY"
+            > "$RUNNER_TEMP/parity-report/three-way-${{ matrix.site }}-${{ matrix.nightscout }}.md"
+          cat "$RUNNER_TEMP/parity-report/three-way-${{ matrix.site }}-${{ matrix.nightscout }}.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: parity-${{ matrix.site }}
+          name: parity-${{ matrix.site }}-${{ matrix.nightscout }}
           path: ${{ runner.temp }}/parity-report/
           retention-days: 30
 
-      - name: Gate on the current product
-        run: exit "$(cat "$RUNNER_TEMP/current-exit")"
+      - name: Gate on the current product (gate version only)
+        run: |
+          code="$(cat "$RUNNER_TEMP/current-exit")"
+          gate="$(python3 -c 'import sys; sys.path.insert(0, "tests_parity"); import versions; print(versions.GATE)')"
+          if [ "${{ matrix.nightscout }}" = "$gate" ]; then
+            exit "$code"
+          fi
+          if [ "$code" != 0 ]; then
+            echo "::warning::Current differs from Nightscout ${{ matrix.nightscout }} (trace server); see the three-way report."
+          fi
 
       - name: Stop stock Nightscout
         if: ${{ always() && steps.stock_start.outcome != 'skipped' && steps.stock_start.outcome != '' }}
