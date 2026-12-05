@@ -30,7 +30,7 @@ ApiVersion = Literal["auto", "v1", "v2", "v3"]
 API_VERSIONS = ("auto", "v1", "v2", "v3")
 
 PROPERTIES = "bgnow,delta,direction,iob,cob,ar2,basal"
-AGE_PROPERTIES_PATH = "/api/v2/properties/iage,cage,sage,bage"
+AGE_PROPERTIES_PATH = "/api/v2/properties/" + ",".join(signal.plugin for signal in AGE_SIGNALS)
 _V1_TREATMENTS = "/api/v1/treatments.json"
 _TREATMENT_LIMIT = 1000
 _CALENDAR_PAGE_SIZE = 1000
