@@ -1,22 +1,14 @@
-"""Parsing and auth tests. They load api.py directly, so Home Assistant isn't needed."""
+"""Parsing and auth tests for the standalone Nightscout API client."""
 
 import asyncio
-import importlib.util
 import json
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 import aiohttp
 from aiohttp import web
 
-ROOT = Path(__file__).parent.parent
-spec = importlib.util.spec_from_file_location(
-    "ns_api", ROOT / "custom_components" / "nightscout_extended" / "api.py"
-)
-api = importlib.util.module_from_spec(spec)
-sys.modules["ns_api"] = api  # dataclasses need the module registered
-spec.loader.exec_module(api)
+from .standalone_nightscout import api
 
 PROPS = json.loads((Path(__file__).parent / "fixtures" / "properties.json").read_text())
 
