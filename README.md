@@ -26,12 +26,14 @@ integration only provides glucose. This one can run alongside it.
 | Last insulin | U | Most recent treatment with insulin; same attributes |
 | Current basal | U/h | Disabled by default; enable it if you use a pump |
 | Insulin age | h | Whole hours reported by Nightscout’s `iage` plugin. |
+| CGM sensor age | h | Whole hours reported by Nightscout’s `sage` plugin, with the selected sensor event type. |
 | Cannula age | h | Whole hours reported by Nightscout’s `cage` plugin. |
 
 The age sensors use `/api/v2/properties/iage,cage,sage,bage` for both legacy and v3 collection modes.
 Enable the corresponding Nightscout plugins and allow reads of entries and treatments. Home Assistant uses
 the whole-hour age that Nightscout computed and preserves its event time as `source_time` in UTC. The
-`source_plugin` attribute identifies the plugin. These age properties do not report a literal event type.
+`source_plugin` attribute identifies the plugin. The CGM age also has `event_type`, which is the `Sensor Start`
+or `Sensor Change` selected by Nightscout. The other age properties do not report a literal event type.
 A plugin that is disabled, omitted by the server or has found no event leaves its sensor unknown. A failed
 read or invalid response makes the age group unavailable without replacing the reading with treatment history.
 

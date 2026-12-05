@@ -14,7 +14,7 @@ Add a section here before tagging a release.
   **Configure**. The integration sends no notifications and makes no changes to Nightscout.
 - Read-only Nightscout API v3 support and a glucose history action for the bundled card. The integration
   stores recent readings locally and can fetch older ranges on demand.
-- Added optional insulin age and cannula age sensors.
+- Added optional insulin age, cannula age, and CGM sensor age sensors.
 
 ### Fixed
 - AR2 forecast horizons expire independently of the current glucose reading and of one another.

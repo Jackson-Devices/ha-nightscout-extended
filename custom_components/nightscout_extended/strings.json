@@ -114,6 +114,9 @@
       "cannula_age": {
         "name": "Cannula age"
       },
+      "sensor_age": {
+        "name": "CGM sensor age"
+      },
       "forecast_15": {
         "name": "Forecast in 15 minutes"
       },
