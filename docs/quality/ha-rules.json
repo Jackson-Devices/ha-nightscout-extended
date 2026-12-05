@@ -275,7 +275,7 @@
         },
         {
           "path": "custom_components/nightscout_extended/__init__.py",
-          "anchor": "PLATFORMS = [Platform.CALENDAR, Platform.SENSOR]"
+          "anchor": "await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)"
         },
         {
           "path": "custom_components/nightscout_extended/services.yaml",
@@ -286,7 +286,7 @@
         "rule": "docs-conditions",
         "decision": "exempt",
         "pin": "aba98a3315afc7e5f65dc3cab61298d9e8057ce858650090980ee0f82cff4a7c",
-        "mapping_sha256": "cbe09d1b14a67e34af5abd264c6d08476cb82470cc918a19c3e78418f66ad106",
+        "mapping_sha256": "c2c403aa01541fbe5be53d45f0d737c88756d1393eb5169b70b16edcaca32e41",
         "source_sha256": {
           "custom_components/nightscout_extended/__init__.py": "4a6979553a08a4f5353cd8e9517491f3520b5ecb7ce9c91a8bda047ef11de829",
           "custom_components/nightscout_extended/age.py": "e586a02b8662776dabf3f218b45b1c7de7ab2c4ed781961301a8e3dc062bc9a6",
