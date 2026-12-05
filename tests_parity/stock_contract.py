@@ -56,7 +56,9 @@ _COLLECTIONS = {
     "settings": "Settings",
     "treatments": "Treatment",
 }
-_PROPERTIES = frozenset(("bgnow", "delta", "direction", "iob", "cob", "ar2", "basal"))
+_AGE_PROPERTIES = frozenset(("iage", "cage", "sage", "bage"))
+_SENSOR_EVENTS = frozenset(("Sensor Start", "Sensor Change"))
+_PROPERTIES = _AGE_PROPERTIES | frozenset(("bgnow", "delta", "direction", "iob", "cob", "ar2", "basal", "pump"))
 _V2_AUTH_REQUEST = "/api/v2/authorization/request/<subject>"
 _V2_AUTH_PERMISSION = "/api/v2/authorization/debug/check/<permission>"
 _JSON = "application/json"
@@ -634,12 +636,40 @@ def _check_response_fields(route, body, status):
             )
 
 
+def _age_property(value, label):
+    record = _object(value, label)
+    if type(record.get("found")) is not bool:
+        raise ContractViolation(f"{label}.found: expected a boolean")
+    if record["found"]:
+        if type(record.get("age")) is not int or record["age"] < 0:
+            raise ContractViolation(f"{label}.age: expected nonnegative whole hours")
+        if not _epoch_millis(record.get("treatmentDate")):
+            raise ContractViolation(f"{label}.treatmentDate: expected epoch milliseconds")
+
+
 def _v2_properties(body, selected):
     record = _object(body, "v2 properties")
     if selected and set(record) - selected:
         raise ContractViolation(
             "v2 properties response contains an unrequested property"
         )
+    for plugin in _AGE_PROPERTIES & record.keys():
+        label = f"v2 properties.{plugin}"
+        if plugin != "sage":
+            _age_property(record[plugin], label)
+            continue
+        sensor = _object(record[plugin], label)
+        selected_event = sensor.get("min")
+        if not isinstance(selected_event, str) or selected_event not in _SENSOR_EVENTS:
+            raise ContractViolation(f"{label}.min: unsupported selected event")
+        for event in _SENSOR_EVENTS:
+            _age_property(sensor.get(event), f"{label}.{event}")
+    if "pump" in record:
+        pump = _object(record["pump"], "v2 properties.pump")
+        _optional(pump, "clockMills", lambda v: v is None or _epoch_millis(v), "v2 properties.pump")
+        if pump.get("pump") is not None:
+            measurement = _object(pump["pump"], "v2 properties.pump.pump")
+            _optional(measurement, "reservoir", lambda v: v is None or _is_number(v), "v2 properties.pump.pump")
     for plugin, field in (
         ("bgnow", "last"),
         ("delta", "mgdl"),

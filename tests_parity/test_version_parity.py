@@ -19,7 +19,8 @@ from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOM
 from .conftest import BASE_URL, note_wire_evidence
 from .stock_contract import StockContract
 from .version_stock import (
-    DEBUG_PERMISSION, EPOCH, PROPERTIES, READABLE, STOCK_VERSION, StockReads, alternate_seed_rows,
+    AGE_PROPERTIES, DEBUG_PERMISSION, EPOCH, PROPERTIES, PUMP_PROPERTY, READABLE, STOCK_VERSION, StockReads,
+    alternate_seed_collections, alternate_seed_rows,
     await_stock, instant, iso, millis, named_read_subject, read_subject, request, require, seeded_collections,
     synthetic_data,
 )
@@ -132,6 +133,13 @@ def stock_reads(stock_versions):
     return StockReads(stock_versions[0])
 
 
+def _native_devices(wire, reader):
+    return {
+        **wire.exchange(AGE_PROPERTIES, subject=reader),
+        **wire.exchange(PUMP_PROPERTY, subject=reader),
+    }
+
+
 @pytest.fixture(scope="module")
 def stock_wire(stock, stock_versions, stock_reads):
     contract, name, anchor, docs, _ = stock_versions
@@ -166,7 +174,7 @@ def stock_wire(stock, stock_versions, stock_reads):
         body = wire.exchange(treatment_path, subject=reader, params={event_type: "Synthetic Not Seeded"})
         missing[api] = v3_result(body) if api == 3 else body
 
-    props = wire.exchange(PROPERTIES, subject=reader)
+    props = {**wire.exchange(PROPERTIES, subject=reader), **_native_devices(wire, reader)}
     return wire, legacy_status, collections, missing, props
 
 
@@ -235,8 +243,11 @@ def test_same_seed_and_read_scope_agree_on_stock_measurements(stock, stock_versi
             _assert_original_time(raw, seed, "created_at")
             assert raw["device"] == seed["device"]
             assert raw["pump"]["reservoir"] == seed["pump"]["reservoir"]
-            assert instant(raw["pump"]["status"]["timestamp"]) == instant(seed["pump"]["status"]["timestamp"])
-            assert instant(raw["pump"]["status"]["timestamp"]) != instant(raw["created_at"])
+            if "status" in seed["pump"]:
+                assert instant(raw["pump"]["status"]["timestamp"]) == instant(seed["pump"]["status"]["timestamp"])
+                assert instant(raw["pump"]["status"]["timestamp"]) != instant(raw["created_at"])
+            else:
+                assert "status" not in raw["pump"]
             assert raw.get("loop") == seed.get("loop")
         [seed] = docs["profile"]
         raw = collections[api, "profile"][seed["_id"]]
@@ -265,6 +276,29 @@ def test_same_seed_and_read_scope_agree_on_stock_measurements(stock, stock_versi
         current["date"] + 300_000 * step + 2_000 for step in range(1, 7)
     ]
     assert all(type(p["mgdl"]) in (int, float) and 36 <= p["mgdl"] <= 400 for p in points)
+
+
+def test_stock_native_device_properties_select_discriminating_seed(stock_versions, stock_wire):
+    _, _, _, docs, _ = stock_versions
+    _, _, _, _, properties = stock_wire
+    by_note = {row["notes"]: row for row in docs["treatments"]}
+    for plugin, note in (("iage", "recent insulin alias"), ("cage", "recent site alias"),
+                         ("bage", "recent battery alias")):
+        selected = properties[plugin]
+        expected = by_note[note]
+        assert selected["found"] is True
+        assert selected["treatmentDate"] == expected.get("mills", expected["date"])
+    sage = properties["sage"]
+    assert sage["min"] == "Sensor Change"
+    assert sage["Sensor Start"]["found"] is False
+    assert sage["Sensor Change"]["found"] is True
+    assert sage["Sensor Change"]["treatmentDate"] == by_note["sensor maintenance"]["date"]
+    [winner] = [row for row in docs["devicestatus"] if row["device"] == "version-parity-clockless-pump"]
+    pump = properties["pump"]
+    assert pump["_id"] == winner["_id"]
+    assert pump["device"] == winner["device"]
+    assert pump["clockMills"] == winner["date"]
+    assert pump["pump"]["reservoir"] == 0 and "clock" not in pump["pump"]
 
 
 @asynccontextmanager
@@ -440,6 +474,41 @@ async def test_candidate_legacy_and_v3_match_same_stock_seed(
     from .test_candidate_modes import compare_candidate_modes
 
     await compare_candidate_modes(hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path)
+
+
+@pytest.fixture
+def stock_without_native_device_observations(stock, stock_versions, stock_wire):
+    if stock.profile != "mgdl-default":
+        pytest.skip("the shared stock absence case runs on the default site profile")
+    contract, name, _, docs, _ = stock_versions
+    wire = stock_wire[0]
+    names = ("Insulin Change", "Site Change", "Pump Battery Change", "Sensor")
+    markers = [row for row in docs["treatments"] if any(name in row["eventType"] for name in names)]
+    loop_only = [{key: value for key, value in row.items() if key != "pump"}
+                 for row in docs["devicestatus"] if "loop" in row]
+    with alternate_seed_collections(stock, {
+        "treatments": (markers, []),
+        "devicestatus": (docs["devicestatus"], loop_only),
+    }):
+        reader = read_subject(stock, name, contract)
+        _await_reading(docs["entries"][-1], reader, usable=True)
+        properties = _native_devices(wire, reader)
+        assert all(properties[plugin]["found"] is False for plugin in ("iage", "cage", "bage"))
+        assert properties["sage"][properties["sage"]["min"]]["found"] is False
+        assert "pump" not in properties["pump"]
+        yield properties
+
+
+async def test_native_device_absence_in_both_candidate_modes(
+    hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path,
+    stock_without_native_device_observations,
+):
+    from .test_candidate_modes import compare_candidate_modes
+
+    await compare_candidate_modes(
+        hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path,
+        absent_devices=stock_without_native_device_observations,
+    )
 
 
 @pytest.fixture(params=("stale", "missing"))

@@ -25,15 +25,16 @@ from .wire_trace import V3_PROTECTED
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = Path("custom_components") / DOMAIN
-COMMON = {"v1.status", "v2.bgnow", "v2.properties"}
-LEGACY = {"v1.entries", "v1.treatments", "v1.devicestatus"}
+COMMON = {"v1.status", "v2.bgnow", "v2.properties", "v2.ages", "v2.pump"}
+LEGACY = {"v1.entries", "v1.treatments"}
+MODERN = V3_PROTECTED - {"v3.devicestatus"}
 NEGOTIATION = {"v3.version", "v2.exchange"}
 THRESHOLDS = {
     "urgent_low": "bgLow", "low": "bgTargetBottom", "high": "bgTargetTop", "urgent_high": "bgHigh",
 }
 AGES = {
-    "insulin_age": {"Insulin Change"}, "cannula_age": {"Site Change"},
-    "sensor_age": {"Sensor Start", "Sensor Change"}, "pump_battery_age": {"Pump Battery Change"},
+    "insulin_age": "iage", "cannula_age": "cage",
+    "sensor_age": "sage", "pump_battery_age": "bage",
 }
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
 MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
@@ -129,6 +130,34 @@ def _treatment_fields(api, identity, row):
     }
 
 
+def _native_device_states(properties):
+    states = {}
+    for role, plugin in AGES.items():
+        report = properties.get(plugin, {})
+        event = report.get("min") if plugin == "sage" else None
+        marker = report.get(event, {}) if event else report
+        if not marker.get("found"):
+            states[role] = {"value": "unknown"}
+            continue
+        states[role] = {
+            "value": marker["age"], "unit": "h", "source_time": _time(marker["treatmentDate"]),
+            "source_plugin": plugin,
+        }
+        if event is not None:
+            states[role]["event_type"] = event
+    selected = properties.get("pump", {})
+    amount = (selected.get("pump") or {}).get("reservoir")
+    if amount is None:
+        states["insulin_remaining"] = {"value": "unavailable"}
+    else:
+        states["insulin_remaining"] = {"value": amount, "unit": "U"}
+        if selected.get("clockMills") is not None:
+            states["insulin_remaining"]["source_time"] = _time(selected["clockMills"])
+        if selected.get("device") is not None:
+            states["insulin_remaining"]["uploader"] = selected["device"]
+    return states
+
+
 def _expected(api, anchor, wire_fixture, calendar_range, history_range):
     _, statuses, collections, _, props = wire_fixture
     raw = collections[api, "entries"]
@@ -170,16 +199,7 @@ def _expected(api, anchor, wire_fixture, calendar_range, history_range):
             attrs["forecast"] = [{"time": _time(point["mills"]), "mgdl": round(point["mgdl"])} for point in points]
         states[f"forecast_{horizon}"] = state(convert(point["mgdl"]), unit, **attrs)
 
-    devices = collections[api, "devicestatus"].values()
-    device = max(devices, key=lambda row: instant(row["pump"]["status"]["timestamp"]))
-    states["insulin_remaining"] = state(
-        device["pump"]["reservoir"], "U", source_time=instant(device["pump"]["status"]["timestamp"]).isoformat(),
-        uploader=device["device"],
-    )
-    for role, events in AGES.items():
-        when, event = max((instant(row["created_at"]), row["eventType"]) for row in treatments.values()
-                          if row["eventType"] in events and instant(row["created_at"]) <= anchor)
-        states[role] = state((anchor - when) / timedelta(hours=1), "h", source_time=when.isoformat(), event_type=event)
+    states.update(_native_device_states(props))
 
     start, end = calendar_range
     calendar = []
@@ -251,7 +271,7 @@ def _route_differences(mode, result):
     expected_auth = {route: "subject_query" if expected_v3 else "subject_digest" for route in COMMON}
     if expected_v3:
         expected_auth.update(dict.fromkeys(NEGOTIATION, "none"))
-        expected_auth.update(dict.fromkeys(V3_PROTECTED, "bearer"))
+        expected_auth.update(dict.fromkeys(MODERN, "bearer"))
     else:
         expected_auth.update(dict.fromkeys(LEGACY, "subject_digest"))
     checked = {(route, status, auth) for route, status, auth, evidence in result.get("routes", [])
@@ -320,7 +340,9 @@ def _fence(reader):
     return tracked
 
 
-async def compare_candidate_modes(hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path):
+async def compare_candidate_modes(
+    hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path, *, absent_devices=None,
+):
     """Run both children in the same fixture lifetime and compare each with its own stock wire."""
     contract, name, anchor, docs, _ = stock_versions
     root, sha = await hass.async_add_executor_job(_checkout)
@@ -339,6 +361,8 @@ async def compare_candidate_modes(hass, stock, stock_versions, stock_wire, nativ
     successful_routes = {}
     for mode, api in (("legacy", 1), ("v3", 3)):
         expected = _expected(api, anchor, stock_wire, calendar_range, history_range)
+        if absent_devices is not None:
+            expected["states"].update(_native_device_states(absent_devices))
         try:
             result = await hass.async_add_executor_job(
                 _child, tmp_path / mode, root, mode, reader.access, anchor, expected,
@@ -347,7 +371,8 @@ async def compare_candidate_modes(hass, stock, stock_versions, stock_wire, nativ
         except AssertionError as exc:
             failures.append(str(exc))
             continue
-        note_wire_evidence(f"candidate {mode}", result.get("routes", []), result.get("schema_differences", []))
+        probe = f"candidate {mode}" if absent_devices is None else f"candidate {mode}, missing devices"
+        note_wire_evidence(probe, result.get("routes", []), result.get("schema_differences", []))
         record_property(f"candidate_{mode}_routes", json.dumps(result.get("routes", [])))
         differences = _route_differences(mode, result)
         if result.get("pytest_exit") != 0 or result.get("phase") != "complete":
@@ -359,14 +384,21 @@ async def compare_candidate_modes(hass, stock, stock_versions, stock_wire, nativ
             sources = result["sources"]
             sources_by_mode[mode] = sources
             record_property(f"candidate_{mode}_loaded_sources", json.dumps(sources, sort_keys=True))
-            known = COMMON | LEGACY | NEGOTIATION | V3_PROTECTED
+            known = COMMON | LEGACY | NEGOTIATION | MODERN
             successful_routes[mode] = sorted({route for route, status, _, evidence in result["routes"]
                                               if status == 200 and evidence != "rejected" and route in known})
             observation = _indexed(result["observation"])
             observed[mode] = observation
-            differences.extend(_compare(_indexed(expected), observation, "observation"))
+            if absent_devices is None:
+                differences.extend(_compare(_indexed(expected), observation, "observation"))
+            else:
+                for role, empty in _native_device_states(absent_devices).items():
+                    actual = observation["states"][role]
+                    # HA can retain a unit on an unknown/unavailable entity. Stale source attributes must clear.
+                    without_unit = {key: value for key, value in (actual or {}).items() if key != "unit"}
+                    differences.extend(_compare(empty, without_unit, f"observation.states.{role}"))
         failures.extend(f"{mode}: {difference}" for difference in differences)
-    if observed.keys() == {"legacy", "v3"}:
+    if absent_devices is None and observed.keys() == {"legacy", "v3"}:
         legacy_sources, v3_sources = sources_by_mode["legacy"], sources_by_mode["v3"]
         if any(legacy_sources[path] != v3_sources[path] for path in legacy_sources.keys() & v3_sources.keys()):
             failures.append("paired children loaded different bytes for shared product modules")

@@ -11,6 +11,8 @@ ROUTES = {
     "/api/v1/treatments.json": "v1.treatments",
     "/api/v1/devicestatus": "v1.devicestatus",
     "/api/v2/properties/bgnow": "v2.bgnow",
+    "/api/v2/properties/iage,cage,sage,bage": "v2.ages",
+    "/api/v2/properties/pump": "v2.pump",
     "/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal": "v2.properties",
     "/api/v3/version": "v3.version",
     "/api/v3/entries": "v3.entries",
