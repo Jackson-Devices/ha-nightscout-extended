@@ -24,6 +24,9 @@ MMOL_PER_MGDL = 1 / 18.0182
 
 PROPERTIES = "bgnow,delta,direction,iob,cob,ar2,basal"
 
+_CALENDAR_PAGE_SIZE = 1000
+_CALENDAR_MAX_PAGES = 10
+
 
 class NightscoutAuthError(Exception):
     """The URL answered but rejected the credentials."""
@@ -31,6 +34,18 @@ class NightscoutAuthError(Exception):
 
 class NightscoutConnectionError(Exception):
     """Nightscout could not be reached or answered with something unexpected."""
+
+
+class NightscoutResponseError(NightscoutConnectionError):
+    """Nightscout did not send valid JSON."""
+
+
+class CalendarReadError(NightscoutConnectionError):
+    """A calendar read could not establish a complete result."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 @dataclass
@@ -272,7 +287,7 @@ def parse_treatments(
 
 
 def _iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 class NightscoutClient:
@@ -317,7 +332,7 @@ class NightscoutClient:
             # aiohttp messages can include the request URL, which carries the token.
             raise NightscoutConnectionError(self._redact(f"{type(err).__name__}: {err}")) from None
         except ValueError:
-            raise NightscoutConnectionError(f"Not JSON from {path}") from None
+            raise NightscoutResponseError(f"Not JSON from {path}") from None
 
     def _redact(self, text: str) -> str:
         """Remove the credential (and its SHA-1) from text that may be logged."""
@@ -352,6 +367,70 @@ class NightscoutClient:
         )
     async def async_get_treatments(self, start: datetime, end: datetime, limit: int = 1000) -> list[Treatment]:
         return parse_treatments(await self._async_get_treatment_rows(start, end, limit))
+
+
+    async def async_get_calendar_treatments(self, start: datetime, end: datetime) -> list[Treatment]:
+        """Read a bounded v1 calendar range, retaining all records at page boundaries."""
+        start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+        if start >= end:
+            return []
+        earliest = datetime.min.replace(tzinfo=timezone.utc)
+        lower = start - min(start - earliest, timedelta(hours=12))
+        cursor = end
+        records: dict[str, dict[str, Any]] = {}
+        boundary_ids: set[str] = set()
+        lower_ms = _iso(lower)
+        for _ in range(_CALENDAR_MAX_PAGES):
+            try:
+                page = await self._async_get_treatment_rows(lower, cursor, _CALENDAR_PAGE_SIZE)
+            except NightscoutResponseError:
+                raise CalendarReadError("calendar_response_invalid") from None
+            except (NightscoutAuthError, NightscoutConnectionError):
+                raise CalendarReadError("calendar_read_failed") from None
+            if not isinstance(page, list) or len(page) > _CALENDAR_PAGE_SIZE:
+                raise CalendarReadError("calendar_response_invalid")
+
+            stamps: list[datetime] = []
+            page_ids: set[str] = set()
+            current_boundary: set[str] = set()
+            cursor_ms = _iso(cursor)
+            for row in page:
+                if not isinstance(row, dict):
+                    raise CalendarReadError("calendar_response_invalid")
+                uid = row.get("_id")
+                created = treatment_start({"created_at": row.get("created_at")})
+                stamp = _iso(created) if created is not None else ""
+                if (
+                    not isinstance(uid, str) or not uid or uid in page_ids or created is None
+                    or not lower_ms <= stamp <= cursor_ms
+                    or (stamps and stamps[-1] < created)
+                    or (uid in records and uid not in boundary_ids)
+                ):
+                    raise CalendarReadError("calendar_response_invalid")
+                stamps.append(created)
+                page_ids.add(uid)
+                if stamp == cursor_ms:
+                    current_boundary.add(uid)
+                records[uid] = row
+
+            full = len(page) == _CALENDAR_PAGE_SIZE
+            if full and stamps[0] == stamps[-1]:
+                # A full tie cannot prove completeness without a secondary server cursor.
+                raise CalendarReadError("calendar_cursor_stalled")
+            if not boundary_ids.issubset(current_boundary):
+                raise CalendarReadError("calendar_response_invalid")
+            if not full:
+                treatments = parse_treatments(list(records.values()))
+                if len(treatments) != len(records):
+                    raise CalendarReadError("calendar_response_invalid")
+                return treatments
+            # Re-read the oldest millisecond inclusively. If the next page reaches
+            # older rows, every equal-time ID has been returned at least once.
+            cursor = stamps[-1]
+            boundary_ids = {
+                row["_id"] for row, created in zip(page, stamps, strict=True) if created == cursor
+            }
+        raise CalendarReadError("calendar_range_truncated")
 
     def _parse_treatment_poll(self, items: Any, data: NightscoutData) -> list[Treatment]:
         seen: set[tuple[str, str, str]] = set()

@@ -1,5 +1,6 @@
 """Runs the integration inside Home Assistant's test harness against a fake Nightscout."""
 
+from datetime import datetime
 import json
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
+from custom_components.nightscout_extended.api import NightscoutClient
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
 URL = "https://ns.example.com"
@@ -101,6 +103,30 @@ async def _setup(hass, aioclient_mock):
     return entry
 
 
+@pytest.fixture
+def calendar_v1_window(monkeypatch):
+    """Apply the stock query and sort to this module's fixed HTTP response fixture."""
+    fetch = NightscoutClient._async_get_treatment_rows
+
+    async def bounded_rows(client, start, end, limit):
+        response = await fetch(client, start, end, limit)
+        matches = []
+        for item in response:
+            if not isinstance(item, dict):
+                continue
+            try:
+                stamp = datetime.fromisoformat(item.get("created_at", ""))
+            except ValueError:
+                continue
+            if start <= stamp <= end:
+                matches.append((stamp, item))
+        matches.sort(key=lambda item: item[0], reverse=True)
+        return [item for _, item in matches[:limit]]
+
+    monkeypatch.setattr(NightscoutClient, "_async_get_treatment_rows", bounded_rows)
+
+
+@pytest.mark.usefixtures("calendar_v1_window")
 async def test_last_treatment_sensors_and_calendar(hass: HomeAssistant, aioclient_mock, freezer):
     freezer.move_to("2026-01-01T17:00:00+00:00")
     await _setup(hass, aioclient_mock)
@@ -126,6 +152,7 @@ async def test_last_treatment_sensors_and_calendar(hass: HomeAssistant, aioclien
     ]
 
 
+@pytest.mark.usefixtures("calendar_v1_window")
 @pytest.mark.parametrize("expected_lingering_timers", [True])  # the calendar trigger's own 15-min refresh
 async def test_calendar_trigger_fires_before_planned_meal(hass: HomeAssistant, aioclient_mock, freezer):
     from homeassistant.setup import async_setup_component
