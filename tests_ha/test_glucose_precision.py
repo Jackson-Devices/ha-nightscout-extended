@@ -2,12 +2,14 @@
 
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
+import json
 from math import isfinite, ulp
 
 import pytest
-from homeassistant.components.sensor import DATA_COMPONENT
+from homeassistant.components.sensor import DATA_COMPONENT, async_rounded_state
 from homeassistant.const import CONF_URL, STATE_UNKNOWN
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.template import Template
 from homeassistant.util.unit_conversion import BloodGlucoseConcentrationConverter
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -148,6 +150,53 @@ async def test_loaded_entities_keep_wire_precision_through_unit_changes(
                 {"time": when.isoformat(), "mgdl": value}
                 for when, value in zip(FORECAST_TIMES, readings[2:], strict=True)
             ]
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(("site_units", "unit", "presentation"), [
+    pytest.param("mg/dl", MGDL, ("181", "181.1", "181.059"), id="mgdl"),
+    pytest.param("mmol", MMOL, ("10", "10.0", "10.050"), id="mmol"),
+])
+async def test_ha_display_precision_changes_presentation_only(
+    hass, aioclient_mock, freezer, site_units, unit, presentation,
+):
+    native = 181.05867453124986
+    entry = await load_site(hass, aioclient_mock, freezer, site_units, (native, -2.703, 169.125, 183.0001))
+    try:
+        entity_id = ENTITY_IDS[0]
+        assert_numeric_state(hass, entity_id, native, unit)
+        entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
+        numeric_state = entity.state
+        public_state = hass.states.get(entity_id).state
+        # The fixture itself witnesses HA's native serialization boundary.
+        assert float(public_state) != numeric_state
+
+        template = Template(
+            "{{ [states(entity_id), state_attr(entity_id, 'native_mgdl'), "
+            "state_attr(entity_id, 'source_time'), states(entity_id, rounded=True, with_unit=False)] | to_json }}",
+            hass,
+        )
+        registry = er.async_get(hass)
+        options = dict(registry.async_get(entity_id).options)
+        for precision, expected in zip((0, 1, 3), presentation, strict=True):
+            sensor_options = {**options["sensor"], "display_precision": precision}
+            registry.async_update_entity_options(entity_id, "sensor", sensor_options)
+            await hass.async_block_till_done()
+            await entry.runtime_data.async_refresh()
+            await hass.async_block_till_done()
+
+            assert registry.async_get(entity_id).options == {**options, "sensor": sensor_options}
+            assert_numeric_state(hass, entity_id, native, unit)
+            assert entity.state == numeric_state
+            state = hass.states.get(entity_id)
+            assert state.state == public_state
+            assert state.attributes["source_time"] == SOURCE.isoformat()
+            assert async_rounded_state(hass, entity_id, state) == expected
+            assert expected != public_state
+
+            rendered = template.async_render({"entity_id": entity_id}, parse_result=False)
+            assert json.loads(rendered) == [public_state, native, SOURCE.isoformat(), expected]
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id)
 
