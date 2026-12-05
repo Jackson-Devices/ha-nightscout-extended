@@ -35,6 +35,8 @@ SUBJECTS = "/api/v2/authorization/subjects"
 AUTH_REQUEST = "/api/v2/authorization/request"
 DEBUG_PERMISSION = "/api/v2/authorization/debug/check"
 PROPERTIES = "/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal"
+AGE_PROPERTIES = "/api/v2/properties/iage,cage,sage,bage"
+PUMP_PROPERTY = "/api/v2/properties/pump"
 READABLE = ("devicestatus", "entries", "food", "profile", "settings", "treatments")
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -334,16 +336,23 @@ def seeded_collections(stock, documents: dict[str, list[dict]], alternate_entrie
 
 
 @contextmanager
-def alternate_seed_rows(stock, collection: str, current: list[dict], alternate: list[dict]) -> Iterator[None]:
-    """Temporarily replace only known fixture IDs and restore on failure."""
-    replacement = _insert(collection, alternate) if alternate else ""
+def alternate_seed_collections(stock, replacements: dict[str, tuple[list[dict], list[dict]]]) -> Iterator[None]:
+    """Replace only known fixture IDs and restore them after a bounded stock transition."""
     try:
         with stopped_stock():
-            _mongo(stock, _owned(collection, current) + replacement)
+            for collection, (current, alternate) in replacements.items():
+                _mongo(stock, _owned(collection, current) + (_insert(collection, alternate) if alternate else ""))
         yield
     finally:
         with stopped_stock():
-            _mongo(stock, _owned(collection, current + alternate) + _insert(collection, current))
+            for collection, (current, alternate) in replacements.items():
+                _mongo(stock, _owned(collection, current + alternate) + _insert(collection, current))
+
+
+@contextmanager
+def alternate_seed_rows(stock, collection: str, current: list[dict], alternate: list[dict]) -> Iterator[None]:
+    with alternate_seed_collections(stock, {collection: (current, alternate)}):
+        yield
 
 
 def synthetic_data(anchor: datetime) -> tuple[dict[str, list[dict]], list[dict]]:
@@ -374,21 +383,37 @@ def synthetic_data(anchor: datetime) -> tuple[dict[str, list[dict]], list[dict]]
         treatment(anchor - timedelta(hours=96), "Pump Battery Change", "battery maintenance"),
         treatment(anchor - timedelta(hours=60), "Site Change", "site maintenance"),
         treatment(anchor - timedelta(hours=40), "Insulin Change", "insulin maintenance"),
+        treatment(anchor - timedelta(hours=20), "Sensor Start", "same-clock sensor start"),
         treatment(anchor - timedelta(hours=20), "Sensor Change", "sensor maintenance"),
+        treatment(anchor - timedelta(hours=5), "Sensor Stop", "later sensor stop"),
+        treatment(anchor - timedelta(hours=4), "Extended Pump Battery Change", "recent battery alias"),
+        treatment(anchor - timedelta(hours=3), "Extended Site Change", "recent site alias"),
+        treatment(anchor - timedelta(hours=2), "Extended Insulin Change", "recent insulin alias"),
         treatment(anchor - timedelta(minutes=90), "Temp Basal", "basal event", duration=30, rate=1.25, absolute=1.25),
         treatment(anchor - timedelta(minutes=55), "Correction Bolus", "synthetic correction", carbs=0, insulin=1.25),
         treatment(anchor - timedelta(minutes=48), "Snack Bolus", "synthetic snack", carbs=14.5),
         treatment(anchor - timedelta(minutes=46), "Note", "numeric text", carbs="0"),
         treatment(anchor + timedelta(minutes=25), "Note", "future appointment", duration=12),
     ]
-    devices = []
-    for minutes, reservoir in ((4, 17.5), (2, 0)):
+    def device_status(device, uploaded, pump):
+        return {"_id": oid(), "device": device, "date": millis(uploaded), "created_at": iso(uploaded), "pump": pump}
+
+    devices = [
+        # A high rank clock alone cannot qualify a row uploaded beyond twice PUMP_URGENT_CLOCK.
+        device_status("version-parity-older-pump", anchor - timedelta(minutes=25), {
+            "clock": iso(anchor - timedelta(seconds=30)), "reservoir": 94,
+            "status": {"timestamp": iso(anchor - timedelta(minutes=26))},
+        }),
+        # With no pump.clock, native selection uses upload mills. A status timestamp is unnecessary.
+        device_status("version-parity-clockless-pump", anchor - timedelta(minutes=2), {"reservoir": 0}),
+    ]
+    for minutes, reservoir in ((8, 17.5), (4, 18.25)):
         contact = anchor - timedelta(minutes=minutes)
-        uploaded = contact + timedelta(seconds=45)
-        devices.append({
-            "_id": oid(), "device": "version-parity-pump", "date": millis(uploaded), "created_at": iso(uploaded),
-            "pump": {"reservoir": reservoir, "status": {"timestamp": iso(contact)}},
-        })
+        # These are uploaded later than the zero row but carry older native pump clocks.
+        uploaded = anchor - timedelta(seconds=minutes)
+        devices.append(device_status("version-parity-pump", uploaded, {
+            "clock": iso(contact), "reservoir": reservoir, "status": {"timestamp": iso(contact)},
+        }))
     devices[-1]["loop"] = {
         "iob": {"iob": 1.375, "timestamp": devices[-1]["created_at"]},
         "cob": {"cob": 7.5, "timestamp": devices[-1]["created_at"]},

@@ -30,6 +30,11 @@ SENSOR_FIELDS = {
     "last_insulin": ("time", "event_type", "notes"),
     "forecast_15": ("source_time", "forecast_time"),
     "forecast_30": ("source_time", "forecast_time", "forecast", "model"),
+    "insulin_remaining": ("source_time", "uploader"),
+    "insulin_age": ("source_time", "source_plugin", "event_type"),
+    "cannula_age": ("source_time", "source_plugin", "event_type"),
+    "sensor_age": ("source_time", "source_plugin", "event_type"),
+    "pump_battery_age": ("source_time", "source_plugin", "event_type"),
 }
 TIME_FIELDS = {"time", "source_time", "forecast_time"}
 UNKNOWN = "<unexpected>"

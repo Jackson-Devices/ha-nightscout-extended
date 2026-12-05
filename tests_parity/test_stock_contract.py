@@ -457,3 +457,23 @@ def test_observed_product_exchange_records_only_safe_route_evidence(contract):
         ("v3.entries", 200, "bearer", "schema-difference"),
     }
     assert not evidence.failures
+
+def test_native_device_properties_require_stock_clocks_only_when_present(contract):
+    ages = "/api/v2/properties/iage,cage,sage,bage"
+    pump = "/api/v2/properties/pump"
+    original_time = 1_800_000_000_123
+    assert check(contract[0], ages, {}) == "source-v2"
+    assert check(contract[0], pump, {"pump": {"data": {}}}) == "source-v2"
+    assert check(contract[0], ages, {
+        "iage": {"found": True, "age": 0, "treatmentDate": original_time},
+        "cage": {"found": False, "age": 0, "treatmentDate": None},
+        "sage": {"min": "Sensor Change", "Sensor Start": {"found": False},
+                 "Sensor Change": {"found": True, "age": 4, "treatmentDate": original_time}},
+    }) == "source-v2"
+    assert check(contract[0], pump, {
+        "pump": {"device": "fixture-pump", "clockMills": original_time, "pump": {"reservoir": 0}},
+    }) == "source-v2"
+    with pytest.raises(ContractViolation, match="treatmentDate: expected epoch milliseconds"):
+        check(contract[0], ages, {"iage": {"found": True, "age": 0, "treatmentDate": original_time // 1000}})
+    with pytest.raises(ContractViolation, match="unsupported selected event"):
+        check(contract[0], ages, {"sage": {"min": "Sensor Stop"}})
