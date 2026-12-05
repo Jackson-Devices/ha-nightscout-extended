@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from .api import NightscoutData
+from .const import CONF_DIAGNOSTICS_INCLUDE_TREATMENT_COUNT
 from .coordinator import NightscoutConfigEntry, status_units
 
 _TREATMENT_QUANTITY_FIELDS = ("carbs", "insulin", "duration", "durationInMilliseconds", "endmills")
@@ -35,7 +36,7 @@ def _treatment_issue_counts(issues: object) -> dict[str, int | dict[str, int]]:
     return counts
 
 
-def _values_present(data: NightscoutData) -> dict[str, bool | int]:
+def _values_present(data: NightscoutData, *, include_treatment_count: bool) -> dict[str, bool | int]:
     """Describe known observations by presence or collection size."""
     return {
         "glucose": data.glucose is not None,
@@ -48,7 +49,7 @@ def _values_present(data: NightscoutData) -> dict[str, bool | int]:
         "cob_source": data.cob_source is not None,
         "basal": data.basal is not None,
         "forecast": len(data.forecast),
-        "treatments": len(data.treatments),
+        "treatments": len(data.treatments) if include_treatment_count else bool(data.treatments),
         "age_markers": data.age_markers is not None,
         "reservoir": data.reservoir is not None,
         "alarm_glucose": data.alarm_glucose is not None,
@@ -71,6 +72,13 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Nightsc
             "status_present": isinstance(status, Mapping) and bool(status),
             "units_supported": isinstance(status, Mapping) and status_units(status) is not None,
         },
-        "values_present": _values_present(data) if isinstance(data, NightscoutData) else None,
+        "values_present": (
+            _values_present(
+                data,
+                include_treatment_count=entry.options.get(CONF_DIAGNOSTICS_INCLUDE_TREATMENT_COUNT) is True,
+            )
+            if isinstance(data, NightscoutData)
+            else None
+        ),
         "treatment_issues": _treatment_issue_counts(data.treatment_issues) if isinstance(data, NightscoutData) else {},
     }

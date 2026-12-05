@@ -787,7 +787,7 @@
       "id": "docs-configuration-parameters",
       "tier": "silver",
       "status": "manual",
-      "requirement": "Verify the names, purpose, allowed values and defaults of all seven options against the HA form and the documented configuration paths.",
+      "requirement": "Verify the names, purpose, allowed values and defaults of all eight options against the HA form and the documented configuration paths.",
       "evidence": [
         {
           "path": "README.md",
@@ -1160,6 +1160,18 @@
         {
           "path": "tests_ha/test_diagnostics_privacy.py",
           "anchor": "def test_download_uses_closed_projection_for_equivalent_sites"
+        },
+        {
+          "path": "README.md",
+          "anchor": "**Include exact treatment count in diagnostics**"
+        },
+        {
+          "path": "custom_components/nightscout_extended/config_flow.py",
+          "anchor": "CONF_DIAGNOSTICS_INCLUDE_TREATMENT_COUNT"
+        },
+        {
+          "path": "custom_components/nightscout_extended/translations/en.json",
+          "anchor": "Include exact treatment count in diagnostics"
         }
       ]
     },

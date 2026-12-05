@@ -154,7 +154,7 @@ async def test_treatment_repair_and_cached_diagnostics_survive_outage_until_empt
     entry = await _load(hass)
     initial = await async_get_config_entry_diagnostics(hass, entry)
     assert initial["treatment_issues"] == {"treatment_time_invalid": 1}
-    assert initial["values_present"]["treatments"] == 1
+    assert initial["values_present"]["treatments"] is True
     assert _issue(hass, entry, "malformed_treatments") is not None
     assert _state(hass, "last_carbs").state == "30"
 
@@ -163,14 +163,14 @@ async def test_treatment_repair_and_cached_diagnostics_survive_outage_until_empt
     assert _state(hass, "glucose").state == "153"
     offline = await async_get_config_entry_diagnostics(hass, entry)
     assert offline["treatment_issues"] == initial["treatment_issues"]
-    assert offline["values_present"]["treatments"] == 1
+    assert offline["values_present"]["treatments"] is True
     assert _issue(hass, entry, "malformed_treatments") is not None
 
     await _refresh(hass, entry)
     assert _state(hass, "last_carbs").state == STATE_UNKNOWN
     recovered = await async_get_config_entry_diagnostics(hass, entry)
     assert recovered["treatment_issues"] == {}
-    assert recovered["values_present"]["treatments"] == 0
+    assert recovered["values_present"]["treatments"] is False
     assert _issue(hass, entry, "malformed_treatments") is None
 
 
@@ -185,7 +185,7 @@ async def test_treatment_failure_on_initial_poll_leaves_no_cached_values(hass, a
     assert _state(hass, "last_carbs").state == STATE_UNAVAILABLE
     report = await async_get_config_entry_diagnostics(hass, entry)
     assert report["treatment_issues"] == {}
-    assert report["values_present"]["treatments"] == 0
+    assert report["values_present"]["treatments"] is False
 
 
 @pytest.mark.parametrize(("owner", "method"), [

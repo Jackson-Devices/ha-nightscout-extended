@@ -81,6 +81,7 @@ async def test_user_retries_invalid_url_and_prevents_normalized_duplicates(hass,
     assert entry.title == "flow.example.invalid"
     assert entry.unique_id == URL
     assert entry.data == {CONF_URL: URL, CONF_API_KEY: None, CONF_USE_API_SECRET: False}
+    assert entry.options.get("diagnostics_include_treatment_count", False) is False
     await hass.async_block_till_done()
 
     request_count = aioclient_mock.call_count
@@ -137,6 +138,7 @@ async def test_options_reject_invalid_values_then_save_without_site_metadata(has
     previous_options = {
         CONF_API_VERSION: "v1", CONF_SCAN_INTERVAL: 90, CONF_SGV_HISTORY_DAYS: 2,
         LOW_ALARM: 75, "reservoir_uploader": True, "unrelated": "keep",
+        "diagnostics_include_treatment_count": True,
     }
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_URL: URL}, options=previous_options)
     entry.add_to_hass(hass)
@@ -146,13 +148,17 @@ async def test_options_reject_invalid_values_then_save_without_site_metadata(has
     assert form["type"] is FlowResultType.FORM
     assert _marker(form, LOW_ALARM).description == {"suggested_value": 75}
     result = await options.async_configure(
-        form["flow_id"], {CONF_SCAN_INTERVAL: 90, CONF_SGV_HISTORY_DAYS: 2.5, LOW_ALARM: bad_threshold},
+        form["flow_id"], {
+            CONF_SCAN_INTERVAL: 90, CONF_SGV_HISTORY_DAYS: 2.5, LOW_ALARM: bad_threshold,
+            "diagnostics_include_treatment_count": False,
+        },
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {
         CONF_SGV_HISTORY_DAYS: "invalid_history_days", LOW_ALARM: "invalid_alarm_threshold",
     }
     assert entry.options == previous_options
+    assert _marker(result, "diagnostics_include_treatment_count").description["suggested_value"] is False
 
     result = await options.async_configure(
         form["flow_id"], {CONF_SCAN_INTERVAL: 120, CONF_SGV_HISTORY_DAYS: 3, "alarm_high_mgdl": 181.059},
@@ -161,4 +167,5 @@ async def test_options_reject_invalid_values_then_save_without_site_metadata(has
     assert entry.options == {
         CONF_API_VERSION: "v1", CONF_SCAN_INTERVAL: 120, CONF_SGV_HISTORY_DAYS: 3,
         "alarm_high_mgdl": 181.059, "unrelated": "keep",
+        "diagnostics_include_treatment_count": True,
     }

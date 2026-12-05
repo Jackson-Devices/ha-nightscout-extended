@@ -30,6 +30,7 @@ from .api import (
 from .const import (
     ALARM_THRESHOLD_OPTIONS,
     CONF_API_VERSION,
+    CONF_DIAGNOSTICS_INCLUDE_TREATMENT_COUNT,
     CONF_SCAN_INTERVAL,
     CONF_SGV_HISTORY_DAYS,
     CONF_USE_API_SECRET,
@@ -175,16 +176,20 @@ class NightscoutExtendedConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class NightscoutExtendedOptionsFlow(OptionsFlow):
-    """Set the update interval and optional HA threshold overrides."""
+    """Manage per-entry read settings, threshold overrides, and diagnostics."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         current_options = self.config_entry.options
+        include_treatment_count = current_options.get(CONF_DIAGNOSTICS_INCLUDE_TREATMENT_COUNT) is True
         errors: dict[str, str] = {}
         if user_input is not None:
             options = dict(current_options)
             options.pop("reservoir_uploader", None)
             options[CONF_SCAN_INTERVAL] = int(user_input[CONF_SCAN_INTERVAL])
             options[CONF_API_VERSION] = user_input.get(CONF_API_VERSION, current_options.get(CONF_API_VERSION, "auto"))
+            if CONF_DIAGNOSTICS_INCLUDE_TREATMENT_COUNT in user_input:
+                include_treatment_count = user_input[CONF_DIAGNOSTICS_INCLUDE_TREATMENT_COUNT] is True
+                options[CONF_DIAGNOSTICS_INCLUDE_TREATMENT_COUNT] = include_treatment_count
             days = float(
                 user_input.get(CONF_SGV_HISTORY_DAYS, current_options.get(CONF_SGV_HISTORY_DAYS, DEFAULT_HISTORY_DAYS))
             )
@@ -232,6 +237,10 @@ class NightscoutExtendedOptionsFlow(OptionsFlow):
                     unit_of_measurement="d", mode=NumberSelectorMode.BOX,
                 )
             ),
+            vol.Optional(
+                CONF_DIAGNOSTICS_INCLUDE_TREATMENT_COUNT,
+                description={"suggested_value": include_treatment_count},
+            ): bool,
         }
         for option in ALARM_THRESHOLD_OPTIONS.values():
             value = finite_threshold_mgdl(values.get(option))

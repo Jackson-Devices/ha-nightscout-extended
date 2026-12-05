@@ -73,6 +73,7 @@
           "scan_interval": "Update interval",
           "api_version": "Nightscout read API",
           "sgv_history_days": "Days of glucose history to keep locally",
+          "diagnostics_include_treatment_count": "Include exact treatment count in diagnostics",
           "alarm_urgent_low_mgdl": "Urgent low threshold (mg/dL)",
           "alarm_low_mgdl": "Low threshold (mg/dL)",
           "alarm_high_mgdl": "High threshold (mg/dL)",
