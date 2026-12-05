@@ -13,7 +13,7 @@ from custom_components.nightscout_extended.api import PROPERTIES, parse_properti
 from custom_components.nightscout_extended.const import CONF_SCAN_INTERVAL, DOMAIN
 from custom_components.nightscout_extended import sensor
 
-from signal_site import _mock_v1_sgv
+from signal_site import _mock_disabled_ages, _mock_v1_sgv
 
 
 URL = "https://ns.example.com"
@@ -56,6 +56,7 @@ async def _setup(
     aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json=props)
     aioclient_mock.get(f"{URL}/api/v2/properties/{PROPERTIES}", json=props)
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
+    _mock_disabled_ages(aioclient_mock, site_url=URL)
     _mock_v1_sgv(aioclient_mock, site_url=URL)
 
     entry = MockConfigEntry(

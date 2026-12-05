@@ -6,6 +6,7 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClien
 
 URL = "https://parity.example.invalid"
 ENTRIES_V1 = "/api/v1/entries.json"
+AGE_PROPERTIES = "/api/v2/properties/iage,cage,sage,bage"
 
 
 def _mock_v1_sgv(mocker, entries=(), *, status=200, site_url=URL):
@@ -28,3 +29,12 @@ def _mock_v1_sgv(mocker, entries=(), *, status=200, site_url=URL):
         return AiohttpClientMockResponse(method, url, status=status, json=rows[:count])
 
     mocker.get(re.compile(rf"^{path}\?"), side_effect=entries_response)
+
+
+def _mock_disabled_ages(mocker, *, site_url=URL, status=200):
+    """Respond to the exact v2 native age request for a site without age data."""
+    async def ages_response(method, url, _data):
+        assert set(url.query) <= {"token"}
+        return AiohttpClientMockResponse(method, url, status=status, json={})
+
+    mocker.get(f"{site_url}{AGE_PROPERTIES}", side_effect=ages_response)

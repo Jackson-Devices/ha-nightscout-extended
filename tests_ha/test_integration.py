@@ -16,6 +16,8 @@ from custom_components.nightscout_extended.api import NightscoutClient, Nightsco
 from custom_components.nightscout_extended.calendar import NightscoutTreatmentsCalendar
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
+from signal_site import _mock_disabled_ages
+
 URL = "https://ns.example.com"
 TREATMENTS = json.loads((Path(__file__).parent.parent / "tests" / "fixtures" / "treatments.json").read_text())
 PROPS = json.loads((Path(__file__).parent.parent / "tests" / "fixtures" / "properties.json").read_text())
@@ -29,6 +31,7 @@ def _mock(aioclient_mock: AiohttpClientMocker, status=STATUS, ok=True, propertie
     code = 200 if ok else 401
     aioclient_mock.get(f"{URL}/api/v1/status.json", json=status if ok else {}, status=code)
     aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json=properties if ok else {}, status=code)
+    _mock_disabled_ages(aioclient_mock, site_url=URL, status=code)
     aioclient_mock.get(
         f"{URL}/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal", json=properties if ok else {}, status=code
     )

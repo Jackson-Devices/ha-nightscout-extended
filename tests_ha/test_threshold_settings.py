@@ -13,7 +13,7 @@ from custom_components.nightscout_extended import coordinator as coordinator_mod
 from custom_components.nightscout_extended.api import PROPERTIES, NightscoutConnectionError
 from custom_components.nightscout_extended.const import DOMAIN
 
-from signal_site import _mock_v1_sgv
+from signal_site import _mock_disabled_ages, _mock_v1_sgv
 
 
 URL = "https://nightscout.example"
@@ -39,6 +39,7 @@ def _entry(hass, aioclient_mock, status=STATUS, *, overrides=None):
         f"{URL}/api/v2/properties/{PROPERTIES}", json={"bgnow": {"last": 155, "mills": 1767268800000}}
     )
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
+    _mock_disabled_ages(aioclient_mock, site_url=URL)
     _mock_v1_sgv(aioclient_mock, site_url=URL)
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=URL, title="NS", data={CONF_URL: URL, CONF_API_KEY: TOKEN},
