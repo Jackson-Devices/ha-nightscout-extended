@@ -1,0 +1,52 @@
+# Nightscout reference versions and their behaviour differences
+
+The parity suite compares this integration with two stock Nightscout releases:
+
+| Role | Version | Image (pinned by digest) | Released |
+|---|---|---|---|
+| **Gate**: latest stable | 15.0.9 | `nightscout/cgm-remote-monitor@sha256:28ec928271a293745724f934df2ed9f2cddaf66442de734c2780662171b611a2` | 2026-10-21 |
+| **Trace**: much earlier | 14.2.6 | `nightscout/cgm-remote-monitor@sha256:3b5972cf3d0f42b86d41359acf564309bf8855a557ce212149c086509608612a` | 2023-01-13 |
+| Previous gate, for comparison | 15.0.6 | `nightscout/cgm-remote-monitor@sha256:868f024f0aaf746aa9c6f639b4add7a78b07bcf4382f9955c5af61d413cad989` | 2026-03-03 |
+
+`latest` on Docker Hub had the same digest as 15.0.9 when this was written.
+
+Every row below comes from diffing `lib/`, `views/` and `static/css/` copied out of the three pinned images. Line numbers are for each version's own file. Run-time results on both servers are in the parity report for each CI run.
+
+## Byte-identical in 14.2.6, 15.0.6 and 15.0.9
+
+These functions have the same text in all three versions (compared by checksum of the function body):
+
+| Behaviour | File | 14.2.6 | 15.0.6 | 15.0.9 |
+|---|---|---|---|---|
+| Current-reading text (`updateCurrentSGV`) | `lib/client/index.js` | :510 | :518 | :536 |
+| Range class (`sgvToColoredRange`) | `lib/client/index.js` | :683 | :691 | :708 |
+| When the range class applies (`adjustCurrentSGVClasses`) | `lib/client/index.js` | :495 | :503 | :521 |
+| Unit scaling (`scaleBg`) | `lib/client/index.js` | same | same | same |
+| Time Ago status (`lib/plugins/timeago.js`) | whole file | same | same | same |
+| Simple alarms (`lib/plugins/simplealarms.js`) | whole file | same | same | same |
+| mg/dL ⇄ mmol/L functions (`lib/units.js`) | whole file | same | same | same |
+| Threshold sanity rules (`verifyThresholds`) | `lib/settings.js` | :298 | :300 | :309 |
+
+The thresholds these functions read are site settings (`BG_HIGH`, `BG_TARGET_TOP`, `BG_TARGET_BOTTOM`, `BG_LOW`, or the Profile editor). Tests must take them as inputs and sweep them; no single site's values define the expected result.
+
+## Behaviour that differs
+
+| # | Behaviour | 14.2.6 | 15.0.6 | 15.0.9 | Effect, exactly |
+|---|---|---|---|---|---|
+| D-1 | mg/dL per mmol/L (`lib/constants.json:10`) | `18.018018018` | `18.01559` | `18.01559` | mmol text differs for 85 of the 5,001 readings 0.0–500.0 mg/dL in 0.1 steps. Six integers: 109 (6.0 vs 6.1), 309 (17.1 vs 17.2), 318, 327, 336, 345. Mmol thresholds 5.8, 6.3, 16.9, 17.4, 17.9, 18.4, 18.9, 28, 28.5, 29, 29.5, 30 convert to 1 mg/dL more on 14.2.6. |
+| D-2 | Threshold unit on an mmol site (`lib/settings.js`) | all four converted only if `bgHigh < 50` (:287) | same (:289) | each threshold converted on its own if `< 30` (:295–298) | On 15.0.9 a mix of mmol and mg/dL thresholds works. On 14.2.6 and 15.0.6, with `bgHigh` ≥ 50, mmol values such as `BG_LOW=3.5` are kept as 3.5 mg/dL. |
+| D-3 | Insulin display rounding (`lib/sandbox.js`) | `Math.floor(insulin / 0.01) * 0.01` (:284) | same (:284) | `Math.floor(insulin * 100 + 1e-9) / 100` (:296) | 277 of the 3,001 amounts 0.00–30.00 U display 0.01 U low on 14.2.6 and 15.0.6, e.g. 0.29 U as `0.28`, 1.13 as `1.12`. The same change applies to the bolus-increment form (:281 / :293). |
+| D-4 | Trend direction (`lib/plugins/direction.js`) | raw `sgv.direction` (:46) | raw (:46) | `normalizeDirection(sgv.direction)` (:48) | 15.0.9 maps case, spacing and aliases: `flat`→`Flat`, `up`→`SingleUp`, `slight up`→`FortyFiveUp`, etc. (`lib/direction-normalizer.js`). Unknown text stays as sent. |
+| D-5 | Insulin age urgent level (`lib/plugins/insulinage.js`) | `age >= insulinInfo.urgent` (:95) | same (:95) | `age >= prefs.urgent` (:92) | `insulinInfo.urgent` is never set, so before 15.0.9 the urgent level is unreachable. |
+| D-6 | Pump suspended warning (`lib/plugins/pump.js`) | reads `pump.warnOnSuspend` (:305) | same (:305) | reads `prefs.warnOnSuspend` (:294) | `PUMP_WARN_ON_SUSPEND` has no effect before 15.0.9. |
+| D-7 | Sensor age with no sensor change found (`lib/plugins/sensorage.js`) | no display set | no display set | `'n/a '` (:136) | |
+| D-8 | Bucketing readings for change and `bgnow` (`lib/plugins/bgnow.js:75–76`) | `_.takeRightWhile` (stops at the first older reading outside the buckets) | same | `.filter` (visits every reading) | Same result for readings in time order; differs only if an older reading falls inside a bucket after one that doesn't. Checked at run time by the parity suite on both servers. |
+| D-9 | Temporary target units (`lib/data/ddata.js`) | never converted: the conversion is applied to a clone inside the `filter` callback (:268–292), and `filter` keeps the original | `units: 'mmol'` converts both values; without units, both are converted if either is `< 20` | as 15.0.6 (:455–485) | On 14.2.6 an mmol temporary target such as 5.5 stays 5.5 mg/dL. |
+| D-10 | Write and query validation (`lib/api/entries/index.js`, `lib/api/treatments/index.js`) | | | batch writes limited to 10,000 documents; malformed queries answered with HTTP 400; delete status normalised | Read responses for valid queries are unchanged. |
+| D-11 | Live-update permission (docs: setup variables, `AUTH_DEFAULT_ROLES`) | | | the websocket applies the read permission | Sites using the default `readable` role are not affected. |
+
+## What this means for the integration
+
+- The card's current-reading text, colour classes, Time Ago status and simple alarms must match both servers, because the code is identical in both. A mismatch on either is a defect in the integration.
+- D-1, D-3 and D-4 change what a person sees. When the gate (15.0.9) and the trace server (14.2.6) differ, the parity report states which version the integration matched. The owner decides whether the integration follows the site's version (`status.version`) or the latest stable.
+- D-2 changes the thresholds the server sends. The integration uses the served thresholds as served, so it follows each server automatically.
