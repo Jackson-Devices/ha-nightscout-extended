@@ -43,6 +43,14 @@ class QualityGateTests(unittest.TestCase):
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / source, destination)
 
+        # Mutations exercise individual rules against a synthetic, unreviewed baseline.
+        # A real exemption binds every integration source file, including unrelated mutations.
+        for rule in self.data["rules"]:
+            if rule["status"] in {"reviewed", "exempt"}:
+                rule["status"] = "manual"
+                del rule["review"]
+        self.write_inventory()
+
     def run_gate(self, mode="inventory", *args):
         return subprocess.run(
             [sys.executable, "-B", str(CHECKER), "--root", str(self.root), "--mode", mode, *args],
@@ -91,6 +99,8 @@ class QualityGateTests(unittest.TestCase):
         path.write_text(text.replace(original, modified, 1), encoding="utf-8")
 
     def test_valid_inventory_and_blocked_readiness_are_distinct(self):
+        # Validate the committed owner decisions and their exact source digests.
+        shutil.copyfile(ROOT / INVENTORY, self.inventory)
         inventory = self.run_gate()
         readiness = self.run_gate("readiness")
         self.assertEqual(inventory.returncode, 0, inventory.stderr)

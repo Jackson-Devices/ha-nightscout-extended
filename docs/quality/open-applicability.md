@@ -1,6 +1,6 @@
 # Nightscout Extended applicability decisions
 
-These six proposed findings concern the custom integration `nightscout_extended` in fork PR 15. The reviewer should use the final candidate source and the rule-specific `--review-scope` output described in the [quality guide](README.md). The five proposed exemptions require fork-owner approval. The official branding rule remains open. The fork can separately accept its bundled assets.
+These six findings concern the custom integration `nightscout_extended` in fork PR 15. The reviewer should use the final candidate source and the rule-specific `--review-scope` output described in the [quality guide](README.md). The fork owner approved the conditions exemption. Four proposed exemptions await a decision. The official branding rule remains open. The fork can separately accept its bundled assets.
 
 ## `brands`
 
@@ -36,6 +36,6 @@ The Bronze page prescribes a pull request under `core_integrations/` for a Core 
 
 ## `docs-conditions`
 
-**Proposed disposition: `exempt`, pending fork-owner approval.** The [manifest](../../custom_components/nightscout_extended/manifest.json) identifies a service. The [setup code](../../custom_components/nightscout_extended/__init__.py) forwards calendar and sensor platforms and registers the history action described in [services.yaml](../../custom_components/nightscout_extended/services.yaml). The integration ships no conditions module or device automation condition platform and registers no automation conditions at setup. The [README automation example](../../README.md) invokes Home Assistant's built-in template condition using values exposed by this integration.
+**Exempt.** The [fork owner approved the published exception](https://github.com/Jackson-Devices/ha-nightscout-extended/pull/15#issuecomment-7438900133). The [manifest](../../custom_components/nightscout_extended/manifest.json) identifies a service. The [setup code](../../custom_components/nightscout_extended/__init__.py) forwards calendar and sensor platforms and registers the history action described in [services.yaml](../../custom_components/nightscout_extended/services.yaml). The integration ships no conditions module or device automation condition platform and registers no automation conditions at setup. The [README automation example](../../README.md) invokes Home Assistant's built-in template condition using values exposed by this integration.
 
-**Decision for the fork owner.** Approve the published exception for integrations that provide no conditions. A future integration-owned condition would need documented UI and YAML usage, available options and a working example. [Bronze rule and exception](https://contributors.home-assistant.io/core/quality-scale/docs-conditions/#exceptions)
+A future integration-owned condition would need documented UI and YAML usage, available options and a working example. [Bronze rule and exception](https://contributors.home-assistant.io/core/quality-scale/docs-conditions/#exceptions)

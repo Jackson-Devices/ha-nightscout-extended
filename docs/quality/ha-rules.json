@@ -266,8 +266,8 @@
     {
       "id": "docs-conditions",
       "tier": "bronze",
-      "status": "manual",
-      "requirement": "The component provides no integration-owned automation condition. Owner decision required on the published exception.",
+      "status": "exempt",
+      "requirement": "Document each integration-owned automation condition. Home Assistant exempts integrations that provide none.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/manifest.json",
@@ -275,13 +275,45 @@
         },
         {
           "path": "custom_components/nightscout_extended/__init__.py",
-          "anchor": "async def async_setup("
+          "anchor": "PLATFORMS = [Platform.CALENDAR, Platform.SENSOR]"
         },
         {
-          "path": "docs/quality/open-applicability.md",
-          "anchor": "## `docs-conditions`"
+          "path": "custom_components/nightscout_extended/services.yaml",
+          "anchor": "get_glucose_history:"
         }
-      ]
+      ],
+      "review": {
+        "rule": "docs-conditions",
+        "decision": "exempt",
+        "pin": "aba98a3315afc7e5f65dc3cab61298d9e8057ce858650090980ee0f82cff4a7c",
+        "mapping_sha256": "cbe09d1b14a67e34af5abd264c6d08476cb82470cc918a19c3e78418f66ad106",
+        "source_sha256": {
+          "custom_components/nightscout_extended/__init__.py": "4a6979553a08a4f5353cd8e9517491f3520b5ecb7ce9c91a8bda047ef11de829",
+          "custom_components/nightscout_extended/age.py": "e586a02b8662776dabf3f218b45b1c7de7ab2c4ed781961301a8e3dc062bc9a6",
+          "custom_components/nightscout_extended/alarm.py": "bcaa4126310831eb7a1bebe56d27459b1e588244a103b23e77326dfa98365c8f",
+          "custom_components/nightscout_extended/api.py": "571259c352b2962e139634dc236e1e55ba70ddfa82a35ad6a35ffa709db93db2",
+          "custom_components/nightscout_extended/calendar.py": "cf93354d76003fd51f82889b3f3100f08d8e3933e11389b8bef3c2ef24a6a891",
+          "custom_components/nightscout_extended/card.py": "2788d25ce5a9574e4f2c351d9873c415428204fe860be9b865694356c80eb7eb",
+          "custom_components/nightscout_extended/config_flow.py": "d5c516c0d953323c9ed02be79db5cbb68ff2b0f3e004d88230b6d1008031e627",
+          "custom_components/nightscout_extended/const.py": "38d91ad796fcd6ab5b0a4c3ba198aacbb137172de362f4ee8a08d408ca994d30",
+          "custom_components/nightscout_extended/coordinator.py": "334de0d0db35604010134de7e4e2dd10a61c745b98e77f3ca8320b505962f90c",
+          "custom_components/nightscout_extended/diagnostics.py": "2343a1bba8402ea07330fa6a28d5085451337ac3f696f1ee4e481d637f3137bc",
+          "custom_components/nightscout_extended/entity.py": "f6d4a753fbb75684d17065fd92b84c7ecf6315ca8eae3cbe2726b5b10abd6897",
+          "custom_components/nightscout_extended/icons.json": "20c84287de5c7637985fc1471002c270f634eef7a4032e162e48c1a6c71d2a66",
+          "custom_components/nightscout_extended/manifest.json": "649557ef7c58ab8b194620be96c1af6a3965d9ec49b7767fd5ac4ecf3e70dc89",
+          "custom_components/nightscout_extended/sensor.py": "6bad18f89e1d8ef3d74500d2741f2d2beb784a60b80466bbe165ceb9ac858320",
+          "custom_components/nightscout_extended/services.yaml": "27cd42365aca7ae4754e6ed8b23404398467c563ab9b0276f5fae02555933394",
+          "custom_components/nightscout_extended/sgv_history.py": "68572370d0b65ad7302cb9329f8cfb32e7ca02f90f7f27262d165f27a19ca59e",
+          "custom_components/nightscout_extended/sgv_source.py": "5a731406b0f51f1484b88d98380304a3abbe8890d0079f51fdb98c3faf9bb568",
+          "custom_components/nightscout_extended/strings.json": "ff3d661be50c9c82b2bb1a27c863444bd91eb92c980e3b2afd67cbc3e9390047",
+          "custom_components/nightscout_extended/translations/en.json": "ff3d661be50c9c82b2bb1a27c863444bd91eb92c980e3b2afd67cbc3e9390047",
+          "custom_components/nightscout_extended/treatment_time.py": "49df5b629402c3c11d5e5c5af86aed78c4eb77b011e454ff2ed4986e6f2c3184",
+          "custom_components/nightscout_extended/www/nightscout-glucose-card.js": "603762461364461e7227b04bb1e9a23fb8a6a9def87a2f4a156ec1709e2f721c"
+        },
+        "reviewer": "Jackson-Devices",
+        "url": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/15#issuecomment-7438900133",
+        "rationale": "The entry forwards only the calendar and sensor platforms and registers a history action. The integration supplies no automation condition of its own. Home Assistant’s published docs-conditions exception applies."
+      }
     },
     {
       "id": "docs-high-level-description",
