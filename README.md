@@ -187,8 +187,11 @@ The card finds the integration's sensors automatically. Set `entity` if you have
 Range colours, the reading, change and forecast use the sensors' canonical `native_mgdl` attributes. When the
 card displays native values in mmol/L, it uses Nightscout's rounding. Older entities without those attributes fall
 back through each entity's own displayed unit. The chart falls back to Recorder when connected to an older
-integration that lacks the history action. That fallback reconstructs older displayed states, so it can have
-lower precision and can mis-scale points recorded before a glucose sensor unit change.
+integration that lacks the history action. For a numeric state with a native mg/dL value, the card uses that value
+and its paired source timestamp when available. Other samples use Recorder's update time. Without a native value,
+the card reconstructs the reading from the unit saved with that state, which can have lower precision. Unusable
+states and states without a recognizable unit or native value leave gaps. Earlier samples retain their scale
+when the sensor unit changes.
 
 | Option | Default | |
 |---|---|---|

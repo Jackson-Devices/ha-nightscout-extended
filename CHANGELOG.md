@@ -3,6 +3,15 @@
 Each version's section becomes its GitHub release notes, which Home Assistant shows in the update dialog.
 Add a section here before tagging a release.
 
+## [0.3.4] - 2026-12-05
+
+### Fixed
+- **Glucose card** uses each Home Assistant Recorder sample's own unit or native glucose value. History stays
+  correctly scaled across unit changes, and unusable samples leave gaps.
+- **Glucose card** displays Nightscout's `LOW` for native readings strictly between 39 and 40 mg/dL. Exactly
+  39 mg/dL and readings above 400 mg/dL stay numeric. The alarm badge continues to follow the sensor's alarm state.
+- The forecast sensor preserves fractional mg/dL values in its forecast points.
+
 ## [0.3.3] - 2026-11-22
 
 ### Added
