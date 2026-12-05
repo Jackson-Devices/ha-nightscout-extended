@@ -21,10 +21,19 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .api import NightscoutAuthError, NightscoutClient, NightscoutConnectionError, NightscoutStatusError
+from .api import (
+    API_VERSIONS,
+    ApiVersion,
+    NightscoutAuthError,
+    NightscoutClient,
+    NightscoutConnectionError,
+    NightscoutStatusError,
+)
 from .const import (
     ALARM_THRESHOLD_OPTIONS,
+    CONF_API_VERSION,
     CONF_SCAN_INTERVAL,
+    CONF_SGV_HISTORY_DAYS,
     CONF_USE_API_SECRET,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
@@ -32,6 +41,7 @@ from .const import (
     UNIT_MGDL,
 )
 from .coordinator import finite_threshold_mgdl, status_units, thresholds_ordered
+from .sgv_history import DEFAULT_HISTORY_DAYS, MAX_HISTORY_DAYS, MIN_HISTORY_DAYS
 
 PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 ALARM_THRESHOLD = NumberSelector(
@@ -51,9 +61,13 @@ class NightscoutExtendedConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    async def _validate(self, url: str, credential: str | None) -> tuple[dict[str, Any], bool, str | None]:
+    async def _validate(
+        self, url: str, credential: str | None, api_version: ApiVersion = "auto",
+    ) -> tuple[dict[str, Any], bool, str | None]:
         """Returns (status, uses_api_secret, error key)."""
-        client = NightscoutClient(async_get_clientsession(self.hass), url, credential)
+        client = NightscoutClient(
+            async_get_clientsession(self.hass), url, credential, api_version=api_version,
+        )
         try:
             status = await client.async_get_status()
         except NightscoutAuthError:
@@ -103,7 +117,9 @@ class NightscoutExtendedConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             credential = user_input.get(CONF_API_KEY) or None
-            _, uses_secret, error = await self._validate(entry.data[CONF_URL], credential)
+            _, uses_secret, error = await self._validate(
+                entry.data[CONF_URL], credential, entry.options.get(CONF_API_VERSION, "auto"),
+            )
             if error:
                 errors["base"] = error
             else:
@@ -133,6 +149,14 @@ class NightscoutExtendedOptionsFlow(OptionsFlow):
         if user_input is not None:
             options = dict(current_options)
             options[CONF_SCAN_INTERVAL] = int(user_input[CONF_SCAN_INTERVAL])
+            options[CONF_API_VERSION] = user_input.get(CONF_API_VERSION, current_options.get(CONF_API_VERSION, "auto"))
+            days = float(
+                user_input.get(CONF_SGV_HISTORY_DAYS, current_options.get(CONF_SGV_HISTORY_DAYS, DEFAULT_HISTORY_DAYS))
+            )
+            if not days.is_integer() or not MIN_HISTORY_DAYS <= days <= MAX_HISTORY_DAYS:
+                errors[CONF_SGV_HISTORY_DAYS] = "invalid_history_days"
+            else:
+                options[CONF_SGV_HISTORY_DAYS] = int(days)
             overrides = {}
             for key, option in ALARM_THRESHOLD_OPTIONS.items():
                 options.pop(option, None)
@@ -161,7 +185,18 @@ class NightscoutExtendedOptionsFlow(OptionsFlow):
                     min=MIN_SCAN_INTERVAL, max=900, step=10,
                     unit_of_measurement="s", mode=NumberSelectorMode.BOX,
                 )
-            )
+            ),
+            vol.Required(
+                CONF_API_VERSION, default=values.get(CONF_API_VERSION, "auto"),
+            ): vol.In(API_VERSIONS),
+            vol.Required(
+                CONF_SGV_HISTORY_DAYS, default=values.get(CONF_SGV_HISTORY_DAYS, DEFAULT_HISTORY_DAYS),
+            ): NumberSelector(
+                NumberSelectorConfig(
+                    min=MIN_HISTORY_DAYS, max=MAX_HISTORY_DAYS, step=1,
+                    unit_of_measurement="d", mode=NumberSelectorMode.BOX,
+                )
+            ),
         }
         for option in ALARM_THRESHOLD_OPTIONS.values():
             value = finite_threshold_mgdl(values.get(option))

@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-import re
-from collections.abc import Mapping
-from datetime import timedelta
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta
 from itertools import pairwise
-from math import isfinite
+from math import floor, isfinite
 from time import monotonic
 from typing import Literal, TypedDict
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import (
@@ -23,7 +25,11 @@ from .api import (
     NightscoutConnectionError,
     NightscoutData,
     NightscoutStatusError,
+    _apply_v3_glucose,
+    _js_truthy,
+    js_number,
 )
+from .sgv_history import SGVHistory
 from .const import (
     ALARM_THRESHOLD_OPTIONS,
     CONF_SCAN_INTERVAL,
@@ -36,6 +42,7 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 _STATUS_REFRESH_SECONDS = 300  # The shipped cadence for the local alarm settings.
 _STATUS_STALE_SECONDS = 7200
+_READ_ERRORS = (NightscoutAuthError, NightscoutConnectionError)
 _STATUS_ISSUES = ("thresholds_invalid", "status_units_invalid", "status_units_changed", "status_stale")
 
 type SiteUnits = Literal["mg/dl", "mmol"]
@@ -88,33 +95,20 @@ def finite_threshold_mgdl(value: object) -> float | None:
     return number if isfinite(number) else None
 
 
-_JS_DECIMAL = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
-
-
 def timeago_limit_minutes(value: object, default: float) -> float | None:
     """A Time Ago limit as lib/plugins/timeago.js uses it: `Mins || default`, then JavaScript arithmetic.
 
     Environment overrides are served as strings (ALARM_TIMEAGO_WARN_MINS=20 serves "20"), defaults as numbers.
     Returns None when the result is not a finite number: stock's `age > NaN` is never true, so it never fires.
     """
-    if value is None or value is False or value == "" or (isinstance(value, (int, float)) and not value):
-        value = default  # JavaScript falsy: null, false, 0, NaN, ""
-    if isinstance(value, bool):
-        number = float(value)
-    elif isinstance(value, (int, float)):
-        number = float(value)
-    elif isinstance(value, str):  # Number(string): surrounding whitespace ignored, decimal notation only
-        text = value.strip()
-        number = 0.0 if not text else float(text) if _JS_DECIMAL.fullmatch(text) else float("nan")
-    else:
-        return None
-    return number if isfinite(number) else None
+    return js_number(value if _js_truthy(value) else default)
 
 
 def thresholds_ordered(thresholds: Mapping[str, float]) -> bool:
     """Check known thresholds in Nightscout's raw mg/dL order."""
     values = (thresholds[key] for key in ALARM_THRESHOLD_OPTIONS if key in thresholds)
     return all(lower < upper for lower, upper in pairwise(values))
+
 
 
 def _read_thresholds(status: Mapping) -> tuple[dict[str, float], list[str]]:
@@ -169,10 +163,11 @@ def async_clear_status_issues(hass: HomeAssistant, entry_id: str) -> None:
     """Clear entry-specific status issues when Home Assistant removes the entry."""
     for reason in _STATUS_ISSUES:
         _async_set_status_issue(hass, entry_id, reason, False)
+    ir.async_delete_issue(hass, DOMAIN, f"malformed_treatments_{entry_id}")
 
 
 class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
-    """Fetches all values in one request."""
+    """Refresh the calculated values, treatments and SGV sources for one site."""
 
     config_entry: NightscoutConfigEntry
 
@@ -183,6 +178,7 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         client: NightscoutClient,
         status: dict,
         initial_units: SiteUnits,
+        history: SGVHistory,
     ) -> None:
         super().__init__(
             hass,
@@ -194,6 +190,13 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
             ),
         )
         self.client = client
+        self.history = history
+        self._poll_lock = asyncio.Lock()
+        self.calculations_available = False
+        self.glucose_available = False
+        self.treatments_available = False
+        self._failed_groups: set[str] = set()
+        self._cancel_freshness: Callable[[], None] | None = None
         self._initial_units = initial_units
         self._site_units = initial_units
         self.units = UNIT_MMOL if initial_units == "mmol" else UNIT_MGDL
@@ -298,15 +301,147 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         if monotonic() - self._status_checked_at >= _STATUS_STALE_SECONDS:
             _async_set_status_issue(self.hass, self.config_entry.entry_id, "status_stale", True)
 
+    def _timeago_deadlines(self, when: datetime | None) -> dict[str, datetime]:
+        limits = self.timeago_minutes
+        if when is None or limits is None:
+            return {}
+        deadlines = {}
+        for level, minutes in limits.items():
+            if minutes is None:
+                continue
+            try:
+                # The stock comparison is strict and operates on whole milliseconds.
+                deadlines[level] = when + timedelta(milliseconds=floor(minutes * 60_000) + 1)
+            except OverflowError:
+                continue
+        return deadlines
+
+    def timeago(self, when: datetime | None, now: datetime) -> str | None:
+        """Report the stock display freshness, urgent before warn."""
+        if self.timeago_minutes is None:
+            return None
+        deadlines = self._timeago_deadlines(when)
+        for level in ("urgent", "warn"):
+            if level in deadlines and now >= deadlines[level]:
+                return level
+        return "current"
+
+    def forecast_deadline(self, minutes: int) -> datetime | None:
+        data = self.data
+        if data is None or (point := data.forecast_at(minutes)) is None:
+            return None
+        deadlines = self._timeago_deadlines(data.forecast_source_time)
+        return min((point.time, *deadlines.values()))
+
+    @callback
+    def _schedule_freshness(self) -> None:
+        if self._cancel_freshness is not None:
+            self._cancel_freshness()
+            self._cancel_freshness = None
+        if self.data is None:
+            return
+        now = dt_util.utcnow()
+        deadlines = [*self._timeago_deadlines(self.data.glucose_time).values()]
+        deadlines.extend(
+            deadline for horizon in (15, 30)
+            if (deadline := self.forecast_deadline(horizon)) is not None
+        )
+        next_deadline = min((deadline for deadline in deadlines if deadline > now), default=None)
+        if next_deadline is not None:
+            self._cancel_freshness = async_track_point_in_utc_time(
+                self.hass, self._freshness_changed, next_deadline,
+            )
+
+    @callback
+    def _freshness_changed(self, _when: datetime) -> None:
+        self._cancel_freshness = None
+        self.async_update_listeners()
+
+    @callback
+    def async_update_listeners(self) -> None:
+        self._schedule_freshness()
+        super().async_update_listeners()
+
+    async def async_shutdown(self) -> None:
+        await super().async_shutdown()
+        async with self._poll_lock:
+            if self._cancel_freshness is not None:
+                self._cancel_freshness()
+                self._cancel_freshness = None
+
     async def _async_update_data(self) -> NightscoutData:
-        try:
-            data = await self.client.async_get_data()
-        except NightscoutAuthError as err:
-            raise ConfigEntryAuthFailed("Nightscout rejected the token or API secret") from err
-        except NightscoutConnectionError as err:
-            raise UpdateFailed(f"Could not read Nightscout: {err}") from err
+        async with self._poll_lock:
+            return await self._async_poll()
+
+    async def _async_poll(self) -> NightscoutData:
+        now = dt_util.utcnow()
+        treatment_issues: dict[str, int | dict[str, int]] = {}
+        properties, treatments, history = await asyncio.gather(
+            self.client.async_get_data(calculated_only=True),
+            self.client.async_get_treatments(
+                now - timedelta(hours=48), now + timedelta(days=62), issues=treatment_issues,
+            ),
+            self.history.async_refresh(now),
+            return_exceptions=True,
+        )
+        failed_groups: set[str] = set()
+        for name, result in (
+            ("calculated values", properties), ("treatments", treatments), ("SGV history", history),
+        ):
+            if not isinstance(result, BaseException):
+                continue
+            if not isinstance(result, _READ_ERRORS):
+                raise result
+            failed_groups.add(name)
+            if (
+                isinstance(result, NightscoutAuthError)
+                and (name != "SGV history" or self.client.uses_v3)
+                and (
+                    result.status != 403
+                    or self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+                )
+            ):
+                raise ConfigEntryAuthFailed("Nightscout rejected the token or API secret") from result
+
+        for name in failed_groups - self._failed_groups:
+            _LOGGER.warning("Nightscout %s could not be refreshed", name)
+        if len(failed_groups) == 3:
+            raise UpdateFailed("No Nightscout data source responded successfully")
+
+        self.calculations_available = isinstance(properties, NightscoutData)
+        self.treatments_available = isinstance(treatments, list)
+        raw_available = not isinstance(history, BaseException)
+        self.glucose_available = raw_available if self.client.uses_v3 else self.calculations_available
+
+        data = properties if isinstance(properties, NightscoutData) else NightscoutData()
+        if self.client.uses_v3:
+            sample = None
+            if raw_available:
+                try:
+                    sample = await self.history.async_select_current(
+                        now, data.glucose_time, data.glucose,
+                    )
+                except _READ_ERRORS as err:
+                    if isinstance(err, NightscoutAuthError) and (
+                        err.status != 403 or self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+                    ):
+                        raise ConfigEntryAuthFailed("Nightscout rejected the token or API secret") from err
+                    if "current SGV" not in self._failed_groups:
+                        _LOGGER.warning("Nightscout current SGV window could not be read: %s", err)
+                    failed_groups.add("current SGV")
+                    self.glucose_available = False
+            _apply_v3_glucose(data, sample)
+
+        self._failed_groups = failed_groups
+        if isinstance(treatments, list):
+            data.treatments = treatments
+            data.treatment_issues = treatment_issues
+        elif self.data is not None:
+            data.treatments = self.data.treatments
+            data.treatment_issues = self.data.treatment_issues
         await self._async_refresh_status()
-        self._update_treatment_issue(data)
+        if self.treatments_available:
+            self._update_treatment_issue(data)
         return data
 
     def _update_treatment_issue(self, data: NightscoutData) -> None:

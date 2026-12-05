@@ -12,8 +12,11 @@ Add a section here before tagging a release.
 - **Glucose card** shows active low and high threshold alarms in a separate, accessible badge. Home Assistant
   uses the site's settings by default and provides individually clearable mg/dL threshold overrides in
   **Configure**. The integration sends no notifications and makes no changes to Nightscout.
+- Read-only Nightscout API v3 support and a glucose history action for the bundled card. The integration
+  stores recent readings locally and can fetch older ranges on demand.
 
 ### Fixed
+- AR2 forecast horizons expire independently of the current glucose reading and of one another.
 - Treatments retain their original Nightscout start and finite served amounts. Exact interval ends are preserved for the calendar, and malformed timing or quantity fields are reported in diagnostics and Repairs.
 - The treatments calendar includes events that overlap the displayed range, with Nightscout's 12-hour look-back. A failed, invalid, or incomplete read appears as an error in the calendar.
 - **Glucose card**: exact Nightscout thresholds show the correct colour in mg/dL and mmol/L, including for

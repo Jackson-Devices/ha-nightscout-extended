@@ -10,7 +10,15 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.nightscout_extended import coordinator as coordinator_module
 from custom_components.nightscout_extended.api import NightscoutAuthError, NightscoutConnectionError
-from custom_components.nightscout_extended.const import CONF_SCAN_INTERVAL, DOMAIN
+from custom_components.nightscout_extended.const import (
+    CONF_API_VERSION,
+    CONF_SCAN_INTERVAL,
+    CONF_SGV_HISTORY_DAYS,
+    DOMAIN,
+)
+
+from signal_site import _mock_v1_sgv
+
 
 URL = "https://ns.example.com"
 OVERRIDES = {
@@ -39,6 +47,7 @@ async def _setup(hass, aioclient_mock, status=STATUS, options=None):
         f"{URL}/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal", json={}
     )
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
+    _mock_v1_sgv(aioclient_mock, site_url=URL)
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_URL: URL}, options=options or {})
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -73,7 +82,13 @@ async def test_options_override_independently_and_clear(hass, aioclient_mock):
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert entry.options == {"unrelated": True, CONF_SCAN_INTERVAL: 90, **OVERRIDES}
+    assert entry.options == {
+        "unrelated": True,
+        CONF_SCAN_INTERVAL: 90,
+        CONF_API_VERSION: "auto",
+        CONF_SGV_HISTORY_DAYS: 1,
+        **OVERRIDES,
+    }
     coordinator = entry.runtime_data
     assert coordinator.update_interval.total_seconds() == 90
     assert coordinator.alarm_settings["thresholds_mgdl"] == {

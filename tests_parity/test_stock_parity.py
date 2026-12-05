@@ -19,6 +19,7 @@ import aiohttp
 import pytest
 from homeassistant.const import CONF_API_KEY, CONF_URL, UnitOfBloodGlucoseConcentration
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import BloodGlucoseConcentrationConverter
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -356,7 +357,7 @@ def _render_now(seeded) -> datetime:
     return seeded["now"].replace(hour=12, minute=0, second=0)
 
 
-async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None):
+async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None, *, wall_clock=None):
     """Push each reading through the integration's coordinator and render the card from the resulting states.
 
     `ages_ms[i]` places reading i that many milliseconds before the observation time (default: taken now).
@@ -364,6 +365,9 @@ async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None):
     entry = await _setup(hass, stock)
     coordinator = entry.runtime_data
     now = _render_now(seeded)
+    if wall_clock is not None:
+        # Time Ago is projected during entity updates. Match the card and stock oracle's observation clock.
+        wall_clock.setattr(dt_util, "utcnow", lambda: now)
     cases = []
     for index, mgdl in enumerate(readings):
         when = now - timedelta(milliseconds=ages_ms[index] if ages_ms else 0)
@@ -380,7 +384,10 @@ async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None):
         )
         source = glucose.attributes.get("source_time")
         shown_time = datetime.fromisoformat(source) if source else datetime.fromisoformat(last.state)
-        assert abs(shown_time - when) < timedelta(seconds=1), "the card received the previous reading's timestamp"
+        if ages_ms is not None:
+            assert shown_time == when, "the card input lost measurement timestamp precision"
+        else:
+            assert abs(shown_time - when) < timedelta(seconds=1), "the card received the previous reading's timestamp"
         cases.append({"glucose": glucose.as_dict(), "last": last.as_dict()})
     return node(HERE / "js" / "card_render.mjs", {"card": str(CARD), "now": now.isoformat(), "cases": cases})
 
@@ -606,30 +613,29 @@ async def test_newest_entry_labelled_mmol_is_not_a_reading(hass: HomeAssistant, 
     }])
 
 
-async def test_card_freshness_matches_nightscout_timeago(hass: HomeAssistant, stock, seeded, native_lib):
-    """Either side of the site's Time Ago limits, the card is current exactly when Nightscout's timeago says so.
-
-    Nightscout drops the range colour once timeago.checkStatus is not "current" (adjustCurrentSGVClasses), so the
-    stale state and the rendered colours are both compared, 1 ms before, at and 1 ms after each enabled limit.
-    """
+async def test_card_freshness_matches_nightscout_timeago(hass: HomeAssistant, stock, seeded, native_lib, monkeypatch):
+    """Compare the card's Time Ago class and colours to stock at each enabled limit and 1 ms either side."""
     settings = stock.get("/api/v1/status.json")["settings"]
     # timeago.checkStatus: `mins = settings.alarmTimeago<Level>Mins || default`, then JS arithmetic. Environment
     # overrides are served as strings (ALARM_TIMEAGO_WARN_MINS=20 serves "20"), defaults as numbers.
     defaults = {"Warn": 15, "Urgent": 30}
     limits = [float(settings.get(f"alarmTimeago{level}Mins") or defaults[level]) for level in defaults
               if settings.get(f"alarmTimeago{level}")]
-    assert limits, f"profile {stock.profile} has no Time Ago limit to test: {settings}"
+    assert limits, f"profile {stock.profile} has no enabled Time Ago limit to test"
     ages = sorted({int(minutes * 60000) + offset for minutes in limits for offset in (-1, 0, 1)})
     readings = [120] * len(ages)
-    shown = await _render_card_cases(hass, stock, seeded, readings, ages_ms=ages)
+    with monkeypatch.context() as wall_clock:
+        shown = await _render_card_cases(hass, stock, seeded, readings, ages_ms=ages, wall_clock=wall_clock)
     native = _native_display(stock, native_lib, [{"mgdl": 120, "ageMs": age} for age in ages], paint=True,
                              now=_render_now(seeded))
     mismatches = []
     for age, card, ns in zip(ages, shown, native, strict=True):
-        card_current = not str(card["ariaLabel"] or "").startswith("No recent")
-        if card_current != (ns["status"] == "current"):
-            mismatches.append({"what": "freshness", "age_ms": age, "nightscout": ns["status"],
-                               "card": "current" if card_current else "stale"})
+        if card["timeago"] != ns["status"]:
+            mismatches.append({"what": "freshness", "age_ms": age, "nightscout": ns["status"], "card": card["timeago"]})
+        numeric = ns["numericText"]
+        if card["text"] != numeric or not (card["ariaLabel"] or "").startswith(f"Glucose {numeric} "):
+            mismatches.append({"what": "numeric label", "age_ms": age, "expected": numeric,
+                               "card": card["text"], "aria_label": card["ariaLabel"]})
         expected = {name: _css_colour(colour) for name, colour in ns["paint"].items()}
         actual = {name: _css_colour(colour) for name, colour in card["paint"].items()}
         if actual != expected:

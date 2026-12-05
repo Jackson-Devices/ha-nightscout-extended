@@ -13,6 +13,9 @@ from custom_components.nightscout_extended import coordinator as coordinator_mod
 from custom_components.nightscout_extended.api import PROPERTIES, NightscoutConnectionError
 from custom_components.nightscout_extended.const import DOMAIN
 
+from signal_site import _mock_v1_sgv
+
+
 URL = "https://nightscout.example"
 TOKEN = "synthetic-status-token"
 THRESHOLDS = {"bgLow": 55, "bgTargetBottom": 80, "bgTargetTop": 180, "bgHigh": 260}
@@ -30,11 +33,13 @@ STATUS = {
 
 def _entry(hass, aioclient_mock, status=STATUS, *, overrides=None):
     aioclient_mock.get(f"{URL}/api/v1/status.json", json=status)
+    aioclient_mock.get(f"{URL}/api/v3/version", json={}, status=404)
     aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json={})
     aioclient_mock.get(
         f"{URL}/api/v2/properties/{PROPERTIES}", json={"bgnow": {"last": 155, "mills": 1767268800000}}
     )
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
+    _mock_v1_sgv(aioclient_mock, site_url=URL)
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=URL, title="NS", data={CONF_URL: URL, CONF_API_KEY: TOKEN},
         options=overrides or {},

@@ -199,11 +199,29 @@ test("Recorder history and native current readings remain distinguishable in the
     glucose: glucose("22.3", "mmol/L", 401),
     callWS: async (query) => {
       queries.push(query);
+      if (query.type === "call_service") throw { code: "not_found" };
+      assert.equal(query.type, "history/history_during_period");
       return { [GLUCOSE]: history };
     },
   });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(queries.map((query) => query.entity_ids), [[GLUCOSE]]);
+  assert.deepEqual(queries, [
+    {
+      type: "call_service",
+      domain: "nightscout_extended",
+      service: "get_glucose_history",
+      service_data: { entity_id: GLUCOSE, start: "2026-01-01T09:05:00.000Z", end: "2026-01-01T12:05:00.000Z" },
+      return_response: true,
+    },
+    {
+      type: "history/history_during_period",
+      start_time: "2026-01-01T09:05:00.000Z",
+      entity_ids: [GLUCOSE],
+      minimal_response: true,
+      no_attributes: true,
+      significant_changes_only: false,
+    },
+  ]);
   const points = chartPath(card._el.chart);
   assert.deepEqual(points, [
     [814.3, 400],

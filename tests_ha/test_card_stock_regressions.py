@@ -16,6 +16,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.nightscout_extended.api import PROPERTIES
 from custom_components.nightscout_extended.const import DOMAIN
 
+from signal_site import _mock_v1_sgv
+
 
 ROOT = Path.cwd()
 CARD = ROOT / "custom_components/nightscout_extended/www/nightscout-glucose-card.js"
@@ -99,6 +101,7 @@ async def test_card_matches_stock(
     aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json={"bgnow": props["bgnow"]})
     aioclient_mock.get(f"{URL}/api/v2/properties/{PROPERTIES}", json=props)
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
+    _mock_v1_sgv(aioclient_mock, site_url=URL)
 
     entry = MockConfigEntry(domain=DOMAIN, unique_id=URL, title="Parity", data={CONF_URL: URL})
     entry.add_to_hass(hass)

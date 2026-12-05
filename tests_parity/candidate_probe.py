@@ -30,11 +30,6 @@ SENSOR_FIELDS = {
     "last_insulin": ("time", "event_type", "notes"),
     "forecast_15": ("source_time", "forecast_time"),
     "forecast_30": ("source_time", "forecast_time", "forecast", "model"),
-    "insulin_remaining": ("source_time", "uploader"),
-    "insulin_age": ("source_time", "event_type"),
-    "cannula_age": ("source_time", "event_type"),
-    "sensor_age": ("source_time", "event_type"),
-    "pump_battery_age": ("source_time", "event_type"),
 }
 TIME_FIELDS = {"time", "source_time", "forecast_time"}
 UNKNOWN = "<unexpected>"
@@ -187,7 +182,7 @@ async def test_private_candidate(socket_enabled, hass, freezer, enable_custom_in
             await hass.async_block_till_done()
 
         coordinator = entry.runtime_data
-        result["uses_v3"] = coordinator.uses_v3
+        result["uses_v3"] = coordinator.client.uses_v3
         result["uses_legacy_header"] = coordinator.client.uses_api_secret
         data = coordinator.data
         allowed = set(setup["text"])

@@ -26,14 +26,11 @@ from .wire_trace import V3_PROTECTED
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = Path("custom_components") / DOMAIN
 COMMON = {"v1.status", "v2.bgnow", "v2.properties"}
-LEGACY = {"v1.entries", "v1.treatments", "v1.devicestatus"}
+LEGACY = {"v1.entries", "v1.treatments"}
+MODERN = V3_PROTECTED - {"v3.devicestatus"}
 NEGOTIATION = {"v3.version", "v2.exchange"}
 THRESHOLDS = {
     "urgent_low": "bgLow", "low": "bgTargetBottom", "high": "bgTargetTop", "urgent_high": "bgHigh",
-}
-AGES = {
-    "insulin_age": {"Insulin Change"}, "cannula_age": {"Site Change"},
-    "sensor_age": {"Sensor Start", "Sensor Change"}, "pump_battery_age": {"Pump Battery Change"},
 }
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
 MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
@@ -170,17 +167,6 @@ def _expected(api, anchor, wire_fixture, calendar_range, history_range):
             attrs["forecast"] = [{"time": _time(point["mills"]), "mgdl": round(point["mgdl"])} for point in points]
         states[f"forecast_{horizon}"] = state(convert(point["mgdl"]), unit, **attrs)
 
-    devices = collections[api, "devicestatus"].values()
-    device = max(devices, key=lambda row: instant(row["pump"]["status"]["timestamp"]))
-    states["insulin_remaining"] = state(
-        device["pump"]["reservoir"], "U", source_time=instant(device["pump"]["status"]["timestamp"]).isoformat(),
-        uploader=device["device"],
-    )
-    for role, events in AGES.items():
-        when, event = max((instant(row["created_at"]), row["eventType"]) for row in treatments.values()
-                          if row["eventType"] in events and instant(row["created_at"]) <= anchor)
-        states[role] = state((anchor - when) / timedelta(hours=1), "h", source_time=when.isoformat(), event_type=event)
-
     start, end = calendar_range
     calendar = []
     for row in treatments.values():
@@ -251,7 +237,7 @@ def _route_differences(mode, result):
     expected_auth = {route: "subject_query" if expected_v3 else "subject_digest" for route in COMMON}
     if expected_v3:
         expected_auth.update(dict.fromkeys(NEGOTIATION, "none"))
-        expected_auth.update(dict.fromkeys(V3_PROTECTED, "bearer"))
+        expected_auth.update(dict.fromkeys(MODERN, "bearer"))
     else:
         expected_auth.update(dict.fromkeys(LEGACY, "subject_digest"))
     checked = {(route, status, auth) for route, status, auth, evidence in result.get("routes", [])
@@ -359,7 +345,7 @@ async def compare_candidate_modes(hass, stock, stock_versions, stock_wire, nativ
             sources = result["sources"]
             sources_by_mode[mode] = sources
             record_property(f"candidate_{mode}_loaded_sources", json.dumps(sources, sort_keys=True))
-            known = COMMON | LEGACY | NEGOTIATION | V3_PROTECTED
+            known = COMMON | LEGACY | NEGOTIATION | MODERN
             successful_routes[mode] = sorted({route for route, status, _, evidence in result["routes"]
                                               if status == 200 and evidence != "rejected" and route in known})
             observation = _indexed(result["observation"])
