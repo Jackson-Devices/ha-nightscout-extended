@@ -155,7 +155,10 @@ def async_initial_status_units(hass: HomeAssistant, entry_id: str, status: Mappi
         _, invalid_fields = _read_thresholds(status)
         _async_set_status_issue(hass, entry_id, "thresholds_invalid", bool(invalid_fields), invalid_fields)
         _async_set_status_issue(hass, entry_id, "status_units_invalid", True)
-        raise ConfigEntryNotReady("status_units_invalid")
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="status_units_invalid",
+        )
     return units
 
 
@@ -404,12 +407,18 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
                     or self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
                 )
             ):
-                raise ConfigEntryAuthFailed("Nightscout rejected the token or API secret") from result
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="auth_failed",
+                ) from result
 
         for name in failed_groups - self._failed_groups:
             _LOGGER.warning("Nightscout %s could not be refreshed", name)
         if len(failed_groups) == 4:
-            raise UpdateFailed("No Nightscout data source responded successfully")
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="nightscout_update_failed",
+            )
 
         self.calculations_available = isinstance(properties, NightscoutData)
         self.treatments_available = isinstance(treatments, list)
@@ -428,7 +437,10 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
                     if isinstance(err, NightscoutAuthError) and (
                         err.status != 403 or self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
                     ):
-                        raise ConfigEntryAuthFailed("Nightscout rejected the token or API secret") from err
+                        raise ConfigEntryAuthFailed(
+                            translation_domain=DOMAIN,
+                            translation_key="auth_failed",
+                        ) from err
                     if "current SGV" not in self._failed_groups:
                         _LOGGER.warning("Nightscout current SGV window could not be read: %s", err)
                     failed_groups.add("current SGV")

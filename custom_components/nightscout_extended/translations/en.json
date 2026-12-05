@@ -19,6 +19,16 @@
         "data": {
           "api_key": "Access token or API secret"
         }
+      },
+      "reconfigure": {
+        "title": "Change Nightscout credentials",
+        "description": "Update access to {url}.",
+        "data": {
+          "api_key": "Access token or API secret"
+        },
+        "data_description": {
+          "api_key": "Enter a readable access token or API secret. Leave this blank to remove the saved credential if your site allows public reads."
+        }
       }
     },
     "error": {
@@ -29,7 +39,8 @@
     },
     "abort": {
       "already_configured": "This Nightscout site is already set up.",
-      "reauth_successful": "Reconnected to Nightscout."
+      "reauth_successful": "Reconnected to Nightscout.",
+      "reconfigure_successful": "Saved Nightscout credentials."
     }
   },
   "issues": {
@@ -48,6 +59,10 @@
     "status_stale": {
       "title": "Nightscout status is stale",
       "description": "Nightscout has not provided valid site status for at least two hours. Check the site's status endpoint. The last valid chart settings remain available if the endpoint could not be reached."
+    },
+    "malformed_treatments": {
+      "title": "Some Nightscout treatments have invalid fields",
+      "description": "Nightscout returned treatments with unusable timing or quantity fields. Review the treatment issue counts in the integration diagnostics and check the corresponding records in Nightscout."
     }
   },
   "options": {
@@ -142,13 +157,40 @@
       }
     }
   },
-  "issues": {
-    "malformed_treatments": {
-      "title": "Some Nightscout treatments have invalid fields",
-      "description": "Nightscout returned treatments with unusable timing or quantity fields. Review the treatment issue counts in the integration diagnostics and check the corresponding records in Nightscout."
-    }
-  },
   "exceptions": {
+    "auth_failed": {
+      "message": "Nightscout rejected the token or API secret."
+    },
+    "nightscout_unreachable": {
+      "message": "Could not reach Nightscout."
+    },
+    "nightscout_update_failed": {
+      "message": "No Nightscout data source responded successfully."
+    },
+    "status_units_invalid": {
+      "message": "Nightscout did not report supported glucose units."
+    },
+    "glucose_history_invalid_fields": {
+      "message": "Specify one glucose entity, a start time, and an end time."
+    },
+    "glucose_history_invalid_entity": {
+      "message": "Specify one Nightscout Extended glucose sensor."
+    },
+    "glucose_history_invalid_time": {
+      "message": "Glucose history times must include a UTC offset."
+    },
+    "glucose_history_end_before_start": {
+      "message": "The glucose history end must be after the start."
+    },
+    "glucose_history_entry_unavailable": {
+      "message": "The Nightscout Extended entry is unavailable."
+    },
+    "glucose_history_invalid_range": {
+      "message": "The glucose history range is invalid."
+    },
+    "glucose_history_read_failed": {
+      "message": "Could not read glucose history."
+    },
     "calendar_read_failed": {
       "message": "Could not read treatments from Nightscout."
     },

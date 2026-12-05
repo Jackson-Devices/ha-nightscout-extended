@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, Supp
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
+    HomeAssistantError,
     ServiceValidationError,
     Unauthorized,
 )
@@ -81,15 +82,24 @@ def _range_time(value: object) -> datetime:
             return value.astimezone(timezone.utc)
     except (ValueError, OverflowError):
         pass
-    raise ServiceValidationError("Glucose history times must include a UTC offset.")
+    raise ServiceValidationError(
+        translation_domain=DOMAIN,
+        translation_key="glucose_history_invalid_time",
+    )
 
 
 async def _async_get_glucose_history(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
     if set(call.data) != {"entity_id", "start", "end"}:
-        raise ServiceValidationError("Specify one glucose entity, a start time, and an end time.")
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="glucose_history_invalid_fields",
+        )
     entity_id = call.data["entity_id"]
     if not isinstance(entity_id, str) or not valid_entity_id(entity_id):
-        raise ServiceValidationError("Specify one Nightscout Extended glucose sensor.")
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="glucose_history_invalid_entity",
+        )
 
     # Websocket calls supply the authenticated user in the native service context.
     if (user_id := call.context.user_id) is not None:
@@ -105,7 +115,10 @@ async def _async_get_glucose_history(hass: HomeAssistant, call: ServiceCall) -> 
         or registered.disabled_by is not None
         or registered.config_entry_id is None
     ):
-        raise ServiceValidationError("Specify one Nightscout Extended glucose sensor.")
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="glucose_history_invalid_entity",
+        )
     candidate = hass.config_entries.async_get_entry(registered.config_entry_id)
     if (
         candidate is None
@@ -113,12 +126,18 @@ async def _async_get_glucose_history(hass: HomeAssistant, call: ServiceCall) -> 
         or candidate.disabled_by is not None
         or registered.unique_id != glucose_unique_id(candidate)
     ):
-        raise ServiceValidationError("Specify one Nightscout Extended glucose sensor.")
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="glucose_history_invalid_entity",
+        )
     entry = cast(NightscoutConfigEntry, candidate)
 
     start, end = _range_time(call.data["start"]), _range_time(call.data["end"])
     if end <= start:
-        raise ServiceValidationError("The glucose history end must be after the start.")
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="glucose_history_end_before_start",
+        )
     if entry.state is ConfigEntryState.LOADED:
         history = entry.runtime_data.history
         allow_remote = True
@@ -128,11 +147,22 @@ async def _async_get_glucose_history(hass: HomeAssistant, call: ServiceCall) -> 
         history = _create_history(hass, entry, source)
         allow_remote = False
     else:
-        raise ServiceValidationError("The Nightscout Extended entry is unavailable.")
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="glucose_history_entry_unavailable",
+        )
     try:
         return await history.async_range(start, end, allow_remote=allow_remote)
-    except (ValueError, OverflowError, OSError) as err:
-        raise ServiceValidationError("The glucose history range is invalid.") from err
+    except (ValueError, OverflowError) as err:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="glucose_history_invalid_range",
+        ) from err
+    except OSError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="glucose_history_read_failed",
+        ) from err
 
 
 def glucose_unique_id(entry: NightscoutConfigEntry) -> str:
@@ -145,11 +175,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: NightscoutConfigEntry) -
     try:
         status = await client.async_get_status()
     except NightscoutAuthError as err:
-        raise ConfigEntryAuthFailed("Nightscout rejected the token or API secret") from err
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN,
+            translation_key="auth_failed",
+        ) from err
     except NightscoutStatusError:
         status = {}
     except NightscoutConnectionError as err:
-        raise ConfigEntryNotReady(f"Could not reach Nightscout: {err}") from err
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="nightscout_unreachable",
+        ) from err
 
     units = async_initial_status_units(hass, entry.entry_id, status)
     source = NightscoutSGVSource(client)

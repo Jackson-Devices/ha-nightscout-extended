@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -16,9 +16,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import UnitOfBloodGlucoseConcentration, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_point_in_utc_time
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from homeassistant.util import dt as dt_util
 
@@ -27,7 +25,13 @@ from .age import AGE_SIGNALS, AgeSignal
 from .api import NightscoutData
 from .const import UNIT_MMOL
 from .coordinator import AlarmSettings, NightscoutConfigEntry, NightscoutCoordinator
-from .entity import device_info
+from .entity import NightscoutEntity
+
+if TYPE_CHECKING:
+    from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+# The coordinator fetches data shared by the read-only sensors.
+PARALLEL_UPDATES = 0
 
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
 MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
@@ -242,25 +246,21 @@ async def async_setup_entry(
     async_add_entities(NightscoutSensor(coordinator, description) for description in (*SENSORS, _RESERVOIR_SENSOR))
 
 
-class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
+class NightscoutSensor(NightscoutEntity, SensorEntity):
     """One Nightscout value."""
 
-    _attr_has_entity_name = True
     _unrecorded_attributes = frozenset({"uploader"})
     entity_description: NightscoutSensorDescription
 
     def __init__(self, coordinator: NightscoutCoordinator, description: NightscoutSensorDescription) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, description.key)
         self.entity_description = description
         self._cancel_alarm_expiry: Callable[[], None] | None = None
-        entry = coordinator.config_entry
-        self._attr_unique_id = f"{entry.unique_id or entry.entry_id}_{description.key}"
         if description.glucose:
             # Nightscout reports mg/dL; show the site's own unit, HA converts.
             self._attr_native_unit_of_measurement = MGDL
             self._attr_suggested_unit_of_measurement = MMOL if coordinator.units == UNIT_MMOL else MGDL
             self._attr_suggested_display_precision = 1 if coordinator.units == UNIT_MMOL else 0
-        self._attr_device_info = device_info(coordinator)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

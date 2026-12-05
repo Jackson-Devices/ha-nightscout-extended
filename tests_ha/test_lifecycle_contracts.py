@@ -106,19 +106,22 @@ async def test_failed_platform_unload_keeps_the_coordinator_running(hass, loaded
 
 
 @pytest.mark.parametrize(
-    ("overrides", "message"),
+    ("overrides", "key"),
     [
-        pytest.param({"extra": True}, "Specify one glucose entity", id="extra-key"),
-        pytest.param({"entity_id": [GLUCOSE]}, "Specify one Nightscout", id="multiple-target-form"),
-        pytest.param({"entity_id": "not_an_entity_id"}, "Specify one Nightscout", id="invalid-entity-id"),
-        pytest.param({"entity_id": "sensor.unregistered"}, "Specify one Nightscout", id="missing-registry"),
-        pytest.param({"start": "invalid"}, "must include a UTC offset", id="invalid-iso-time"),
-        pytest.param({"start": "0001-01-01T00:00:00+01:00"}, "must include a UTC offset", id="utc-overflow"),
+        pytest.param({"extra": True}, "glucose_history_invalid_fields", id="extra-key"),
+        pytest.param({"entity_id": [GLUCOSE]}, "glucose_history_invalid_entity", id="multiple-target-form"),
+        pytest.param({"entity_id": "not_an_entity_id"}, "glucose_history_invalid_entity", id="invalid-entity-id"),
+        pytest.param({"entity_id": "sensor.unregistered"}, "glucose_history_invalid_entity", id="missing-registry"),
+        pytest.param({"start": "invalid"}, "glucose_history_invalid_time", id="invalid-iso-time"),
+        pytest.param({"start": "0001-01-01T00:00:00+01:00"}, "glucose_history_invalid_time", id="utc-overflow"),
+        pytest.param({"end": START}, "glucose_history_end_before_start", id="non-increasing-range"),
     ],
 )
-async def test_history_rejects_invalid_inputs(hass, loaded_entry, overrides, message):
-    with pytest.raises(ServiceValidationError, match=message):
+async def test_history_rejects_invalid_inputs(hass, loaded_entry, overrides, key):
+    with pytest.raises(ServiceValidationError) as caught:
         await _history(hass, _history_data(**overrides))
+    assert caught.value.translation_domain == DOMAIN
+    assert caught.value.translation_key == key
 
 
 @pytest.mark.parametrize("active", [None, False], ids=["missing-user", "inactive-user"])
@@ -132,16 +135,41 @@ async def test_history_rejects_missing_or_inactive_auth_user(hass, loaded_entry,
         await _history(hass, _history_data(), user_id=user_id)
 
 
-async def test_history_accepts_aware_datetime_and_translates_storage_failure(hass, loaded_entry, monkeypatch):
+async def test_history_accepts_aware_datetime(hass, loaded_entry):
     baseline = await _history(hass, _history_data())
     assert [reading["sgv"] for reading in baseline["readings"]] == [153]
     start = datetime.fromisoformat("2026-01-08T07:00:00-05:00")
     assert await _history(hass, _history_data(start=start)) == baseline
 
-    failure = OSError("synthetic SGV cache read failure")
+
+@pytest.mark.parametrize(
+    ("failure_type", "expected_type", "key", "message"),
+    [
+        pytest.param(
+            OSError, HomeAssistantError, "glucose_history_read_failed",
+            "Could not read glucose history", id="storage-read",
+        ),
+        pytest.param(
+            ValueError, ServiceValidationError, "glucose_history_invalid_range",
+            "The glucose history range is invalid", id="invalid-range",
+        ),
+        pytest.param(
+            OverflowError, ServiceValidationError, "glucose_history_invalid_range",
+            "The glucose history range is invalid", id="range-overflow",
+        ),
+    ],
+)
+async def test_history_classifies_and_translates_range_failures(
+    hass, loaded_entry, monkeypatch, failure_type, expected_type, key, message,
+):
+    failure = failure_type("synthetic private range diagnostic")
     monkeypatch.setattr(loaded_entry.runtime_data.history, "async_range", AsyncMock(side_effect=failure))
-    with pytest.raises(ServiceValidationError, match="glucose history range is invalid") as caught:
+    with pytest.raises(expected_type) as caught:
         await _history(hass, _history_data())
+    assert type(caught.value) is expected_type
+    assert caught.value.translation_domain == DOMAIN
+    assert caught.value.translation_key == key
+    assert str(caught.value) == message
     assert caught.value.__cause__ is failure
 
 
@@ -167,11 +195,12 @@ async def test_calendar_distinguishes_an_empty_range_from_a_failed_read(hass, lo
         coordinator.client, "_protected_v3",
         AsyncMock(side_effect=NightscoutConnectionError("synthetic calendar transport failure")),
     )
-    with pytest.raises(HomeAssistantError, match="calendar_read_failed") as caught:
+    with pytest.raises(HomeAssistantError) as caught:
         await calendar.async_get_events(hass, start, end)
 
     assert caught.value.translation_domain == DOMAIN
     assert caught.value.translation_key == "calendar_read_failed"
+    assert caught.value.generate_message
     assert "Nightscout calendar read failed (calendar_read_failed)" in caplog.text
     assert "synthetic calendar transport failure" not in caplog.text
     assert hass.states.get(CALENDAR).state == "off"

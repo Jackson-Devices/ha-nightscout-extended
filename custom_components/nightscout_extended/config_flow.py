@@ -113,6 +113,26 @@ class NightscoutExtendedConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Change the credential for the existing Nightscout site."""
+        entry = self._get_reconfigure_entry()
+        url = entry.data[CONF_URL]
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            credential = user_input.get(CONF_API_KEY) or None
+            _, uses_secret, error = await self._validate(url, credential, entry.options.get(CONF_API_VERSION, "auto"))
+            if error:
+                errors["base"] = error
+            else:
+                return self._async_save_credential(entry, credential, uses_secret, reason="reconfigure_successful")
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema({vol.Optional(CONF_API_KEY): PASSWORD}),
+            description_placeholders={"url": url},
+            errors=errors,
+        )
+
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
         return await self.async_step_reauth_confirm()
 
@@ -127,16 +147,26 @@ class NightscoutExtendedConfigFlow(ConfigFlow, domain=DOMAIN):
             if error:
                 errors["base"] = error
             else:
-                return self.async_update_reload_and_abort(
-                    entry,
-                    data_updates={CONF_API_KEY: credential, CONF_USE_API_SECRET: uses_secret},
-                )
+                return self._async_save_credential(entry, credential, uses_secret, reason="reauth_successful")
         return self.async_show_form(
             step_id="reauth_confirm",
             data_schema=vol.Schema({vol.Optional(CONF_API_KEY): PASSWORD}),
             description_placeholders={"url": entry.data[CONF_URL]},
             errors=errors,
         )
+
+    @callback
+    def _async_save_credential(
+        self, entry: ConfigEntry, credential: str | None, uses_secret: bool, *, reason: str,
+    ) -> ConfigFlowResult:
+        """Store validated credentials and let exactly one path reload the entry."""
+        updates = {CONF_API_KEY: credential, CONF_USE_API_SECRET: uses_secret}
+        if entry.update_listeners:
+            if not self.hass.config_entries.async_update_entry(entry, data={**entry.data, **updates}):
+                # A restored credential can validate without changing any entry data.
+                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+            return self.async_abort(reason=reason)
+        return self.async_update_reload_and_abort(entry, data_updates=updates)
 
     @staticmethod
     @callback

@@ -51,10 +51,10 @@ RULE_ID = re.compile(r"[a-z]+(?:-[a-z]+)*")
 STATUSES = ("automated", "manual", "measured", "open")
 DECISIONS = ("reviewed", "exempt")
 MEASURED_RULES = {"config-flow-test-coverage", "test-coverage", "strict-typing"}
-# Published exceptions applicable to a potential single-site cloud integration.
-# See the Exceptions section at the contributor rule URL for each identifier.
+# Published exceptions for which a rule can receive an owner decision.
 EXEMPTIBLE_RULES = {
-    "docs-conditions", "docs-triggers", "discovery", "discovery-update-info", "dynamic-devices", "stale-devices",
+    "async-dependency", "dependency-transparency", "docs-conditions", "docs-triggers", "discovery",
+    "discovery-update-info", "dynamic-devices", "stale-devices",
 }
 REVIEW_SOURCES = {".py", ".json", ".yaml", ".yml", ".js"}
 REVIEW_FIELDS = {"rule", "decision", "pin", "mapping_sha256", "source_sha256", "reviewer", "url", "rationale"}
@@ -379,6 +379,180 @@ def verify_injected_session(_root, modules):
         raise InvalidInventory("the async transport must retain and use the injected session")
 
 
+def imports_name(tree, module, name, *, level=0):
+    return any(
+        isinstance(node, ast.ImportFrom) and node.module == module and node.level == level
+        and any(alias.name == name and alias.asname is None for alias in node.names)
+        for node in tree.body
+    )
+
+
+def module_assignment(tree, name):
+    stores = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and node.id == name and not isinstance(node.ctx, ast.Load)
+    ]
+    if len(stores) == 1:
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and node.targets == stores:
+                return node.value
+            if isinstance(node, ast.AnnAssign) and node.target is stores[0]:
+                return node.value
+    return None
+
+
+def configured_entity_platforms(modules):
+    tree = modules["__init__.py"]
+    setup = async_function(tree, "async_setup_entry")
+    direct_steps = {ast.unparse(statement) for statement in setup.body}
+    forward_calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"async_forward_entry_setup", "async_forward_entry_setups"}
+    ]
+    platforms = module_assignment(tree, "PLATFORMS")
+    platform_consumers = {
+        "hass.config_entries.async_forward_entry_setups",
+        "hass.config_entries.async_unload_platforms",
+    }
+    allowed_platform_arguments = {
+        arg for call in calls(tree, platform_consumers)
+        for arg in call.args if ast.unparse(arg) == "PLATFORMS"
+    }
+    if (
+        len(forward_calls) != 1
+        or "await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)" not in direct_steps
+        or not imports_name(tree, "homeassistant.const", "Platform")
+        or not isinstance(platforms, (ast.List, ast.Tuple)) or not platforms.elts
+        or any(
+            isinstance(node, ast.Name) and node.id == "PLATFORMS" and isinstance(node.ctx, ast.Load)
+            and node not in allowed_platform_arguments
+            for node in ast.walk(tree)
+        )
+    ):
+        raise InvalidInventory(
+            "__init__.py must forward the fixed PLATFORMS list in async_setup_entry; "
+            "update the platform proof if entry setup changes"
+        )
+    names = []
+    for node in platforms.elts:
+        if not isinstance(node, ast.Attribute) or ast.unparse(node.value) != "Platform" or not node.attr.isupper():
+            raise InvalidInventory("PLATFORMS must contain only explicit Platform members; update the platform proof")
+        names.append(node.attr.lower())
+    if len(names) != len(set(names)):
+        raise InvalidInventory("PLATFORMS must name each entity platform once")
+    return names
+
+
+def module_class(tree, name):
+    classes = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == name]
+    if len(classes) != 1:
+        raise InvalidInventory(f"expected one module-level class {name}")
+    return classes[0]
+
+
+def registered_entity_calls(setup):
+    callbacks = calls(setup, {"async_add_entities"})
+    if len(callbacks) == 1 and callbacks[0].args and any(
+        isinstance(statement, ast.Expr) and statement.value is callbacks[0] for statement in setup.body
+    ):
+        entities = callbacks[0].args[0]
+        if isinstance(entities, (ast.GeneratorExp, ast.ListComp)):
+            return [entities.elt]
+        if isinstance(entities, (ast.List, ast.Tuple)):
+            return entities.elts
+    return []
+
+
+def initializes_coordinator(entity_class):
+    for node in entity_class.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "__init__":
+            return any(
+                isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
+                and ast.unparse(statement.value.func) == "super().__init__"
+                and statement.value.args and ast.unparse(statement.value.args[0]) == "coordinator"
+                for statement in node.body
+            )
+    return False
+
+
+def verify_common_modules(_root, modules):
+    coordinator = modules["coordinator.py"]
+    entity = modules["entity.py"]
+    coordinator_class = module_class(coordinator, "NightscoutCoordinator")
+    base_class = module_class(entity, "NightscoutEntity")
+    if (
+        not imports_name(coordinator, "homeassistant.helpers.update_coordinator", "DataUpdateCoordinator")
+        or [ast.unparse(base) for base in coordinator_class.bases] != ["DataUpdateCoordinator[NightscoutData]"]
+    ):
+        raise InvalidInventory("coordinator.py must provide NightscoutCoordinator as a DataUpdateCoordinator")
+    if (
+        not imports_name(entity, "homeassistant.helpers.update_coordinator", "CoordinatorEntity")
+        or not imports_name(entity, "coordinator", "NightscoutCoordinator", level=1)
+        or [ast.unparse(base) for base in base_class.bases] != ["CoordinatorEntity[NightscoutCoordinator]"]
+        or not initializes_coordinator(base_class)
+    ):
+        raise InvalidInventory("entity.py must provide NightscoutEntity as the shared coordinator-backed base")
+
+    entry = modules["__init__.py"]
+    setup = async_function(entry, "async_setup_entry")
+    coordinator_initializations = [
+        statement for statement in setup.body if isinstance(statement, ast.Assign)
+        and len(statement.targets) == 1 and ast.unparse(statement.targets[0]) == "coordinator"
+        and isinstance(statement.value, ast.Call) and ast.unparse(statement.value.func) == "NightscoutCoordinator"
+    ]
+    if (
+        not imports_name(entry, "coordinator", "NightscoutCoordinator", level=1)
+        or len(coordinator_initializations) != 1
+        or not any(assignment(node, "entry.runtime_data", "coordinator") for node in setup.body)
+    ):
+        raise InvalidInventory("__init__.py must use the coordinator from coordinator.py as entry.runtime_data")
+
+    platform_entities = {"calendar": "NightscoutTreatmentsCalendar", "sensor": "NightscoutSensor"}
+    platforms = configured_entity_platforms(modules)
+    for platform in platforms:
+        if platform not in platform_entities:
+            raise InvalidInventory(f"{platform} has no verified shared entity registration; extend common-modules")
+        name = platform_entities[platform]
+        tree = modules[f"{platform}.py"]
+        setup = async_function(tree, "async_setup_entry")
+        registered = registered_entity_calls(setup)
+        coordinators = {"entry.runtime_data"}
+        if any(assignment(node, "coordinator", "entry.runtime_data") for node in setup.body):
+            coordinators.add("coordinator")
+        if not registered or any(
+            not isinstance(call, ast.Call) or ast.unparse(call.func) != name
+            or not call.args or ast.unparse(call.args[0]) not in coordinators
+            for call in registered
+        ):
+            raise InvalidInventory(f"{platform}.py must register only {name} entities from async_setup_entry")
+        entity_class = module_class(tree, name)
+        if (
+            not imports_name(tree, "entity", "NightscoutEntity", level=1)
+            or not entity_class.bases or ast.unparse(entity_class.bases[0]) != "NightscoutEntity"
+            or not initializes_coordinator(entity_class)
+        ):
+            raise InvalidInventory(f"{platform}.py must derive {name} from entity.NightscoutEntity")
+    if set(platforms) != platform_entities.keys():
+        raise InvalidInventory("both calendar and sensor must participate in the shared entity proof")
+
+
+def verify_parallel_updates(_root, modules):
+    platforms = configured_entity_platforms(modules)
+    read_only_platforms = {"calendar", "sensor"}
+    for platform in platforms:
+        if platform not in read_only_platforms:
+            raise InvalidInventory(
+                f"{platform} has no verified parallel update policy; "
+                "review its updates and actions, then extend parallel-updates"
+            )
+        value = module_assignment(modules[f"{platform}.py"], "PARALLEL_UPDATES")
+        if not isinstance(value, ast.Constant) or type(value.value) is not int or value.value != 0:
+            raise InvalidInventory(f"{platform}.py must declare PARALLEL_UPDATES = 0 once at module scope")
+    if set(platforms) != read_only_platforms:
+        raise InvalidInventory("both calendar and sensor must declare their parallel update policy")
+
+
 VERIFIERS = {
     "action-setup": (verify_action_setup, ("__init__.py", "const.py", "services.yaml")),
     "runtime-data": (
@@ -386,6 +560,10 @@ VERIFIERS = {
         ("__init__.py", "calendar.py", "coordinator.py", "diagnostics.py", "sensor.py"),
     ),
     "inject-websession": (verify_injected_session, ("__init__.py", "api.py", "config_flow.py")),
+    "common-modules": (
+        verify_common_modules, ("__init__.py", "calendar.py", "coordinator.py", "entity.py", "sensor.py"),
+    ),
+    "parallel-updates": (verify_parallel_updates, ("__init__.py", "calendar.py", "sensor.py")),
 }
 
 

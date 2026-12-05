@@ -43,7 +43,23 @@
         },
         {
           "path": "README.md",
-          "anchor": "The update interval (default 60 s)"
+          "anchor": "### Configuration options"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## appropriate-polling"
+        },
+        {
+          "path": "custom_components/nightscout_extended/config_flow.py",
+          "anchor": "async def async_step_user("
+        },
+        {
+          "path": "tests_ha/test_threshold_settings.py",
+          "anchor": "def test_status_failure_retains_chart_until_recovery_and_reports_stale_at_two_hours"
+        },
+        {
+          "path": "tests_ha/test_sgv_ingestion.py",
+          "anchor": "def test_scheduled_polls_materialize_every_sgv_and_apply_source_mutations"
         }
       ]
     },
@@ -51,19 +67,23 @@
       "id": "brands",
       "tier": "bronze",
       "status": "open",
-      "requirement": "The bundled custom integration icons are present. Verify the official logo and icon in the Home Assistant Brands repository, or document an applicability decision supported by the published rule.",
+      "requirement": "Bundled local icons support the custom integration. Official exact-domain Brands artwork remains unverified or missing. This Core rule has no exemption.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/manifest.json",
           "anchor": "\"name\": \"Nightscout Extended\""
+        },
+        {
+          "path": "docs/quality/open-applicability.md",
+          "anchor": "## `brands`"
         }
       ]
     },
     {
       "id": "common-modules",
       "tier": "bronze",
-      "status": "open",
-      "requirement": "The coordinator and shared DeviceInfo helper use the conventional modules. The two platforms each own repeated entity setup; review and consolidate a shared entity base where required.",
+      "status": "automated",
+      "requirement": "Both supported entity platforms construct subclasses of the shared NightscoutEntity in entity.py. The coordinator, registry identifiers and service-device metadata use their common owners.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/coordinator.py",
@@ -71,7 +91,7 @@
         },
         {
           "path": "custom_components/nightscout_extended/entity.py",
-          "anchor": "def device_info("
+          "anchor": "class NightscoutEntity("
         },
         {
           "path": "custom_components/nightscout_extended/sensor.py",
@@ -80,6 +100,14 @@
         {
           "path": "custom_components/nightscout_extended/calendar.py",
           "anchor": "class NightscoutTreatmentsCalendar("
+        },
+        {
+          "path": "custom_components/nightscout_extended/__init__.py",
+          "anchor": "PLATFORMS"
+        },
+        {
+          "path": "tests_ha/test_platform_quality.py",
+          "anchor": "def test_platforms_register_shared_device_and_keep_entity_identity"
         }
       ]
     },
@@ -104,6 +132,26 @@
         {
           "path": "tests_ha/test_integration.py",
           "anchor": "test_config_flow_creates_entry"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## config-flow"
+        },
+        {
+          "path": "custom_components/nightscout_extended/strings.json",
+          "anchor": "\"entity\":"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_config_flow_creates_entry"
+        },
+        {
+          "path": "tests_ha/test_flow_contracts.py",
+          "anchor": "def test_user_status_failures_keep_url_for_retry"
+        },
+        {
+          "path": "tests_ha/test_reconfigure_quality.py",
+          "anchor": "def test_credential_flow_validates_saved_site_then_reloads_once"
         }
       ]
     },
@@ -156,6 +204,30 @@
         {
           "path": "custom_components/nightscout_extended/api.py",
           "anchor": "from yarl import URL"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## dependency-transparency"
+        },
+        {
+          "path": "custom_components/nightscout_extended/api.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "custom_components/nightscout_extended/config_flow.py",
+          "anchor": "NightscoutClient"
+        },
+        {
+          "path": "tests/test_api_transport_contracts.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests/test_api_read_modes.py",
+          "anchor": "def test_api_selection_keeps_legacy_calculation_access"
+        },
+        {
+          "path": "LICENSE",
+          "anchor": "MIT License"
         }
       ]
     },
@@ -172,14 +244,30 @@
         {
           "path": "custom_components/nightscout_extended/services.yaml",
           "anchor": "get_glucose_history:"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## docs-actions"
+        },
+        {
+          "path": "custom_components/nightscout_extended/__init__.py",
+          "anchor": "def get_glucose_history"
+        },
+        {
+          "path": "tests_ha/test_lifecycle_contracts.py",
+          "anchor": "def test_history_rejects_invalid_inputs"
+        },
+        {
+          "path": "tests_ha/test_sgv_ingestion.py",
+          "anchor": "def __init__"
         }
       ]
     },
     {
       "id": "docs-conditions",
       "tier": "bronze",
-      "status": "open",
-      "requirement": "No integration-specific condition is declared in the standard manifest/setup surfaces. A reviewed exception needs documented absence; no fork approval is on record.",
+      "status": "manual",
+      "requirement": "The component provides no integration-owned automation condition. Owner decision required on the published exception.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/manifest.json",
@@ -188,6 +276,10 @@
         {
           "path": "custom_components/nightscout_extended/__init__.py",
           "anchor": "async def async_setup("
+        },
+        {
+          "path": "docs/quality/open-applicability.md",
+          "anchor": "## `docs-conditions`"
         }
       ]
     },
@@ -199,7 +291,15 @@
       "evidence": [
         {
           "path": "README.md",
-          "anchor": "Brings the values Nightscout already calculates into Home Assistant"
+          "anchor": "Brings Nightscout data into Home Assistant"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## docs-high-level-description"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_sensors"
         }
       ]
     },
@@ -216,14 +316,30 @@
         {
           "path": "README.md",
           "anchor": "## Setup"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## docs-installation-instructions"
+        },
+        {
+          "path": "hacs.json",
+          "anchor": "\"name\": \"Nightscout Extended\","
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_config_flow_creates_entry"
+        },
+        {
+          "path": "tests_ha/test_flow_contracts.py",
+          "anchor": "def test_user_retries_invalid_url_and_prevents_normalized_duplicates"
         }
       ]
     },
     {
       "id": "docs-removal-instructions",
       "tier": "bronze",
-      "status": "open",
-      "requirement": "The integration implements entry removal, but the installation/setup documentation lacks a removal section for entries, files and related resources.",
+      "status": "manual",
+      "requirement": "Review the documented entry removal, local history cleanup, HACS and manual uninstall, and effects on resources or dashboards.",
       "evidence": [
         {
           "path": "README.md",
@@ -232,6 +348,10 @@
         {
           "path": "custom_components/nightscout_extended/__init__.py",
           "anchor": "async def async_remove_entry("
+        },
+        {
+          "path": "README.md",
+          "anchor": "## Removing the integration"
         }
       ]
     },
@@ -248,6 +368,22 @@
         {
           "path": "tests_ha/test_integration.py",
           "anchor": "test_calendar_trigger_fires_before_planned_meal"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## docs-triggers"
+        },
+        {
+          "path": "custom_components/nightscout_extended/__init__.py",
+          "anchor": "hass.services.async_register("
+        },
+        {
+          "path": "custom_components/nightscout_extended/calendar.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_calendar_trigger_fires_before_planned_meal"
         }
       ]
     },
@@ -268,6 +404,42 @@
         {
           "path": "tests_ha/test_glucose_alarm.py",
           "anchor": "test_alarm_expiry_ignores_replaced_and_unloaded_callbacks"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## entity-event-setup"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sensor.py",
+          "anchor": "def async_added_to_hass"
+        },
+        {
+          "path": "custom_components/nightscout_extended/calendar.py",
+          "anchor": "NightscoutEntity"
+        },
+        {
+          "path": "custom_components/nightscout_extended/entity.py",
+          "anchor": "class NightscoutEntity"
+        },
+        {
+          "path": "custom_components/nightscout_extended/coordinator.py",
+          "anchor": "seconds=entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)"
+        },
+        {
+          "path": "tests_ha/test_platform_quality.py",
+          "anchor": "def test_platforms_register_shared_device_and_keep_entity_identity"
+        },
+        {
+          "path": "tests_ha/test_glucose_alarm.py",
+          "anchor": "def test_alarm_expiry_ignores_replaced_and_unloaded_callbacks"
+        },
+        {
+          "path": "tests_ha/test_coordinator_contracts.py",
+          "anchor": "def test_forecast_expires_at_utc_deadline_without_new_measurement"
+        },
+        {
+          "path": "tests_ha/test_lifecycle_contracts.py",
+          "anchor": "def test_failed_platform_unload_keeps_the_coordinator_running"
         }
       ]
     },
@@ -279,15 +451,63 @@
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/sensor.py",
-          "anchor": "self._attr_unique_id ="
+          "anchor": "class NightscoutSensor(NightscoutEntity, SensorEntity)"
         },
         {
           "path": "custom_components/nightscout_extended/calendar.py",
-          "anchor": "self._attr_unique_id ="
+          "anchor": "class NightscoutTreatmentsCalendar(NightscoutEntity, CalendarEntity)"
         },
         {
           "path": "custom_components/nightscout_extended/__init__.py",
           "anchor": "def glucose_unique_id("
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## entity-unique-id"
+        },
+        {
+          "path": "custom_components/nightscout_extended/entity.py",
+          "anchor": "class NightscoutEntity"
+        },
+        {
+          "path": "tests_ha/test_platform_quality.py",
+          "anchor": "def test_platforms_register_shared_device_and_keep_entity_identity"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sensor.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "custom_components/nightscout_extended/calendar.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "custom_components/nightscout_extended/__init__.py",
+          "anchor": "def glucose_unique_id"
+        },
+        {
+          "path": "tests_ha/test_insulin_age.py",
+          "anchor": "def test_insulin_age_manifest_and_warm_availability"
+        },
+        {
+          "path": "tests_ha/test_reservoir_integration.py",
+          "anchor": "def test_reads_each_native_pump_winner_and_isolates_optional_failure"
+        },
+        {
+          "path": "tests_ha/test_sgv_ingestion.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests_ha/test_reconfigure_quality.py",
+          "anchor": "treatments"
+        },
+        {
+          "path": "README.md",
+          "anchor": "treatments"
+        },
+        {
+          "path": "custom_components/nightscout_extended/entity.py",
+          "anchor": "self._attr_unique_id ="
         }
       ]
     },
@@ -299,15 +519,35 @@
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/sensor.py",
-          "anchor": "_attr_has_entity_name = True"
+          "anchor": "class NightscoutSensor(NightscoutEntity, SensorEntity)"
         },
         {
           "path": "custom_components/nightscout_extended/calendar.py",
-          "anchor": "_attr_has_entity_name = True"
+          "anchor": "class NightscoutTreatmentsCalendar(NightscoutEntity, CalendarEntity)"
         },
         {
           "path": "custom_components/nightscout_extended/translations/en.json",
           "anchor": "\"entity\":"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## has-entity-name"
+        },
+        {
+          "path": "custom_components/nightscout_extended/entity.py",
+          "anchor": "class NightscoutEntity"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_sensors"
+        },
+        {
+          "path": "tests_ha/test_platform_quality.py",
+          "anchor": "def test_platforms_register_shared_device_and_keep_entity_identity"
+        },
+        {
+          "path": "custom_components/nightscout_extended/entity.py",
+          "anchor": "_attr_has_entity_name = True"
         }
       ]
     },
@@ -356,6 +596,22 @@
         {
           "path": "tests_ha/test_integration.py",
           "anchor": "test_config_flow_bad_auth"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## test-before-configure"
+        },
+        {
+          "path": "custom_components/nightscout_extended/api.py",
+          "anchor": "import aiohttp"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_config_flow_creates_entry"
+        },
+        {
+          "path": "tests_ha/test_flow_contracts.py",
+          "anchor": "def test_user_status_failures_keep_url_for_retry"
         }
       ]
     },
@@ -376,6 +632,30 @@
         {
           "path": "tests_ha/test_threshold_settings.py",
           "anchor": "test_synthetic_invalid_units_leave_setup_retry_with_reason"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## test-before-setup"
+        },
+        {
+          "path": "custom_components/nightscout_extended/coordinator.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests_ha/test_lifecycle_contracts.py",
+          "anchor": "def test_rejected_site_requests_reauthentication_without_loading_entities"
+        },
+        {
+          "path": "tests_ha/test_coordinator_contracts.py",
+          "anchor": "def test_forbidden_required_read_during_setup_requests_reauth"
+        },
+        {
+          "path": "tests_ha/test_threshold_settings.py",
+          "anchor": "def test_synthetic_invalid_units_leave_setup_retry_with_reason"
+        },
+        {
+          "path": "tests_ha/test_sgv_wiring.py",
+          "anchor": "def test_setup_retry_serves_committed_cache_without_network"
         }
       ]
     },
@@ -392,6 +672,18 @@
         {
           "path": "custom_components/nightscout_extended/config_flow.py",
           "anchor": "self._abort_if_unique_id_configured()"
+        },
+        {
+          "path": "docs/quality/review-bronze.md",
+          "anchor": "## unique-config-entry"
+        },
+        {
+          "path": "tests_ha/test_flow_contracts.py",
+          "anchor": "def test_user_retries_invalid_url_and_prevents_normalized_duplicates"
+        },
+        {
+          "path": "tests_ha/test_reconfigure_quality.py",
+          "anchor": "def test_credential_flow_validates_saved_site_then_reloads_once"
         }
       ]
     },
@@ -412,6 +704,30 @@
         {
           "path": "tests_ha/test_sgv_ingestion.py",
           "anchor": "test_history_requires_read_access_to_the_requested_site_glucose_entity"
+        },
+        {
+          "path": "docs/quality/review-silver.md",
+          "anchor": "### action-exceptions"
+        },
+        {
+          "path": "custom_components/nightscout_extended/__init__.py",
+          "anchor": "def async_setup"
+        },
+        {
+          "path": "tests_ha/test_lifecycle_contracts.py",
+          "anchor": "def test_history_classifies_and_translates_range_failures"
+        },
+        {
+          "path": "tests_ha/test_sgv_ingestion.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sgv_history.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "custom_components/nightscout_extended/calendar.py",
+          "anchor": "def __init__"
         }
       ]
     },
@@ -432,14 +748,46 @@
         {
           "path": "tests_ha/test_glucose_alarm.py",
           "anchor": "test_alarm_expiry_ignores_replaced_and_unloaded_callbacks"
+        },
+        {
+          "path": "docs/quality/review-silver.md",
+          "anchor": "### config-entry-unloading"
+        },
+        {
+          "path": "custom_components/nightscout_extended/__init__.py",
+          "anchor": "def async_unload_entry"
+        },
+        {
+          "path": "custom_components/nightscout_extended/coordinator.py",
+          "anchor": "class NightscoutCoordinator"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sensor.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests_ha/test_lifecycle_contracts.py",
+          "anchor": "def test_failed_platform_unload_keeps_the_coordinator_running"
+        },
+        {
+          "path": "tests_ha/test_glucose_alarm.py",
+          "anchor": "def test_alarm_expiry_ignores_replaced_and_unloaded_callbacks"
+        },
+        {
+          "path": "tests_ha/test_sgv_ingestion.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests_ha/test_sgv_wiring.py",
+          "anchor": "test_setup_retry_serves_committed_cache_without_network"
         }
       ]
     },
     {
       "id": "docs-configuration-parameters",
       "tier": "silver",
-      "status": "open",
-      "requirement": "The README discusses cadence and threshold overrides. Review all flow options and add explicit labels, ranges, defaults and purpose where absent.",
+      "status": "manual",
+      "requirement": "Verify the names, purpose, allowed values and defaults of all seven options against the HA form and the documented configuration paths.",
       "evidence": [
         {
           "path": "README.md",
@@ -447,7 +795,7 @@
         },
         {
           "path": "README.md",
-          "anchor": "The update interval (default 60 s)"
+          "anchor": "### Configuration options"
         },
         {
           "path": "custom_components/nightscout_extended/config_flow.py",
@@ -468,6 +816,26 @@
         {
           "path": "custom_components/nightscout_extended/config_flow.py",
           "anchor": "vol.Optional(CONF_API_KEY): PASSWORD"
+        },
+        {
+          "path": "docs/quality/review-silver.md",
+          "anchor": "### docs-installation-parameters"
+        },
+        {
+          "path": "custom_components/nightscout_extended/config_flow.py",
+          "anchor": "def _normalize_url"
+        },
+        {
+          "path": "custom_components/nightscout_extended/translations/en.json",
+          "anchor": "\"data_description\""
+        },
+        {
+          "path": "tests_ha/test_flow_contracts.py",
+          "anchor": "def test_user_retries_invalid_url_and_prevents_normalized_duplicates"
+        },
+        {
+          "path": "tests/test_api_transport_contracts.py",
+          "anchor": "def test_secret_fallback_retries_both_status_routes_and_sticks"
         }
       ]
     },
@@ -492,6 +860,34 @@
         {
           "path": "tests_ha/test_integration.py",
           "anchor": "test_treatment_poll_failure_clears_live_calendar_without_blocking_range_reads"
+        },
+        {
+          "path": "docs/quality/review-silver.md",
+          "anchor": "### entity-unavailable"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sensor.py",
+          "anchor": "class NightscoutSensor"
+        },
+        {
+          "path": "custom_components/nightscout_extended/coordinator.py",
+          "anchor": "None"
+        },
+        {
+          "path": "custom_components/nightscout_extended/calendar.py",
+          "anchor": "def available"
+        },
+        {
+          "path": "tests_ha/test_sgv_wiring.py",
+          "anchor": "def test_live_v3_projection_and_calculated_failures_are_independent"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_treatment_poll_failure_clears_live_calendar_without_blocking_range_reads"
+        },
+        {
+          "path": "tests_ha/test_coordinator_contracts.py",
+          "anchor": "def test_current_sgv_read_failure_is_scoped_and_recovers"
         }
       ]
     },
@@ -508,6 +904,14 @@
         {
           "path": "CONTRIBUTING.md",
           "anchor": "## The acceptance rule"
+        },
+        {
+          "path": "docs/quality/review-silver.md",
+          "anchor": "### integration-owner"
+        },
+        {
+          "path": ".github/workflows/validate.yml",
+          "anchor": "tools/quality/ha_toolchain.py coverage --enforce"
         }
       ]
     },
@@ -528,14 +932,34 @@
         {
           "path": "tests_ha/test_sgv_wiring.py",
           "anchor": "test_site_outage_leaves_live_entities_unavailable_and_preserves_cache"
+        },
+        {
+          "path": "docs/quality/review-silver.md",
+          "anchor": "### log-when-unavailable"
+        },
+        {
+          "path": "custom_components/nightscout_extended/coordinator.py",
+          "anchor": "def _async_set_status_issue"
+        },
+        {
+          "path": "tests_ha/test_coordinator_contracts.py",
+          "anchor": "def test_current_sgv_read_failure_is_scoped_and_recovers"
+        },
+        {
+          "path": "tests_ha/test_threshold_settings.py",
+          "anchor": "def test_synthetic_invalid_thresholds_omit_attribute_and_warn_once"
+        },
+        {
+          "path": "custom_components/nightscout_extended/api.py",
+          "anchor": "class NightscoutClient"
         }
       ]
     },
     {
       "id": "parallel-updates",
       "tier": "silver",
-      "status": "open",
-      "requirement": "Add or establish explicit async concurrency policy for both entity platforms, then test relevant action paths under concurrent updates.",
+      "status": "automated",
+      "requirement": "Every configured platform sets PARALLEL_UPDATES explicitly. Both read-only coordinator platforms use zero. Native calendar reads retain separate result windows.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/sensor.py",
@@ -544,6 +968,22 @@
         {
           "path": "custom_components/nightscout_extended/calendar.py",
           "anchor": "async def async_setup_entry("
+        },
+        {
+          "path": "custom_components/nightscout_extended/__init__.py",
+          "anchor": "PLATFORMS"
+        },
+        {
+          "path": "custom_components/nightscout_extended/calendar.py",
+          "anchor": "PARALLEL_UPDATES = 0"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sensor.py",
+          "anchor": "PARALLEL_UPDATES = 0"
+        },
+        {
+          "path": "tests_ha/test_platform_quality.py",
+          "anchor": "def test_registered_calendar_reads_overlap_without_mixing_windows"
         }
       ]
     },
@@ -564,6 +1004,46 @@
         {
           "path": "custom_components/nightscout_extended/__init__.py",
           "anchor": "raise ConfigEntryAuthFailed("
+        },
+        {
+          "path": "docs/quality/review-silver.md",
+          "anchor": "### reauthentication-flow"
+        },
+        {
+          "path": "custom_components/nightscout_extended/coordinator.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "custom_components/nightscout_extended/api.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "custom_components/nightscout_extended/config_flow.py",
+          "anchor": "def _async_save_credential"
+        },
+        {
+          "path": "tests_ha/test_lifecycle_contracts.py",
+          "anchor": "def test_rejected_site_requests_reauthentication_without_loading_entities"
+        },
+        {
+          "path": "tests_ha/test_coordinator_contracts.py",
+          "anchor": "def test_forbidden_required_read_during_setup_requests_reauth"
+        },
+        {
+          "path": "tests_ha/test_reconfigure_quality.py",
+          "anchor": "def test_credential_flow_validates_saved_site_then_reloads_once"
+        },
+        {
+          "path": "tests_ha/test_flow_contracts.py",
+          "anchor": "def test_reauth_rejects_bad_key_then_updates_read_mode_and_keeps_options"
+        },
+        {
+          "path": "tests/test_api_transport_contracts.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests_ha/test_sgv_wiring.py",
+          "anchor": "def test_loaded_v3_permission_denial_is_scoped"
         }
       ]
     },
@@ -599,15 +1079,47 @@
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/entity.py",
-          "anchor": "return DeviceInfo("
+          "anchor": "class NightscoutEntity("
         },
         {
           "path": "custom_components/nightscout_extended/sensor.py",
-          "anchor": "self._attr_device_info = device_info("
+          "anchor": "class NightscoutSensor(NightscoutEntity, SensorEntity)"
         },
         {
           "path": "custom_components/nightscout_extended/calendar.py",
-          "anchor": "self._attr_device_info = device_info("
+          "anchor": "class NightscoutTreatmentsCalendar(NightscoutEntity, CalendarEntity)"
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## devices"
+        },
+        {
+          "path": "custom_components/nightscout_extended/entity.py",
+          "anchor": "class NightscoutEntity"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sensor.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "custom_components/nightscout_extended/calendar.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests_ha/test_platform_quality.py",
+          "anchor": "def test_platforms_register_shared_device_and_keep_entity_identity"
+        },
+        {
+          "path": "tests_ha/test_reconfigure_quality.py",
+          "anchor": "def test_credential_flow_validates_saved_site_then_reloads_once"
+        },
+        {
+          "path": "README.md",
+          "anchor": "### Configuration options"
+        },
+        {
+          "path": "custom_components/nightscout_extended/entity.py",
+          "anchor": "self._attr_device_info = DeviceInfo("
         }
       ]
     },
@@ -628,14 +1140,30 @@
         {
           "path": "tests_ha/test_integration.py",
           "anchor": "test_diagnostics_have_no_credentials_url_or_health_values"
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## diagnostics"
+        },
+        {
+          "path": "custom_components/nightscout_extended/diagnostics.py",
+          "anchor": "def async_get_config_entry_diagnostics"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_diagnostics_have_no_credentials_url_or_health_values"
+        },
+        {
+          "path": "tests_ha/test_coordinator_contracts.py",
+          "anchor": "def test_treatment_repair_and_cached_diagnostics_survive_outage_until_empty_poll"
         }
       ]
     },
     {
       "id": "discovery",
       "tier": "gold",
-      "status": "open",
-      "requirement": "Nightscout is configured by URL with no discovery matcher shown in the manifest or flow. Document discoverability and obtain an applicability decision or supply a tested discovery path.",
+      "status": "manual",
+      "requirement": "The configured site may be any user-supplied URL. Assess the stock protocol and approve the documented no-discoverable-service exception if applicable.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/manifest.json",
@@ -644,14 +1172,18 @@
         {
           "path": "custom_components/nightscout_extended/config_flow.py",
           "anchor": "async def async_step_user("
+        },
+        {
+          "path": "docs/quality/open-applicability.md",
+          "anchor": "## `discovery`"
         }
       ]
     },
     {
       "id": "discovery-update-info",
       "tier": "gold",
-      "status": "open",
-      "requirement": "No discovery-driven address update path is shown. Determine whether the exact cloud service model qualifies for a reviewed exception or test the implemented update flow.",
+      "status": "manual",
+      "requirement": "The integration receives no discovery announcement that could identify and relocate an existing site. Review the exception against the supported service model.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/config_flow.py",
@@ -660,6 +1192,10 @@
         {
           "path": "custom_components/nightscout_extended/__init__.py",
           "anchor": "def _create_client("
+        },
+        {
+          "path": "docs/quality/open-applicability.md",
+          "anchor": "## `discovery-update-info`"
         }
       ]
     },
@@ -675,7 +1211,7 @@
         },
         {
           "path": "README.md",
-          "anchor": "The update interval (default 60 s)"
+          "anchor": "### Configuration options"
         },
         {
           "path": "README.md",
@@ -684,6 +1220,26 @@
         {
           "path": "custom_components/nightscout_extended/coordinator.py",
           "anchor": "async def _async_update_data("
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## docs-data-update"
+        },
+        {
+          "path": "custom_components/nightscout_extended/coordinator.py",
+          "anchor": "class NightscoutCoordinator"
+        },
+        {
+          "path": "custom_components/nightscout_extended/config_flow.py",
+          "anchor": "class NightscoutExtendedOptionsFlow"
+        },
+        {
+          "path": "tests_ha/test_sgv_wiring.py",
+          "anchor": "def test_history_days_options_keep_poll_seconds_separate"
+        },
+        {
+          "path": "tests_ha/test_threshold_settings.py",
+          "anchor": "def test_status_failure_retains_chart_until_recovery_and_reports_stale_at_two_hours"
         }
       ]
     },
@@ -704,6 +1260,22 @@
         {
           "path": "tests_ha/test_integration.py",
           "anchor": "test_calendar_trigger_fires_before_planned_meal"
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## docs-examples"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sensor.py",
+          "anchor": "forecast_30"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_sensors"
+        },
+        {
+          "path": "tests_ha/test_coordinator_contracts.py",
+          "anchor": "def test_forecast_expires_at_utc_deadline_without_new_measurement"
         }
       ]
     },
@@ -724,14 +1296,34 @@
         {
           "path": "README.md",
           "anchor": "## Nightscout read APIs"
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## docs-known-limitations"
+        },
+        {
+          "path": "custom_components/nightscout_extended/coordinator.py",
+          "anchor": "unknown"
+        },
+        {
+          "path": "tests_ha/test_sgv_wiring.py",
+          "anchor": "def test_legacy_v2_display_keeps_working_when_raw_access_is_denied"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_treatment_poll_failure_clears_live_calendar_without_blocking_range_reads"
+        },
+        {
+          "path": "tests_ha/test_sgv_ingestion.py",
+          "anchor": "def test_retained_history_works_offline_and_older_ranges_are_fetched_on_demand"
         }
       ]
     },
     {
       "id": "docs-supported-devices",
       "tier": "gold",
-      "status": "open",
-      "requirement": "The README describes data sourced from Nightscout. Review the expected sites, site versions and uploader/device compatibility and explicitly document supported and unsupported combinations.",
+      "status": "manual",
+      "requirement": "Verify that supported sites, the tested server version, API permissions and feature prerequisites are distinguishable from unverified uploader and hardware combinations.",
       "evidence": [
         {
           "path": "README.md",
@@ -740,6 +1332,10 @@
         {
           "path": "README.md",
           "anchor": "### Insulin remaining"
+        },
+        {
+          "path": "README.md",
+          "anchor": "## Supported sites and devices"
         }
       ]
     },
@@ -764,14 +1360,34 @@
         {
           "path": "custom_components/nightscout_extended/services.yaml",
           "anchor": "get_glucose_history:"
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## docs-supported-functions"
+        },
+        {
+          "path": "custom_components/nightscout_extended/__init__.py",
+          "anchor": "def async_setup"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sensor.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_last_treatment_sensors_and_calendar"
+        },
+        {
+          "path": "tests_ha/test_reservoir_integration.py",
+          "anchor": "def test_disabled_pump_plugin_leaves_reservoir_unavailable"
         }
       ]
     },
     {
       "id": "docs-troubleshooting",
       "tier": "gold",
-      "status": "open",
-      "requirement": "Current narrative includes some error behavior. Complete a troubleshooting guide for site setup, feature prerequisites, missing data, and diagnostics or Repairs actions.",
+      "status": "manual",
+      "requirement": "Review the symptom-to-action instructions for setup failures, missing or unavailable data, Repairs and privacy when sharing diagnostics.",
       "evidence": [
         {
           "path": "README.md",
@@ -780,6 +1396,10 @@
         {
           "path": "custom_components/nightscout_extended/diagnostics.py",
           "anchor": "async def async_get_config_entry_diagnostics("
+        },
+        {
+          "path": "README.md",
+          "anchor": "## Troubleshooting"
         }
       ]
     },
@@ -796,14 +1416,30 @@
         {
           "path": "README.md",
           "anchor": "### Example: an alarm before a planned meal"
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## docs-use-cases"
+        },
+        {
+          "path": "custom_components/nightscout_extended/__init__.py",
+          "anchor": "def _async_get_glucose_history"
+        },
+        {
+          "path": "tests_ha/test_sgv_ingestion.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "test_config_flow_creates_entry"
         }
       ]
     },
     {
       "id": "dynamic-devices",
       "tier": "gold",
-      "status": "open",
-      "requirement": "The service exposes entities per configured site, with no enumerated child device inventory. Obtain a reviewed applicability decision or cover live child additions.",
+      "status": "manual",
+      "requirement": "Each config entry represents one site as a service device. Review whether the documented exception applies to the absence of an authoritative child-device inventory.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/entity.py",
@@ -812,6 +1448,10 @@
         {
           "path": "custom_components/nightscout_extended/calendar.py",
           "anchor": "NightscoutTreatmentsCalendar(entry.runtime_data)"
+        },
+        {
+          "path": "docs/quality/open-applicability.md",
+          "anchor": "## `dynamic-devices`"
         }
       ]
     },
@@ -828,6 +1468,30 @@
         {
           "path": "custom_components/nightscout_extended/calendar.py",
           "anchor": "class NightscoutTreatmentsCalendar("
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## entity-category"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sensor.py",
+          "anchor": "class NightscoutSensorDescription"
+        },
+        {
+          "path": "custom_components/nightscout_extended/calendar.py",
+          "anchor": "class NightscoutTreatmentsCalendar"
+        },
+        {
+          "path": "custom_components/nightscout_extended/config_flow.py",
+          "anchor": "OptionsFlow"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "NightscoutTreatmentsCalendar"
+        },
+        {
+          "path": "tests_ha/test_reservoir_integration.py",
+          "anchor": "def test_reads_each_native_pump_winner_and_isolates_optional_failure"
         }
       ]
     },
@@ -844,6 +1508,18 @@
         {
           "path": "custom_components/nightscout_extended/sensor.py",
           "anchor": "SensorDeviceClass.DURATION"
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## entity-device-class"
+        },
+        {
+          "path": "tests_ha/test_glucose_precision.py",
+          "anchor": "def test_loaded_entities_keep_wire_precision_through_unit_changes"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_sensors"
         }
       ]
     },
@@ -860,6 +1536,18 @@
         {
           "path": "README.md",
           "anchor": "## Sensors"
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## entity-disabled-by-default"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_sensors"
+        },
+        {
+          "path": "tests_ha/test_reservoir_integration.py",
+          "anchor": "def test_disabled_pump_plugin_leaves_reservoir_unavailable"
         }
       ]
     },
@@ -884,14 +1572,34 @@
         {
           "path": "custom_components/nightscout_extended/translations/en.json",
           "anchor": "\"entity\":"
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## entity-translations"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sensor.py",
+          "anchor": "def _age_description"
+        },
+        {
+          "path": "custom_components/nightscout_extended/age.py",
+          "anchor": "insulin_age"
+        },
+        {
+          "path": "custom_components/nightscout_extended/calendar.py",
+          "anchor": "class NightscoutTreatmentsCalendar"
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_sensors"
         }
       ]
     },
     {
       "id": "exception-translations",
       "tier": "gold",
-      "status": "open",
-      "requirement": "Calendar exception keys are localized, but glucose-history validation uses literal text. Audit all user-visible exception paths and complete localization.",
+      "status": "manual",
+      "requirement": "Runtime action, authentication and retry exceptions use HA translation keys in both English catalogs. Review localized messages in HA and confirm no sensitive upstream text is exposed.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/calendar.py",
@@ -904,6 +1612,22 @@
         {
           "path": "custom_components/nightscout_extended/translations/en.json",
           "anchor": "\"exceptions\":"
+        },
+        {
+          "path": "custom_components/nightscout_extended/strings.json",
+          "anchor": "\"exceptions\""
+        },
+        {
+          "path": "custom_components/nightscout_extended/coordinator.py",
+          "anchor": "translation_key=\"nightscout_update_failed\""
+        },
+        {
+          "path": "tests_ha/test_translated_errors.py",
+          "anchor": "def test_glucose_history_action_loads_its_exception_translation"
+        },
+        {
+          "path": "tests_ha/test_lifecycle_contracts.py",
+          "anchor": "def test_history_classifies_and_translates_range_failures"
         }
       ]
     },
@@ -924,6 +1648,18 @@
         {
           "path": "custom_components/nightscout_extended/sensor.py",
           "anchor": "SensorDeviceClass.ENUM"
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## icon-translations"
+        },
+        {
+          "path": "custom_components/nightscout_extended/calendar.py",
+          "anchor": "class NightscoutTreatmentsCalendar("
+        },
+        {
+          "path": "tests_ha/test_integration.py",
+          "anchor": "def test_sensors"
         }
       ]
     },
@@ -931,7 +1667,7 @@
       "id": "reconfiguration-flow",
       "tier": "gold",
       "status": "open",
-      "requirement": "Options and reauthentication flows exist, but no reconfiguration step for setup parameters was found. Add and exercise reconfiguration or establish the documented applicability.",
+      "requirement": "The native Reconfigure step validates changing or clearing a credential at the existing site, retaining its identity and options. Host relocation with a preserved entry is unresolved because the normalized URL is the only site identity.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/config_flow.py",
@@ -940,6 +1676,18 @@
         {
           "path": "custom_components/nightscout_extended/config_flow.py",
           "anchor": "def async_get_options_flow("
+        },
+        {
+          "path": "custom_components/nightscout_extended/config_flow.py",
+          "anchor": "async def async_step_reconfigure("
+        },
+        {
+          "path": "tests_ha/test_reconfigure_quality.py",
+          "anchor": "def test_credential_flow_validates_saved_site_then_reloads_once"
+        },
+        {
+          "path": "README.md",
+          "anchor": "### Change the access token or site address"
         }
       ]
     },
@@ -960,14 +1708,42 @@
         {
           "path": "tests_ha/test_threshold_settings.py",
           "anchor": "test_status_failure_retains_chart_until_recovery_and_reports_stale_at_two_hours"
+        },
+        {
+          "path": "docs/quality/review-gold.md",
+          "anchor": "## repair-issues"
+        },
+        {
+          "path": "custom_components/nightscout_extended/coordinator.py",
+          "anchor": "def _async_set_status_issue"
+        },
+        {
+          "path": "custom_components/nightscout_extended/__init__.py",
+          "anchor": "async_clear_status_issues"
+        },
+        {
+          "path": "custom_components/nightscout_extended/strings.json",
+          "anchor": "issues"
+        },
+        {
+          "path": "custom_components/nightscout_extended/translations/en.json",
+          "anchor": "issues"
+        },
+        {
+          "path": "tests_ha/test_threshold_settings.py",
+          "anchor": "def test_synthetic_invalid_thresholds_omit_attribute_and_warn_once"
+        },
+        {
+          "path": "tests_ha/test_coordinator_contracts.py",
+          "anchor": "issues"
         }
       ]
     },
     {
       "id": "stale-devices",
       "tier": "gold",
-      "status": "open",
-      "requirement": "Entry removal cleans local history; that does not demonstrate stale child device registry behavior. Review whether a single service device qualifies for exemption.",
+      "status": "manual",
+      "requirement": "The site device follows the config entry lifecycle. The server's observations do not supply authoritative child-device membership. Owner review of the fixed-device exception is required.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/__init__.py",
@@ -976,6 +1752,10 @@
         {
           "path": "custom_components/nightscout_extended/entity.py",
           "anchor": "entry_type=DeviceEntryType.SERVICE"
+        },
+        {
+          "path": "docs/quality/open-applicability.md",
+          "anchor": "## `stale-devices`"
         }
       ]
     },
@@ -996,6 +1776,42 @@
         {
           "path": "custom_components/nightscout_extended/sgv_history.py",
           "anchor": "async def _finish_executor("
+        },
+        {
+          "path": "docs/quality/review-silver.md",
+          "anchor": "### async-dependency"
+        },
+        {
+          "path": "custom_components/nightscout_extended/manifest.json",
+          "anchor": "\"name\": \"Nightscout Extended\""
+        },
+        {
+          "path": "custom_components/nightscout_extended/__init__.py",
+          "anchor": "NightscoutClient"
+        },
+        {
+          "path": "custom_components/nightscout_extended/config_flow.py",
+          "anchor": "NightscoutClient"
+        },
+        {
+          "path": "custom_components/nightscout_extended/api.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sgv_source.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests/test_api_transport_contracts.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "custom_components/nightscout_extended/sgv_history.py",
+          "anchor": "def __init__"
+        },
+        {
+          "path": "tests_ha/test_history_contracts.py",
+          "anchor": "def test_post_replacement_write_error_recovers_the_actual_generation"
         }
       ]
     },

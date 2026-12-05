@@ -4,6 +4,8 @@ Use the fork's Validate workflow or run the same commands in a Linux checkout. U
 
 ## Quality gates
 
+The [PR 15 review packet](rule-review.md) records the disposition of all 14 previously open rules and links the evidence and remaining decision for each of the 34 original manual rules.
+
 The [official Integration Quality Scale](https://contributors.home-assistant.io/core/quality-scale/rules/) is cumulative. The [inventory](ha-rules.json) records evidence and outstanding decisions for 20 Bronze, 10 Silver, 21 Gold and 3 Platinum rules. The snapshot identifies the source revision. Refresh it deliberately when adopting a new scale revision.
 
 | Gate | What a pass establishes |

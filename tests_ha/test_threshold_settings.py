@@ -118,7 +118,9 @@ async def test_synthetic_invalid_units_leave_setup_retry_with_reason(hass, aiocl
     entry = _entry(hass, aioclient_mock, status)
     assert not await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_RETRY
-    assert entry.reason == "status_units_invalid"
+    assert entry.error_reason_translation_domain == DOMAIN
+    assert entry.error_reason_translation_key == "status_units_invalid"
+    assert entry.reason == "Nightscout did not report supported glucose units"
     assert _issue(hass, entry, "status_units_invalid").translation_key == "status_units_invalid"
     if not isinstance(status, dict) or not isinstance(status.get("settings"), dict):
         assert _issue(hass, entry, "thresholds_invalid").translation_placeholders == {

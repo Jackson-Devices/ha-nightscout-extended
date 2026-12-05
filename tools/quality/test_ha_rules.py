@@ -54,6 +54,36 @@ class QualityGateTests(unittest.TestCase):
     def write_inventory(self):
         self.inventory.write_text(json.dumps(self.data), encoding="utf-8")
 
+    def automate_rule(self, name, evidence):
+        rule = next(item for item in self.data["rules"] if item["id"] == name)
+        rule["status"] = "automated"
+        rule["evidence"] = [
+            {"path": (INTEGRATION / source).as_posix(), "anchor": anchor}
+            for source, anchor in evidence
+        ]
+        self.write_inventory()
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def set_up_parallel_updates_proof(self):
+        # Isolate this verifier when mutating platform routing shared by both rules.
+        shared = next(item for item in self.data["rules"] if item["id"] == "common-modules")
+        shared["status"] = "open"
+        self.automate_rule(
+            "parallel-updates",
+            (
+                ("__init__.py", "async_forward_entry_setups"),
+                ("calendar.py", "async def async_setup_entry("),
+                ("sensor.py", "async def async_setup_entry("),
+            ),
+        )
+
+    def outstanding_count(self, *, measured_verified=False):
+        unresolved = {"manual", "open"}
+        if not measured_verified:
+            unresolved.add("measured")
+        return sum(rule["status"] in unresolved for rule in self.data["rules"])
+
     def replace(self, source, original, modified):
         path = self.root / source
         text = path.read_text(encoding="utf-8")
@@ -110,6 +140,31 @@ class QualityGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("invalid review fields", result.stderr)
 
+    def test_dependency_exemption_scopes_still_require_owner_decisions(self):
+        for name in ("dependency-transparency", "async-dependency"):
+            with self.subTest(rule=name):
+                result = self.run_gate("inventory", "--review-scope", name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                scope = json.loads(result.stdout)["exempt"]
+                self.assertEqual(scope["rule"], name)
+                self.assertEqual(scope["decision"], "exempt")
+                self.assertIn((INTEGRATION / "manifest.json").as_posix(), scope["source_sha256"])
+                rule = next(item for item in self.data["rules"] if item["id"] == name)
+                status = rule["status"]
+                rule.update(status="exempt", review=scope)
+                self.write_inventory()
+                result = self.run_gate()
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn(f"{name}: invalid review fields", result.stderr)
+                rule["status"] = status
+                del rule["review"]
+                self.write_inventory()
+
+    def test_brands_has_no_exemption_scope(self):
+        result = self.run_gate("inventory", "--review-scope", "brands")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("exempt", json.loads(result.stdout))
+
     def reviewed_rule(self, name, status):
         rule = next(item for item in self.data["rules"] if item["id"] == name)
         scope_result = self.run_gate("inventory", "--review-scope", name)
@@ -125,18 +180,20 @@ class QualityGateTests(unittest.TestCase):
         return rule
 
     def test_reviewed_evidence_and_eligible_exemption_count_for_readiness(self):
+        unresolved = self.outstanding_count()
         self.reviewed_rule("docs-high-level-description", "reviewed")
         self.reviewed_rule("docs-conditions", "exempt")
         self.write_inventory()
         result = self.run_gate("readiness")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("1 reviewed | 1 exempt", result.stdout)
-        self.assertIn("blocked by 49 rules", result.stdout)
+        self.assertIn(f"blocked by {unresolved - 2} rules", result.stdout)
 
     def test_stale_review_is_rejected_even_when_source_anchor_survives(self):
         self.reviewed_rule("docs-high-level-description", "reviewed")
         self.write_inventory()
-        self.replace("README.md", "Home Assistant's built-in Nightscout", "Home Assistant's standard Nightscout")
+        with (self.root / "README.md").open("a", encoding="utf-8") as source:
+            source.write("\nA newer documentation revision.\n")
         result = self.run_gate()
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn("stale or incomplete source digest", result.stderr)
@@ -181,7 +238,7 @@ class QualityGateTests(unittest.TestCase):
         result = self.run_gate("readiness")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("1 measured unverified", result.stdout)
-        self.assertIn("blocked by 51 rules", result.stdout)
+        self.assertIn(f"blocked by {self.outstanding_count()} rules", result.stdout)
         sha = "b" * 40
         output = StringIO()
         with (
@@ -192,7 +249,7 @@ class QualityGateTests(unittest.TestCase):
         validate.assert_called_once_with(self.root.resolve(), sha)
         self.assertEqual(status, 1)
         self.assertIn("1 measured verified | 0 measured unverified", output.getvalue())
-        self.assertIn("blocked by 48 rules", output.getvalue())
+        self.assertIn(f"blocked by {self.outstanding_count(measured_verified=True)} rules", output.getvalue())
 
     def test_validate_requires_clean_matching_checkout_and_both_native_gates(self):
         sha = "b" * 40
@@ -241,6 +298,64 @@ class QualityGateTests(unittest.TestCase):
         result = self.run_gate()
         self.assertEqual(result.returncode, 2)
         self.assertIn("inject-websession", result.stderr)
+
+    def test_shared_entity_bypassed_in_platform_setup_breaks_the_proof(self):
+        self.automate_rule(
+            "common-modules",
+            (
+                ("__init__.py", "async_forward_entry_setups"),
+                ("calendar.py", "class NightscoutTreatmentsCalendar("),
+                ("coordinator.py", "class NightscoutCoordinator("),
+                ("entity.py", "class NightscoutEntity("),
+                ("sensor.py", "class NightscoutSensor("),
+            ),
+        )
+        path = self.root / INTEGRATION / "calendar.py"
+        original = path.read_text(encoding="utf-8")
+        path.write_text(
+            original + "\n\nclass UnsharedCalendar(CalendarEntity):\n"
+            "    def __init__(self, coordinator):\n"
+            "        self.coordinator = coordinator\n",
+            encoding="utf-8",
+        )
+        self.replace(path, "NightscoutTreatmentsCalendar(entry.runtime_data)", "UnsharedCalendar(entry.runtime_data)")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("common-modules:", result.stderr)
+        self.assertIn("calendar.py must register", result.stderr)
+
+    def test_parallel_updates_requires_an_explicit_zero_in_each_platform(self):
+        self.set_up_parallel_updates_proof()
+        for platform in ("calendar.py", "sensor.py"):
+            path = self.root / INTEGRATION / platform
+            original = path.read_text(encoding="utf-8")
+            for replacement in ("", "PARALLEL_UPDATES = 1", "PARALLEL_UPDATES = False"):
+                with self.subTest(platform=platform, replacement=replacement):
+                    path.write_text(original, encoding="utf-8")
+                    self.replace(path, "PARALLEL_UPDATES = 0", replacement)
+                    result = self.run_gate()
+                    self.assertEqual(result.returncode, 2, result.stdout)
+                    self.assertIn("parallel-updates:", result.stderr)
+                    self.assertIn(f"{platform} must declare PARALLEL_UPDATES = 0", result.stderr)
+            path.write_text(original, encoding="utf-8")
+
+    def test_parallel_updates_requires_a_reviewed_policy_for_new_platform(self):
+        self.set_up_parallel_updates_proof()
+        self.replace(
+            INTEGRATION / "__init__.py",
+            "Platform.CALENDAR, Platform.SENSOR",
+            "Platform.CALENDAR, Platform.SENSOR, Platform.LIGHT",
+        )
+        (self.root / INTEGRATION / "light.py").write_text(
+            "PARALLEL_UPDATES = 0\n\n"
+            "async def async_setup_entry(hass, entry, async_add_entities):\n"
+            "    pass\n",
+            encoding="utf-8",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("parallel-updates:", result.stderr)
+        self.assertIn("light has no verified parallel update policy", result.stderr)
 
     def test_canonical_pin_cannot_drift_alongside_inventory(self):
         canonical_path = self.root / OFFICIAL
