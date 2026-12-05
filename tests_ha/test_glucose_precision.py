@@ -5,8 +5,10 @@ from fractions import Fraction
 from math import isfinite, ulp
 
 import pytest
+from homeassistant.components.sensor import DATA_COMPONENT
 from homeassistant.const import CONF_URL, STATE_UNKNOWN
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util.unit_conversion import BloodGlucoseConcentrationConverter
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.nightscout_extended.api import PROPERTIES
@@ -70,21 +72,35 @@ async def load_site(hass, http, freezer, units, readings, *, source=SOURCE):
     return entry
 
 
-def assert_numeric_state(state, native, unit):
+def assert_numeric_state(hass, entity_id, native, unit):
+    state = hass.states.get(entity_id)
+    entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
+    assert entity is not None
+    assert entity.native_value == native
     assert state.attributes["unit_of_measurement"] == unit
     assert state.attributes["native_mgdl"] == native
     expected = Fraction(str(native))
+    expected_state = native
     if unit == MMOL:
         expected /= HA_MGDL_PER_MMOL
+        convert = BloodGlucoseConcentrationConverter.converter_factory(MGDL, MMOL)
+        expected_state = convert(float(native))
 
-    actual = float(state.state)
+    actual = entity.state
+    assert type(actual) in (int, float)
     reference = float(expected)
     error = abs(actual - reference)
     absolute_limit = 2e-14 if unit == MMOL else 2e-13
     assert isfinite(actual) and error <= min(absolute_limit, 3 * ulp(reference)), (
-        f"{state.entity_id}: {state.state} {unit} differs from {expected} ({reference}) "
+        f"{entity_id}: {actual} {unit} differs from {expected} ({reference}) "
         f"by {error}; 3 ULPs and {absolute_limit} {unit} allowed"
     )
+
+    # HA Core 2026.10.4 Entity._stringify_state gives floats 15 significant
+    # digits and uses str() for ints. The exact serialized assertion still
+    # rejects truncation or early display rounding (e.g. 95.9999 mg/dL).
+    expected_wire = f"{expected_state:.15}" if type(expected_state) is float else str(expected_state)
+    assert state.state == expected_wire
 
 
 @pytest.mark.parametrize(("site_units", "starting_unit", "suggested_precision"), [
@@ -103,7 +119,7 @@ async def test_loaded_entities_keep_wire_precision_through_unit_changes(
     try:
         registry = er.async_get(hass)
         for entity_id, native in zip(ENTITY_IDS, readings, strict=True):
-            assert_numeric_state(hass.states.get(entity_id), native, starting_unit)
+            assert_numeric_state(hass, entity_id, native, starting_unit)
             assert registry.async_get(entity_id).options["sensor"]["suggested_display_precision"] == suggested_precision
 
         # Change each loaded sensor through HA's registry, then exercise the ordinary poll
@@ -117,7 +133,7 @@ async def test_loaded_entities_keep_wire_precision_through_unit_changes(
             await entry.runtime_data.async_refresh()
             await hass.async_block_till_done()
             for entity_id, native in zip(ENTITY_IDS, readings, strict=True):
-                assert_numeric_state(hass.states.get(entity_id), native, unit)
+                assert_numeric_state(hass, entity_id, native, unit)
             glucose = hass.states.get(ENTITY_IDS[0])
             assert glucose.attributes["source_time"] == SOURCE.isoformat()
             assert hass.states.get("sensor.precision_last_reading").state == SOURCE.isoformat(timespec="seconds")
@@ -150,7 +166,7 @@ async def test_loaded_mmol_entities_distinguish_zero_from_missing_and_nonfinite(
             state = hass.states.get(entity_id)
             assert state.attributes["unit_of_measurement"] == MMOL
             if type(wire) is int and wire == 0:
-                assert_numeric_state(state, 0, MMOL)
+                assert_numeric_state(hass, entity_id, 0, MMOL)
             else:
                 assert state.state == STATE_UNKNOWN
                 assert "native_mgdl" not in state.attributes

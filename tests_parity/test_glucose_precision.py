@@ -12,9 +12,11 @@ import os
 from uuid import uuid4
 
 import pytest
+from homeassistant.components.sensor import DATA_COMPONENT
 from homeassistant.const import CONF_API_KEY, CONF_UNIT_OF_MEASUREMENT, CONF_URL, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.entity import FLOAT_PRECISION
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import BloodGlucoseConcentrationConverter
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -150,10 +152,17 @@ async def _display_unit(hass, entities, unit):
 
 
 def _snapshot(hass, entities):
+    component = hass.data[DATA_COMPONENT]
+    unformatted = {}
+    for role in ("glucose", "glucose_delta"):
+        entity = component.get_entity(entities[role].entity_id)
+        assert entity is not None, f"missing installed HA entity for {role}"
+        unformatted[role] = entity.state
     return {
         "glucose": parity._state(hass, entities, "glucose").as_dict(),
         "delta": parity._state(hass, entities, "glucose_delta").as_dict(),
         "last": parity._state(hass, entities, "last_reading").as_dict(),
+        "unformatted": unformatted,
     }
 
 
@@ -166,8 +175,10 @@ def _check(mismatches, what, actual, expected, **case):
         mismatches.append({"what": what, "actual": actual, "expected": expected, **case})
 
 
-def _number(state):
-    return None if state in (STATE_UNKNOWN, STATE_UNAVAILABLE) else float(state)
+def _public_state(value):
+    # Entity._stringify_state formats floats with FLOAT_PRECISION significant
+    # digits when publishing to the state machine; the installed entity is unrounded.
+    return format(value, f".{FLOAT_PRECISION}") if isinstance(value, float) else str(value)
 
 
 def _sample_checks(mismatches, snapshot, row, unit, alarm, *, surface):
@@ -176,8 +187,10 @@ def _sample_checks(mismatches, snapshot, row, unit, alarm, *, surface):
     detail = {"sample_mgdl": raw, "display_unit": str(unit), "surface": surface}
     attrs = snapshot["glucose"]["attributes"]
     convert = BloodGlucoseConcentrationConverter.converter_factory(parity.MGDL, unit)
+    converted = convert(raw)
     _check(mismatches, "glucose unit", attrs.get("unit_of_measurement"), unit, **detail)
-    _check(mismatches, "unrounded HA glucose", _number(snapshot["glucose"]["state"]), convert(raw), **detail)
+    _check(mismatches, "unrounded HA glucose", snapshot["unformatted"]["glucose"], converted, **detail)
+    _check(mismatches, "published HA glucose", snapshot["glucose"]["state"], _public_state(converted), **detail)
     _check(mismatches, "native HA glucose", attrs.get("native_mgdl"), raw, **detail)
     _check(mismatches, "glucose source time", attrs.get("source_time"), when.isoformat(), **detail)
     _check(mismatches, "HA timestamp entity", snapshot["last"]["state"],
@@ -241,7 +254,9 @@ async def test_stock_glucose_precision(hass, stock, native_lib, precision_site, 
                 convert = BloodGlucoseConcentrationConverter.converter_factory(parity.MGDL, unit)
                 attrs = snapshot["delta"]["attributes"]
                 _check(mismatches, "delta unit", attrs.get("unit_of_measurement"), unit)
-                _check(mismatches, "unrounded HA delta", _number(snapshot["delta"]["state"]), convert(delta["mgdl"]))
+                converted_delta = convert(delta["mgdl"])
+                _check(mismatches, "unrounded HA delta", snapshot["unformatted"]["glucose_delta"], converted_delta)
+                _check(mismatches, "published HA delta", snapshot["delta"]["state"], _public_state(converted_delta))
                 _check(mismatches, "native HA delta", attrs.get("native_mgdl"), delta["mgdl"])
                 [card] = await hass.async_add_executor_job(_render, [snapshot], live_now)
                 _check(mismatches, "rendered live delta", card["delta"], expected_delta[display_unit]["display"],
