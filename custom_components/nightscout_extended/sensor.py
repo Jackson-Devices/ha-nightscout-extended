@@ -61,7 +61,7 @@ class NightscoutSensorDescription(SensorEntityDescription):
 def _forecast_attrs(data: NightscoutData) -> dict[str, Any]:
     return {
         "forecast": [
-            {"time": p.time.isoformat(), "mgdl": round(p.mgdl)} for p in data.forecast
+            {"time": p.time.isoformat(), "mgdl": p.mgdl} for p in data.forecast
         ],
         "model": "AR2",
     }

@@ -49,7 +49,7 @@ async def test_stock_ar2_timestamps_clear_and_recover_in_loaded_ha(
                     EPOCH + timedelta(milliseconds=nearest["mills"])
                 ).isoformat()
             assert forecast_state(30).attributes["forecast"] == [
-                {"time": (EPOCH + timedelta(milliseconds=p["mills"])).isoformat(), "mgdl": round(p["mgdl"])}
+                {"time": (EPOCH + timedelta(milliseconds=p["mills"])).isoformat(), "mgdl": p["mgdl"]}
                 for p in points
             ]
 

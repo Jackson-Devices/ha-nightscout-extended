@@ -401,7 +401,7 @@ async def test_implemented_legacy_integration_matches_independent_stock_reads(
             assert float(actual[f"forecast_{horizon}"].state) == pytest.approx(convert(target["mgdl"]))
         assert actual["forecast_30"].attributes["model"] == "AR2"
         assert actual["forecast_30"].attributes["forecast"] == [
-            {"time": (EPOCH + timedelta(milliseconds=p["mills"])).isoformat(), "mgdl": round(p["mgdl"])}
+            {"time": (EPOCH + timedelta(milliseconds=p["mills"])).isoformat(), "mgdl": p["mgdl"]}
             for p in points
         ]
 

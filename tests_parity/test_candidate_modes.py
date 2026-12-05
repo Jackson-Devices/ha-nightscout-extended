@@ -196,7 +196,7 @@ def _expected(api, anchor, wire_fixture, calendar_range, history_range):
         attrs = {"source_time": _time(forecast_anchor), "forecast_time": _time(point["mills"])}
         if horizon == 30:
             attrs["model"] = "AR2"
-            attrs["forecast"] = [{"time": _time(point["mills"]), "mgdl": round(point["mgdl"])} for point in points]
+            attrs["forecast"] = [{"time": _time(point["mills"]), "mgdl": point["mgdl"]} for point in points]
         states[f"forecast_{horizon}"] = state(convert(point["mgdl"]), unit, **attrs)
 
     states.update(_native_device_states(props))
