@@ -1,0 +1,3 @@
+# Match the Home Assistant 2026.10.4 fixture and core's test tooling.
+coverage==7.16.2
+mypy==2.3.1

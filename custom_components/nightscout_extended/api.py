@@ -669,7 +669,8 @@ class NightscoutClient:
             issued, expires = payload.get("iat"), payload.get("exp")
             if (
                 isinstance(token, str) and token and not any(char.isspace() for char in token)
-                and type(issued) in (int, float) and type(expires) in (int, float)
+                and (type(issued) is int or type(issued) is float)
+                and (type(expires) is int or type(expires) is float)
                 and _num(issued) is not None and _num(expires) is not None and issued < expires
             ):
                 return _Bearer(token, expires)
@@ -785,9 +786,11 @@ class NightscoutClient:
             query = {f"{key}${end_predicate}": wire_end, "sort$desc": key}
             # Use the whole start second for legacy created_at strings that omit
             # fractional digits. The effective timestamp is filtered exactly below.
-            lower = start if key == "date" else _v3_iso(start)[:19]
-            previous = None
-            seen = set()
+            lower_created_at = "" if key == "date" else _v3_iso(start)[:19]
+            previous_date: datetime | None = None
+            previous_created_at: str | None = None
+            below_lower_bound = False
+            seen: set[tuple[str, str] | None] = set()
             async for page in self._v3_pages(_V3_TREATMENTS, query, limit):
                 ids = {_treatment_identity(row) for row in page}
                 if None in ids:
@@ -797,16 +800,26 @@ class NightscoutClient:
                 seen.update(ids)
                 for row in page:
                     raw = row.get(key)
-                    when = _ms_to_dt(raw) if key == "date" else _parse_iso(raw)
-                    order = when if key == "date" else raw
-                    if when is None or (previous is not None and order > previous):
-                        raise NightscoutConnectionError(f"Unordered {key} page from {_V3_TREATMENTS}")
-                    previous = order
-                    if order < lower or (calendar_range and when < start):
+                    if key == "date":
+                        when = _ms_to_dt(raw)
+                        if when is None or (previous_date is not None and when > previous_date):
+                            raise NightscoutConnectionError(f"Unordered {key} page from {_V3_TREATMENTS}")
+                        previous_date = when
+                        below_lower_bound = when < start
+                    else:
+                        created_at = _text(raw)
+                        when = _parse_iso(created_at)
+                        if created_at is None or when is None or (
+                            previous_created_at is not None and created_at > previous_created_at
+                        ):
+                            raise NightscoutConnectionError(f"Unordered {key} page from {_V3_TREATMENTS}")
+                        previous_created_at = created_at
+                        below_lower_bound = created_at < lower_created_at
+                    if below_lower_bound or (calendar_range and when < start):
                         continue
                     if when < upper or (include_end_ms and when == upper):
                         rows.append(row)
-                if previous is not None and previous < lower:
+                if below_lower_bound:
                     break
         if calendar_range:
             # Storage membership was checked above. The calendar applies overlap to the occurrence.
@@ -986,7 +999,7 @@ class NightscoutClient:
                 continue
             hours = raw.get("age")
             clock = raw.get("treatmentDate")
-            when = _ms_to_dt(clock) if type(clock) in (int, float) and clock > 0 else None
+            when = _ms_to_dt(clock) if (type(clock) is int or type(clock) is float) and clock > 0 else None
             if raw.get("found") is not True or type(hours) is not int or hours < 0 or when is None:
                 raise NightscoutConnectionError("Invalid Nightscout age property")
             markers[signal.plugin] = AgeMarker(hours, when, event_type)

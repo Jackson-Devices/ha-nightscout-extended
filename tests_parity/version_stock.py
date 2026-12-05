@@ -288,7 +288,9 @@ def _owned(collection: str, rows: list[dict]) -> str:
 
 
 def _insert(collection: str, rows: list[dict]) -> str:
-    data = _literal(rows)
+    # The legacy mongo shell reads stdin line by line. Keep one document per
+    # line while retaining one ordered insertMany and the original BSON IDs.
+    data = "[\n" + ",\n".join(_literal(row) for row in rows) + "\n]"
     return (
         f'assert(db.getCollection("{collection}").insertMany('
         f'{data}.map(x => Object.assign(x, {{_id: ObjectId(x._id)}}))).acknowledged);'

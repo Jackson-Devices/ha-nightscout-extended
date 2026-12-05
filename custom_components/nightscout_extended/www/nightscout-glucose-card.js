@@ -9,7 +9,7 @@
  * The glucose sensor supplies a separate local threshold alarm indication.
  */
 
-export const CARD_VERSION = "0.3.3";
+export const CARD_VERSION = "0.3.4";
 const PLATFORM = "nightscout_extended";
 const MGDL_PER_MMOL = 18.016; // Home Assistant conversion for decoded entity states and history.
 const NIGHTSCOUT_MGDL_PER_MMOL = 18.01559; // Nightscout display conversion for native values.
@@ -251,6 +251,30 @@ function glucoseTimeMs(glucose, last) {
     ? NaN : new Date(source).getTime();
   if (Number.isFinite(sourceMs)) return sourceMs;
   return last ? new Date(last.state).getTime() : NaN;
+}
+
+function recorderPoint(point) {
+  const recordedAt = Number.isFinite(point?.lu) ? point.lu * 1000 : NaN;
+  const state = point?.s;
+  const value = typeof state === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(state.trim())
+    ? Number(state) : NaN;
+  if (!Number.isFinite(value)) return [recordedAt, NaN];
+
+  const attrs = point.a;
+  if (Number.isFinite(attrs?.native_mgdl)) {
+    // The glucose sensor publishes these two attributes for the same reading.
+    const source = attrs.source_time;
+    const zoned = typeof source === "string" &&
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(source);
+    const sourceTime = zoned ? Date.parse(source) : NaN;
+    return [sourceTime > 0 ? sourceTime : recordedAt, attrs.native_mgdl];
+  }
+  if (attrs?.unit_of_measurement === "mg/dL") return [recordedAt, value];
+  if (attrs?.unit_of_measurement === "mmol/L") {
+    const mgdl = value * MGDL_PER_MMOL;
+    return [recordedAt, Number.isFinite(mgdl) ? mgdl : NaN];
+  }
+  return [recordedAt, NaN];
 }
 
 function historyState(entity = null, connection = null) {
@@ -501,7 +525,7 @@ class NightscoutGlucoseCard extends HTMLElement {
     const start = Math.trunc(end - this._config.hours_to_show * 3600000);
     h.busy = true;
     h.key = key;
-    this._readHistory(h, hass, start, end, isMmol(glucose))
+    this._readHistory(h, hass, start, end)
       .catch((err) => {
         if (h.mode === "legacy") return;
         if (err?.code === "unauthorized" || (err?.code === "home_assistant_error" &&
@@ -523,7 +547,7 @@ class NightscoutGlucoseCard extends HTMLElement {
       });
   }
 
-  async _readHistory(h, hass, start, end, mmol) {
+  async _readHistory(h, hass, start, end) {
     const startTime = new Date(start).toISOString();
     if (h.mode !== "legacy") {
       try {
@@ -551,16 +575,16 @@ class NightscoutGlucoseCard extends HTMLElement {
       type: "history/history_during_period",
       start_time: startTime,
       entity_ids: [h.entity],
-      minimal_response: true,
-      no_attributes: true,
+      minimal_response: false,
+      no_attributes: false,
       significant_changes_only: false,
     });
     if (h !== this._history) return;
-    // Retain nonnumeric Recorder observations as breaks in the legacy chart.
+    // Retain unusable observations as chart breaks. Keep wire order for tied times.
     h.pts = (recorded?.[h.entity] || [])
-      .map((point) => [(point.lu || point.last_updated_ts || 0) * 1000,
-        num({ state: point.s }) * (mmol ? MGDL_PER_MMOL : 1)])
-      .filter(([time]) => Number.isFinite(time) && time > 0);
+      .map(recorderPoint)
+      .filter(([time]) => Number.isFinite(time) && time > 0)
+      .sort(([left], [right]) => left - right);
   }
 
   // ---- DOM --------------------------------------------------------------
@@ -651,6 +675,8 @@ class NightscoutGlucoseCard extends HTMLElement {
     const value = num(g);
     // A newest raw CGM error code is what Nightscout displays and classifies (updateCurrentSGV).
     const mgdl = hasError ? errorCode : canonicalMgdl(g);
+    // Follow Nightscout's LOW display for known fractional values between the numeric 39 and 40.
+    const fractionalLow = !hasError && Number.isFinite(g.attributes?.native_mgdl) && mgdl > 39 && mgdl < 40;
     const last = this._state("last");
     const lastMs = glucoseTimeMs(g, last);
     const now = Date.now();
@@ -689,7 +715,7 @@ class NightscoutGlucoseCard extends HTMLElement {
 
     el.value.textContent = hasError
       ? (errorCode === 9 ? "" : CGM_ERROR_TEXT[errorCode] || `${errorCode}??`)
-      : readingText(g, mmol);
+      : fractionalLow ? "LOW" : readingText(g, mmol);
 
     const alarmUntil = Date.parse(g.attributes?.simple_alarm_until);
     const alarm = !stale && alarmUntil > now ? ALARM_LABELS.get(g.attributes?.simple_alarm) : undefined;
@@ -724,7 +750,7 @@ class NightscoutGlucoseCard extends HTMLElement {
     }
     el.footer.replaceChildren(...parts.map((p) => Object.assign(document.createElement("span"), { textContent: p })));
 
-    const readingLabel = `${el.value.textContent} ${mmol ? "mmol/L" : "mg/dL"}`;
+    const readingLabel = fractionalLow ? "low reading" : `${el.value.textContent} ${mmol ? "mmol/L" : "mg/dL"}`;
     const alarmLabel = alarm ? `, ${alarm}` : "";
     const summary = stale ? `Glucose ${readingLabel}, old reading (${el.age.textContent})`
       : `Glucose ${readingLabel}, ${el.delta.textContent}, ${el.age.textContent}${alarmLabel}`;

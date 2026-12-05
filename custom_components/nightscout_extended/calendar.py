@@ -4,21 +4,25 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import logging
+from typing import TYPE_CHECKING
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .api import CalendarReadError, Treatment
 from .const import DOMAIN
 from .coordinator import NightscoutConfigEntry, NightscoutCoordinator
-from .entity import device_info
+from .entity import NightscoutEntity
+
+if TYPE_CHECKING:
+    from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 _LOGGER = logging.getLogger(__name__)
 DEFAULT_LENGTH = timedelta(minutes=5)  # Give point treatments a visible length.
+# State comes from the coordinator. Calendar range reads keep their own pagination state.
+PARALLEL_UPDATES = 0
 
 
 def to_event(t: Treatment) -> CalendarEvent:
@@ -39,17 +43,13 @@ async def async_setup_entry(
     async_add_entities([NightscoutTreatmentsCalendar(entry.runtime_data)])
 
 
-class NightscoutTreatmentsCalendar(CoordinatorEntity[NightscoutCoordinator], CalendarEntity):
+class NightscoutTreatmentsCalendar(NightscoutEntity, CalendarEntity):
     """Every treatment as an event. Use a calendar trigger to act on one, e.g. a planned meal."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "treatments"
 
     def __init__(self, coordinator: NightscoutCoordinator) -> None:
-        super().__init__(coordinator)
-        entry = coordinator.config_entry
-        self._attr_unique_id = f"{entry.unique_id or entry.entry_id}_treatments"
-        self._attr_device_info = device_info(coordinator)
+        super().__init__(coordinator, "treatments")
 
     @property
     def available(self) -> bool:
@@ -75,7 +75,6 @@ class NightscoutTreatmentsCalendar(CoordinatorEntity[NightscoutCoordinator], Cal
         except CalendarReadError as err:
             _LOGGER.warning("Nightscout calendar read failed (%s)", err.reason)
             raise HomeAssistantError(
-                f"Nightscout calendar read failed ({err.reason})",
                 translation_domain=DOMAIN,
                 translation_key=err.reason,
             ) from None

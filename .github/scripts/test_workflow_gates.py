@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from check_workflow_gates import WorkflowLoader, validate
+from check_workflow_gates import WorkflowLoader, validate, verify_release_validation
 
 
 class WorkflowGateTests(unittest.TestCase):
@@ -91,6 +91,188 @@ class WorkflowGateTests(unittest.TestCase):
             target.write("\njobs: {}\n")
         self.assert_rejected("release.yml: invalid YAML or duplicate key")
 
+
+    def test_ha_rules_inventory_cannot_be_removed_from_preflight(self):
+        self.change(
+            "workflow-lint.yml",
+            lambda document: self.replace_command(
+                document["jobs"]["workflow-lint"]["steps"][2], "--mode inventory"
+            ),
+        )
+        self.assert_rejected("preflight must execute the repository workflow gate checker and its controls")
+
+    def test_ha_strict_coverage_cannot_be_replaced_with_diagnostics(self):
+        self.change(
+            "validate.yml",
+            lambda document: self.replace_command(document["jobs"]["tests-ha"]["steps"][-2], " --enforce", ""),
+        )
+        self.assert_rejected("tests-ha missing mandatory enforced coverage")
+
+    def test_ha_strict_typing_cannot_be_replaced_with_diagnostics(self):
+        self.change(
+            "validate.yml",
+            lambda document: self.replace_command(document["jobs"]["tests-ha"]["steps"][-1], " --enforce", ""),
+        )
+        self.assert_rejected("tests-ha missing mandatory enforced typing")
+
+    def test_card_test_glob_cannot_be_narrowed(self):
+        self.change(
+            "validate.yml",
+            lambda document: self.replace_command(
+                document["jobs"]["tests-card"]["steps"][-1], "*.test.mjs", "one.test.mjs"
+            ),
+        )
+        self.assert_rejected("tests-card missing mandatory command")
+
+    def test_parity_cannot_remove_a_site(self):
+        self.change(
+            "parity.yml", lambda document: document["jobs"]["stock"]["strategy"]["matrix"]["site"].pop()
+        )
+        self.assert_rejected("stock must run every reviewed matrix entry")
+
+    def test_stock_cannot_turn_current_product_failure_into_a_report_only_result(self):
+        self.change(
+            "parity.yml",
+            lambda document: next(
+                step for step in document["jobs"]["stock"]["steps"] if step.get("name") == "Gate on the current product"
+            ).update(run="echo report only"),
+        )
+        self.assert_rejected("stock must run the mandatory current-product parity suite and propagate failures")
+
+    def test_codeql_cannot_skip_analysis_inside_a_successful_job(self):
+        self.change("codeql-scan.yml", lambda document: document["jobs"]["analyze"]["steps"][2].update({"if": False}))
+        self.assert_rejected("analyze must initialize and run every mandatory CodeQL scan")
+
+    def test_proof_cannot_drop_dependency(self):
+        self.change("validate.yml", lambda document: document["jobs"]["release-proof"]["needs"].remove("parity"))
+        self.assert_rejected("release-proof must require every Validate job")
+
+    def test_release_cannot_skip_evidence(self):
+        self.change("release.yml", lambda document: document["jobs"]["release"]["needs"].remove("evidence"))
+        self.assert_rejected("release must directly need preflight and evidence")
+
+    def test_release_rules_must_stay_strict(self):
+        self.change(
+            "release.yml",
+            lambda document: self.replace_command(
+                document["jobs"]["evidence"]["steps"][-1], "--mode readiness", "--mode inventory"
+            ),
+        )
+        self.assert_rejected("evidence has an unapproved release check")
+
+    def test_release_readiness_must_consume_the_checkout_commit(self):
+        self.change(
+            "release.yml",
+            lambda document: self.replace_command(
+                document["jobs"]["evidence"]["steps"][-1], ' --validate-sha "$commit"'
+            ),
+        )
+        self.assert_rejected("evidence has an unapproved release check")
+
+    def test_release_evidence_must_verify_that_checkout_matches_event_commit(self):
+        self.change(
+            "release.yml",
+            lambda document: self.replace_command(
+                document["jobs"]["evidence"]["steps"][-1],
+                'test "$commit" = "$(git rev-parse --verify "$GITHUB_SHA^{commit}")"\n',
+            ),
+        )
+        self.assert_rejected("evidence has an unapproved release check")
+
+    def test_release_evidence_cannot_be_replaced_with_an_echo(self):
+        self.change(
+            "release.yml",
+            lambda document: document["jobs"]["evidence"]["steps"][-1].update(run="echo success"),
+        )
+        self.assert_rejected("evidence has an unapproved release check")
+
+    @staticmethod
+    def replace_command(step, source, replacement=""):
+        step["run"] = step["run"].replace(source, replacement)
+
+
+class ReleaseEvidenceTests(unittest.TestCase):
+    SHA = "a" * 40
+    REPOSITORY_ID = 1337
+    JOBS = [
+        "preflight / workflow-lint", "hassfest", "hacs", "tests", "tests-card", "tests-ha",
+        "lint", "dependency-review", "codeql-enabled", "release-proof",
+        "codeql / Analyze (python)", "codeql / Analyze (javascript-typescript)", "codeql / Analyze (actions)",
+        "parity / stock (mgdl-default)", "parity / stock (mgdl-custom)", "parity / stock (mmol-custom)",
+    ]
+
+    def run_record(self, **changes):
+        return {
+            "id": 45, "run_attempt": 2, "run_number": 22, "path": ".github/workflows/validate.yml@main",
+            "repository": {"id": self.REPOSITORY_ID}, "head_repository": {"id": self.REPOSITORY_ID},
+            "head_sha": self.SHA, "head_branch": "main", "event": "push",
+            "status": "completed", "conclusion": "success", **changes,
+        }
+
+    def jobs(self, **changes):
+        return [
+            {
+                "name": name, "run_id": 45, "head_sha": self.SHA,
+                "status": "completed", "conclusion": "success", **changes,
+            }
+            for name in self.JOBS
+        ]
+
+    def verify(self, runs, jobs):
+        return verify_release_validation(runs, lambda run_id, attempt: jobs, self.REPOSITORY_ID, self.SHA)
+
+    def test_exact_push_and_dispatch_from_main_are_accepted(self):
+        for event in ("push", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertEqual(self.verify([self.run_record(event=event)], self.jobs()), (45, 2))
+
+    def test_release_run_is_looked_up_by_its_own_attempt(self):
+        def jobs_for_attempt(run_id, attempt):
+            return self.jobs() if (run_id, attempt) == (45, 2) else []
+
+        self.assertEqual(
+            verify_release_validation([self.run_record()], jobs_for_attempt, self.REPOSITORY_ID, self.SHA),
+            (45, 2),
+        )
+
+    def test_no_eligible_run_fails_closed(self):
+        for changes in (
+            {"head_sha": "b" * 40},
+            {"path": ".github/workflows/impostor.yml@main"},
+            {"path": ".github/workflows/validate.yml@refs/tags/main"},
+            {"event": "pull_request_target"},
+            {"event": "pull_request"},
+            {"event": "schedule"},
+            {"event": "workflow_dispatch", "head_branch": "another-branch"},
+            {"repository": {"id": 99}},
+            {"head_repository": {"id": 99}},
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "no trusted Validate"):
+                self.verify([self.run_record(**changes)], self.jobs())
+
+    def test_old_green_cannot_override_newer_failed_or_pending_run(self):
+        for status, conclusion in (("completed", "failure"), ("in_progress", None)):
+            with self.subTest(status=status), self.assertRaisesRegex(ValueError, "latest trusted Validate"):
+                self.verify(
+                    [self.run_record(), self.run_record(id=46, run_number=23, status=status, conclusion=conclusion)],
+                    self.jobs(),
+                )
+
+    def test_attempt_with_missing_or_skipped_job_is_rejected(self):
+        for missing in ("release-proof", "tests-ha", "parity / stock (mmol-custom)", "codeql / Analyze (actions)"):
+            for skip in (False, True):
+                with self.subTest(job=missing, skip=skip), self.assertRaisesRegex(ValueError, "job evidence"):
+                    jobs = [job for job in self.jobs() if job["name"] != missing]
+                    if skip:
+                        jobs.append({
+                            **next(job for job in self.jobs() if job["name"] == missing), "conclusion": "skipped"
+                        })
+                    self.verify([self.run_record()], jobs)
+
+    def test_foreign_job_for_same_run_or_stale_commit_is_rejected(self):
+        for changes in ({"run_id": 46}, {"head_sha": "b" * 40}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "job evidence"):
+                self.verify([self.run_record()], self.jobs(**changes))
 
 if __name__ == "__main__":
     unittest.main()
