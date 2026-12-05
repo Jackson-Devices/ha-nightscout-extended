@@ -109,8 +109,8 @@ def _range_dates(
     for row in page:
         if not isinstance(row, dict):
             raise NightscoutConnectionError("Unexpected Nightscout SGV range entry")
-        date = row.get("date")
-        if type(date) not in (int, float) or (type(date) is float and not math.isfinite(date)):
+        date: object = row.get("date")
+        if not (type(date) is int or (type(date) is float and math.isfinite(date))):
             raise NightscoutConnectionError("Invalid Nightscout SGV date")
         if (start is not None and date < start) or (end is not None and date >= end):
             raise NightscoutConnectionError("Out-of-range Nightscout SGV date")
@@ -159,10 +159,15 @@ class NightscoutSGVSource:
         response = await self._client._protected_v3(
             f"{_V3_HISTORY}/{after_ms}", {"limit": str(limit)}
         )
-        page = _v3_result(response, _V3_HISTORY, list)
-        if len(page) > limit or any(not isinstance(row, dict) for row in page):
+        page: list[object] = _v3_result(response, _V3_HISTORY, list)
+        if len(page) > limit:
             raise NightscoutConnectionError("Invalid Nightscout SGV history page")
-        return page
+        rows: list[dict[str, Any]] = []
+        for row in page:
+            if not isinstance(row, dict):
+                raise NightscoutConnectionError("Invalid Nightscout SGV history page")
+            rows.append(row)
+        return rows
 
     async def _history_page(self, after_ms: int) -> list[dict[str, Any]]:
         try:
@@ -216,14 +221,15 @@ class NightscoutSGVSource:
                 # A non-SGV edit can replace a previously usable SGV
                 # with the same identity, even if its type changed.
                 key = _identity(row)
+                change: dict[str, Any] | None
                 if row.get("isValid") is False:
                     change = {"id": key, "modified": modified, "deleted": True}
                 else:
                     change = _reading(row, key, modified)
-                    if change is None:
-                        # A legitimate version can replace an older usable
-                        # reading with an unusable measurement.
-                        change = {"id": key, "modified": modified, "invalid": True}
+                if change is None:
+                    # A legitimate version can replace an older usable
+                    # reading with an unusable measurement.
+                    change = {"id": key, "modified": modified, "invalid": True}
                 version = (modified, key)
                 if changes.setdefault(version, change) != change:
                     raise SGVReconciliationRequired("Conflicting Nightscout SGV history versions")

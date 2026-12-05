@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-import voluptuous as vol
-
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_API_KEY, CONF_URL
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -42,6 +40,12 @@ from .const import (
 )
 from .coordinator import finite_threshold_mgdl, status_units, thresholds_ordered
 from .sgv_history import DEFAULT_HISTORY_DAYS, MAX_HISTORY_DAYS, MIN_HISTORY_DAYS
+
+if TYPE_CHECKING:
+    import probatio as vol
+else:
+    # Home Assistant 2026.9+ aliases this name to Probatio at startup.
+    import voluptuous as vol
 
 PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 ALARM_THRESHOLD = NumberSelector(
@@ -136,7 +140,7 @@ class NightscoutExtendedConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry) -> OptionsFlow:
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
         return NightscoutExtendedOptionsFlow()
 
 
@@ -177,7 +181,7 @@ class NightscoutExtendedOptionsFlow(OptionsFlow):
                 return self.async_create_entry(data=options)
 
         values = current_options if user_input is None else user_input
-        fields = {
+        fields: dict[vol.Marker, object] = {
             vol.Required(
                 CONF_SCAN_INTERVAL,
                 default=values.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),

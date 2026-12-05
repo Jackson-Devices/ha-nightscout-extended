@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from itertools import pairwise
 from math import floor, isfinite
 from time import monotonic
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
@@ -71,7 +71,7 @@ class AlarmSettings(TypedDict):
     enabled: dict[str, bool]
 
 
-def status_units(status: Mapping) -> SiteUnits | None:
+def status_units(status: Mapping[str, object]) -> SiteUnits | None:
     """Read the stock display unit without guessing or coercing unknown input."""
     settings = status.get("settings")
     units = settings.get("units") if isinstance(settings, Mapping) else None
@@ -111,7 +111,7 @@ def thresholds_ordered(thresholds: Mapping[str, float]) -> bool:
 
 
 
-def _read_thresholds(status: Mapping) -> tuple[dict[str, float], list[str]]:
+def _read_thresholds(status: Mapping[str, object]) -> tuple[dict[str, float], list[str]]:
     settings = status.get("settings")
     raw = settings.get("thresholds") if isinstance(settings, Mapping) else None
     thresholds = {}
@@ -148,7 +148,7 @@ def _async_set_status_issue(
     )
 
 
-def async_initial_status_units(hass: HomeAssistant, entry_id: str, status: dict) -> SiteUnits:
+def async_initial_status_units(hass: HomeAssistant, entry_id: str, status: Mapping[str, object]) -> SiteUnits:
     """Require a known unit at setup and report malformed status through Repairs."""
     units = status_units(status)
     if units is None:
@@ -176,7 +176,7 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         hass: HomeAssistant,
         entry: NightscoutConfigEntry,
         client: NightscoutClient,
-        status: dict,
+        status: dict[str, Any],
         initial_units: SiteUnits,
         history: SGVHistory,
     ) -> None:
@@ -205,7 +205,7 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         self._async_apply_status(status)
 
     @property
-    def _site_settings(self) -> dict:
+    def _site_settings(self) -> dict[str, object]:
         settings = self.status.get("settings")
         return settings if isinstance(settings, dict) else {}
 
@@ -267,7 +267,7 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
             return None
         return self._status_thresholds.copy()
 
-    def _async_apply_status(self, status: dict) -> None:
+    def _async_apply_status(self, status: dict[str, Any]) -> None:
         self.status = status
         self._status_thresholds, invalid_fields = _read_thresholds(status)
         entry_id = self.config_entry.entry_id

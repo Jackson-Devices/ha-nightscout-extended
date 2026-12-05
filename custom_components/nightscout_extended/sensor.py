@@ -26,7 +26,7 @@ from .alarm import evaluate_simple_alarm
 from .age import AGE_SIGNALS, AgeSignal
 from .api import NightscoutData
 from .const import UNIT_MMOL
-from .coordinator import NightscoutConfigEntry, NightscoutCoordinator
+from .coordinator import AlarmSettings, NightscoutConfigEntry, NightscoutCoordinator
 from .entity import device_info
 
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
@@ -51,7 +51,7 @@ DIRECTIONS = {
 
 @dataclass(frozen=True, kw_only=True)
 class NightscoutSensorDescription(SensorEntityDescription):
-    value_fn: Callable[[NightscoutData], Any]
+    value_fn: Callable[[NightscoutData], float | int | str | datetime | None]
     attrs_fn: Callable[[NightscoutData], dict[str, Any]] | None = None
     glucose: bool = False  # follows the site's mg/dL or mmol/L setting
     available_fn: Callable[[NightscoutData], bool] | None = None
@@ -274,14 +274,17 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
             self._async_schedule_alarm_expiry()
         super()._handle_coordinator_update()
 
-    def _simple_alarm(self, settings: dict[str, Any] | None) -> tuple[str | None, datetime | None]:
+    def _simple_alarm(self, settings: AlarmSettings | None) -> tuple[str | None, datetime | None]:
         if not self.available:
             return None, None
         data = self.coordinator.data
         if (data.alarm_glucose, data.alarm_glucose_time) != (data.glucose, data.glucose_time):
             return None, None
         return evaluate_simple_alarm(
-            data.alarm_glucose, data.alarm_glucose_time, settings, dt_util.utcnow(),
+            data.alarm_glucose,
+            data.alarm_glucose_time,
+            dict(settings) if settings is not None else None,
+            dt_util.utcnow(),
         )
 
     @callback

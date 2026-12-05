@@ -1023,15 +1023,15 @@
       "id": "strict-typing",
       "tier": "platinum",
       "status": "measured",
-      "requirement": "The workflow invokes strict mypy against the current production modules and installed Home Assistant types. Some production signatures still lack annotations. A passing result for this revision remains required.",
+      "requirement": "The workflow must pass strict mypy for all shipped Python modules against the installed Home Assistant types at the commit being evaluated.",
       "evidence": [
         {
           "path": "custom_components/nightscout_extended/config_flow.py",
-          "anchor": "def async_get_options_flow(config_entry)"
+          "anchor": "def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:"
         },
         {
           "path": "custom_components/nightscout_extended/sgv_history.py",
-          "anchor": "async def _finish_executor(self, action, *args)"
+          "anchor": "action: Callable[[Unpack[_MutationArgs]], None]"
         },
         {
           "path": "tools/quality/ha_toolchain.py",

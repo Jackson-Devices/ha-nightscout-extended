@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import json
 import math
 from pathlib import Path
 from time import monotonic
-from typing import Any
+from typing import Any, TypeVarTuple, Unpack
 from weakref import WeakValueDictionary
 
 from homeassistant.core import HomeAssistant
@@ -36,6 +37,7 @@ _FORMAT_VERSION = 1
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _GATES_KEY = f"{DOMAIN}.sgv_history_gates"
 _SOURCE_ERRORS = (NightscoutAuthError, NightscoutConnectionError)
+_MutationArgs = TypeVarTuple("_MutationArgs")
 
 
 def _ceil_ms(when: datetime) -> int:
@@ -288,7 +290,9 @@ class SGVHistory:
         async with self._gate.lock:
             await self._load_locked()
 
-    async def _finish_executor(self, action, *args) -> bool:
+    async def _finish_executor(
+        self, action: Callable[[Unpack[_MutationArgs]], None], *args: Unpack[_MutationArgs]
+    ) -> bool:
         """Finish a mutation before the lock is released, even on cancellation."""
         job = self._hass.async_add_executor_job(action, *args)
         cancelled = False
@@ -320,7 +324,7 @@ class SGVHistory:
         report = await self._source.read_range(start, end)
         if len(report) > _ROW_LIMIT:
             raise NightscoutConnectionError("SGV range exceeds the local row limit")
-        rows = {}
+        rows: dict[str, _Reading] = {}
         try:
             for entry in report:
                 reading = _Reading.parse(entry)
@@ -341,7 +345,7 @@ class SGVHistory:
         fence = await self._source.change_fence()
         rows = await self._read_window(start, end)
         cursor = fence
-        changes = []
+        changes: list[dict[str, Any]] = []
         if fence is not None:
             changes, cursor = await self._read_changes(fence)
             _apply_changes(rows, changes, start, end)
@@ -397,6 +401,7 @@ class SGVHistory:
             await self._load_locked()
             state = self._state
             uses_v3 = self._source.uses_v3
+            changes: list[dict[str, Any]]
             if not uses_v3:
                 candidate = await self._refresh_legacy(state, start, end, checked)
                 changes = []
