@@ -158,7 +158,7 @@ def invalid_latest_entry(stock, seeded):
         for entry in entries_for_case():
             entry_id = entry["_id"]
             assert re.fullmatch("[0-9a-fA-F]{24}", entry_id), "stock did not return a MongoDB entry ID"
-            stock.delete(f"/api/v1/entries/{entry_id}")
+            stock.delete_entry(entry)
         assert not entries_for_case(), "the invalid test entry survived cleanup"
         [restored] = stock.get("/api/v1/entries.json?count=1")
         assert restored["_id"] == baseline_entry["_id"], "stock latest raw entry was not restored"
@@ -525,9 +525,9 @@ async def test_latest_unusable_stock_row_suppresses_older_alarm(hass: HomeAssist
         renders = []
         for remove_previous in (False, True):
             if remove_previous:
-                prior_id = next(row["_id"] for row in stock.get(collection) if row["date"] == sources[0]["date"])
-                assert re.fullmatch("[0-9a-fA-F]{24}", prior_id), "stock did not return a MongoDB entry ID"
-                stock.delete(f"/api/v1/entries/{prior_id}")
+                prior = next(row for row in stock.get(collection) if row["date"] == sources[0]["date"])
+                assert re.fullmatch("[0-9a-fA-F]{24}", prior["_id"]), "stock did not return a MongoDB entry ID"
+                stock.delete_entry(prior)
                 sole = _wait_for_bgnow(
                     stock,
                     lambda bg: [row["mills"] for row in bg.get("sgvs", [])] == [sources[1]["date"]],
@@ -558,7 +558,7 @@ async def test_latest_unusable_stock_row_suppresses_older_alarm(hass: HomeAssist
         for row in stock.get(collection):
             entry_id = row["_id"]
             assert re.fullmatch("[0-9a-fA-F]{24}", entry_id), "stock did not return a MongoDB entry ID"
-            stock.delete(f"/api/v1/entries/{entry_id}")
+            stock.delete_entry(row)
         assert not stock.get(collection)
 
 
@@ -611,7 +611,7 @@ async def test_change_text_with_newest_low_limit_or_error_code(hass: HomeAssista
         for row in stock.get(collection):
             entry_id = row["_id"]
             assert re.fullmatch("[0-9a-fA-F]{24}", entry_id), "stock did not return a MongoDB entry ID"
-            stock.delete(f"/api/v1/entries/{entry_id}")
+            stock.delete_entry(row)
         assert not stock.get(collection)
         baseline = seeded["readings"][-1]["date"]
         _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore bgnow after the change-limit case")
@@ -682,7 +682,7 @@ async def test_trend_matches_nightscout(hass: HomeAssistant, stock, seeded, nati
         for row in stock.get(collection):
             entry_id = row["_id"]
             assert re.fullmatch("[0-9a-fA-F]{24}", entry_id), "stock did not return a MongoDB entry ID"
-            stock.delete(f"/api/v1/entries/{entry_id}")
+            stock.delete_entry(row)
         assert not stock.get(collection)
         baseline = seeded["readings"][-1]["date"]
         _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore bgnow after the trend case")
@@ -858,7 +858,7 @@ async def test_cgm_error_codes_show_what_nightscout_shows(hass: HomeAssistant, s
         for row in stock.get(collection):
             entry_id = row["_id"]
             assert re.fullmatch("[0-9a-fA-F]{24}", entry_id), "stock did not return a MongoDB entry ID"
-            stock.delete(f"/api/v1/entries/{entry_id}")
+            stock.delete_entry(row)
         assert not stock.get(collection)
         baseline = seeded["readings"][-1]["date"]
         _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore bgnow after the error-code case")

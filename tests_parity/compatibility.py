@@ -89,29 +89,12 @@ MARKERS = {
 
 # Which documented difference can explain a failing test (pytest node id relative to tests_parity, regex).
 EXPLAINS = [
+    # Server-only tests (API v3, published schemas): Home Assistant does not use these APIs, so they record how
+    # a release's server differs from 15.0.9, not a Home Assistant mismatch. A failure is explained when the
+    # release's own code lacks the 15.0.9 change. Tests of Home Assistant are never explained: they must pass.
     # First, so a 14.1.0 failure names its cause rather than a later v3 change it also lacks.
-    # D-27: 14.1.0's API v3 is 3.0.0-alpha (no envelope, TLS and Date header required); every v3 exchange fails,
-    # including the independent v3 reads that test_version_parity.py's stock_wire fixture compares against.
     (r"test_v3_api\.py::", "D-27"),
-    (r"test_version_devices\.py::test_sgv_uploaded_through_v3_is_the_current_reading$", "D-27"),
-    (r"test_version_parity\.py::test_(stock_original_time_distinguishes_stale_from_missing|"
-     r"same_seed_and_read_scope_agree_on_stock_measurements|implemented_legacy_integration_matches_independent_"
-     r"stock_reads|candidate_legacy_and_v3_match_same_stock_seed|basal_under_missing_seeded_profile_follows_stock)",
-     "D-27"),
-    (r"test_stock_parity\.py::test_card_change_text_grid_matches_nightscout$", "D-1"),
-    (r"test_stock_parity\.py::test_card_shows_what_nightscout_shows$", "D-1"),
-    # Up to 14.2.4 the factor is 18 (constants.json MMOL_TO_MGDL): on a mmol site 40.5 mg/dL shows 2.3, not 2.2,
-    # and simplealarms compares 181 -> 10.1 with a 180 target top -> 10.0, so stock alarms high where 15.0.9 does not.
-    (r"test_stock_parity\.py::test_card_display_limits_match_nightscout$", "D-1"),
-    (r"test_simple_alarm\.py::test_strict_boundaries_units_eligibility_and_expiry$", "D-1"),
-    # The card follows 15.0.9's IOB pill; before D-3, e.g. 0.29 U shows as 0.28U on the page.
-    (r"test_stock_parity\.py::test_card_iob_and_cob_text_match_nightscout_pills$", "D-3"),
     (r"test_version_parity\.py::test_stock_get_responses_match_published_schema", "D-12"),
-    (r"test_version_trace\.py::test_deleted_treatments_", "D-14"),
-    (r"test_version_trace\.py::test_sgv_without_sys_time$", "D-20"),
-    (r"test_version_trace\.py::test_integration_shows_what_the_connected_server_served$", "D-14"),
-    (r"test_version_devices\.py::test_device_cob_selection\[(aaps_stale|loop_no_profile)\]$", "D-18"),
-    (r"test_version_devices\.py::test_device_iob_with_unparseable_timestamp$", "D-19"),
     (r"test_v3_api\.py::test_search_paging_is_a_total_order_with_ties$", "D-17"),
     (r"test_v3_api\.py::test_fallback_fields_deduplicate_against_a_v1_record$", "D-21"),
     (r"test_v3_api\.py::test_entries_deduplicate_against_a_v1_entry_on_date_and_type$", "D-21"),
@@ -124,26 +107,23 @@ EXPLAINS = [
      "D-23"),
     (r"test_v3_api\.py::test_purifier_scrubs_nested_strings$", "D-23"),
     (r"test_v3_api\.py::test_food_from_v1_never_matches_by_created_at$", "D-24"),
-    # D-26: these tests delete their own rows by _id; on 15.0.0 the delete is HTTP 500 and the rows stay behind.
-    (r"test_stock_parity\.py::test_cgm_error_codes_show_what_nightscout_shows$", "D-26"),
-    (r"test_stock_parity\.py::test_latest_unusable_stock_row_suppresses_older_alarm$", "D-26"),
-    # Knock-on of D-26: the undeletable 39 row of the test above stays newest, so this test's baseline never shows.
-    (r"test_stock_parity\.py::test_newest_entry_labelled_mmol_is_not_a_reading$", "D-26"),
 ]
 
+# (label, test pattern, server_only). Server-only areas are compared with 15.0.9 for information.
 AREAS = [
     ("Glucose, trend and thresholds (v1, properties)", r"test_stock_parity\.py::test_stock_|"
                                                        r"test_stock_parity\.py::test_units|"
                                                        r"test_stock_parity\.py::test_glucose|"
-                                                       r"test_stock_parity\.py::test_trend"),
-    ("Card text and colours", r"test_stock_parity\.py::test_card"),
-    ("Alarms", r"test_simple_alarm\.py::"),
-    ("Published API schemas", r"test_version_parity\.py::test_stock_get"),
-    ("Read paths (legacy, current, v3)", r"test_version_parity\.py::|test_candidate_modes\.py::"),
-    ("Deleted records and dateless SGVs", r"test_version_trace\.py::"),
-    ("Device (loop/pump) IOB and COB", r"test_version_devices\.py::"),
-    ("API v3", r"test_v3_api\.py::"),
-    ("Other parity checks", r"test_stock_parity\.py::"),
+                                                       r"test_stock_parity\.py::test_trend", False),
+    ("Card text and colours", r"test_stock_parity\.py::test_card", False),
+    ("Alarms", r"test_simple_alarm\.py::", False),
+    ("Read paths (legacy, current, v3)", r"test_version_parity\.py::(?!test_stock_get)|test_candidate_modes\.py::",
+     False),
+    ("Deleted records and dateless SGVs", r"test_version_trace\.py::", False),
+    ("Device (loop/pump) IOB and COB", r"test_version_devices\.py::", False),
+    ("Other parity checks", r"test_stock_parity\.py::", False),
+    ("Server: published API schemas", r"test_version_parity\.py::test_stock_get", True),
+    ("Server: API v3", r"test_v3_api\.py::", True),
 ]
 
 
@@ -207,10 +187,13 @@ def _explanation(test: str, version: str, markers: dict[str, dict[str, bool]]) -
 
 
 def _area(test: str) -> str:
-    for label, pattern in AREAS:
+    for label, pattern, _ in AREAS:
         if re.search(pattern, test):
             return label
     return "Other parity checks"
+
+
+SERVER_ONLY = {label for label, _, server_only in AREAS if server_only}
 
 
 def build_table(reports: list[dict], markers: dict[str, dict[str, bool]]) -> str:
@@ -232,17 +215,29 @@ def build_table(reports: list[dict], markers: dict[str, dict[str, bool]]) -> str
                 messages.setdefault((version, test), (result.get("message") or "").splitlines()[0][:200]
                                     if result.get("message") else "")
     versions = sorted(RELEASES, key=_version_key, reverse=True)
-    areas = [label for label, _ in AREAS]
+    areas = [label for label, _, _ in AREAS]
     lines = [
         "# Nightscout compatibility",
         "",
         "Generated by `tests_parity/compatibility.py` from parity-suite runs; do not edit by hand.",
         "",
-        f"Every release is held to what {GATE} (the gate) serves. **same** means every test in the area passed;",
-        "**differs: D-n** means every failure is a documented difference "
-        "([nightscout-versions.md](nightscout-versions.md)) whose 15.0.9 change that release's own code lacks;",
-        "**UNEXPLAINED** means a failure no documented difference accounts for. Official images start at 14.1.0;",
-        "there are no 12.x or 13.x images on Docker Hub, so those releases are not covered.",
+        "Home Assistant must show exactly what the connected Nightscout serves and shows, whichever release it "
+        "runs. Every",
+        "release is held to its own behaviour: where a test also checks the server, the expectation is that "
+        "release's own code",
+        "(`tests_parity/release_expectations.py`), and where Home Assistant recomputes what the page shows it uses "
+        "that release's",
+        "rules (`custom_components/nightscout_extended/release.py`). In Home Assistant areas **same** means every "
+        "test passed and",
+        "**MISMATCH** means Home Assistant did not match that server; nothing excuses it. The **Server** areas "
+        "check APIs Home",
+        "Assistant does not use and compare them with 15.0.9 for information: **differs: D-n** is a documented "
+        "difference",
+        "([nightscout-versions.md](nightscout-versions.md)) whose change that release's code lacks, "
+        "**UNEXPLAINED** one that is",
+        "not documented. Official images start at 14.1.0; there are no 12.x or 13.x images on Docker Hub, so "
+        "those releases are",
+        "not covered.",
         "",
         "| Area | " + " | ".join(versions) + " |",
         "| --- |" + " --- |" * len(versions),
@@ -261,16 +256,20 @@ def build_table(reports: list[dict], markers: dict[str, dict[str, bool]]) -> str
                 continue
             failed = sorted(t for t, o in tests.items() if o == "failed")
             skipped = sorted(t for t, o in tests.items() if o == "skipped")
-            explained = {t: _explanation(t, version, markers) for t in failed}
+            server_only = area in SERVER_ONLY
+            explained = {t: _explanation(t, version, markers) if server_only else None for t in failed}
             unexplained = [t for t, why in explained.items() if why is None]
             unexplained_total += len(unexplained)
             for test in failed:
                 why = explained[test]
-                details[version].append(f"- `{test}`: " + (f"{why}" if why else "**UNEXPLAINED**")
+                label = why if why else ("**UNEXPLAINED**" if server_only else "**MISMATCH**")
+                details[version].append(f"- `{test}`: " + label
                                         + (f" — {messages[(version, test)]}" if messages.get((version, test)) else ""))
             for test in skipped:
                 details[version].append(f"- `{test}`: skipped — {messages.get((version, test), '')}")
-            if unexplained:
+            if unexplained and not server_only:
+                cell = f"**MISMATCH ({len(unexplained)})**"
+            elif unexplained:
                 cell = f"**UNEXPLAINED ({len(unexplained)})**"
             elif failed:
                 cell = "differs: " + ", ".join(sorted({w for w in explained.values() if w}, key=_d_key))
@@ -296,7 +295,7 @@ def build_table(reports: list[dict], markers: dict[str, dict[str, bool]]) -> str
     for version in versions:
         if details.get(version):
             lines += [f"### {version}", "", *details[version], ""]
-    lines.append(f"Unexplained failures: {unexplained_total}.")
+    lines.append(f"Home Assistant mismatches and unexplained server differences: {unexplained_total}.")
     return "\n".join(lines) + "\n"
 
 
@@ -325,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
             reports.append(data)
     text = build_table(reports, markers)
     args.out.write_text(text)
-    return 1 if "**UNEXPLAINED" in text else 0
+    return 1 if "**UNEXPLAINED" in text or "**MISMATCH" in text else 0
 
 
 if __name__ == "__main__":

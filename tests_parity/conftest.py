@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -50,6 +51,7 @@ class Stock:
         self.profile = (STATE_DIR / "profile").read_text()
         self.version = (STATE_DIR / "version").read_text().strip()
         self._has_enclave: bool | None = None
+        self._v1_id_queries_work: bool | None = None
         # Session fixtures are created before the per-test socket fixture runs.
         pytest_socket.enable_socket()
         pytest_socket.socket_allow_hosts(["127.0.0.1"], allow_unix_socket=True)
@@ -92,6 +94,31 @@ class Stock:
         )
         with urllib.request.urlopen(request, timeout=20) as response:
             response.read()
+
+    def delete_entry(self, row: dict) -> None:
+        """Delete one stored entry through stock's v1 HTTP storage path.
+
+        By its _id (DELETE /api/v1/entries/<id>) wherever that works. 15.0.0 answers any v1 query naming an _id
+        with HTTP 500 (D-26: ObjectID() called without `new` on MongoDB driver 5), so there the same row is
+        deleted with the v1 query form, by its device and exact date (lib/server/query.js parses `date` as an
+        integer for entries).
+        """
+        if self._v1_id_queries_work is None:
+            from .compatibility import MARKERS
+
+            def read(path: str) -> bytes | None:
+                result = subprocess.run(["docker", "exec", NS_CONTAINER, "cat", f"/opt/app/{path}"],
+                                        capture_output=True, timeout=60, check=False)
+                return result.stdout if result.returncode == 0 else None
+
+            self._v1_id_queries_work = MARKERS["D-26"].check(read)
+        if self._v1_id_queries_work:
+            self.delete(f"/api/v1/entries/{row['_id']}")
+            return
+        if not isinstance(row.get("device"), str) or not isinstance(row.get("date"), int):
+            raise AssertionError(f"cannot address entry {row.get('_id')} without its _id: no device and date")
+        query = urllib.parse.urlencode({"find[device]": row["device"], "find[date]": row["date"]})
+        self.delete(f"/api/v1/entries/?{query}")
 
     def delete(self, path: str) -> None:
         request = urllib.request.Request(BASE_URL + path, headers=self.setup_headers, method="DELETE")
