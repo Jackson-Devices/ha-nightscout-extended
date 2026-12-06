@@ -243,7 +243,12 @@ def build_table(reports: list[dict], markers: dict[str, dict[str, bool]]) -> str
         "those releases are",
         "not covered. **n/a** means every test in the area was skipped on that release (the reason is listed per "
         "release below),",
-        "and **—** that no test in the area was run.",
+        "and **—** that no test in the area was run. **Server: published API schemas** holds each release to its own "
+        "published",
+        "OpenAPI documents rather than to 15.0.9: **same** there means the served documents equal the image's files "
+        "and every",
+        "response matched them apart from the catalogued defects of those documents (P-1 to P-7, "
+        "[nightscout-versions.md](nightscout-versions.md)).",
         "",
         "| Area | " + " | ".join(versions) + " |",
         "| --- |" + " --- |" * len(versions),

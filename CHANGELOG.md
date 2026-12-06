@@ -25,6 +25,9 @@ Add a section here before tagging a release.
 - **Every official Nightscout release from 14.1.0 to 15.0.9** (18 releases, mg/dL default, mg/dL custom and mmol/L
   custom sites): Home Assistant shows what that release serves in every area
   ([docs/parity/compatibility.md](docs/parity/compatibility.md)). 12.x and 13.x have no official images.
+- **Each release against its own published API schemas**: the served documents equal the image's files, and every
+  response read matches them apart from seven defects of Nightscout's own documents, each traced to its cause
+  (`P-1` to `P-7` in [docs/parity/nightscout-versions.md](docs/parity/nightscout-versions.md)).
 
 ## [0.3.3] - 2026-11-22
 

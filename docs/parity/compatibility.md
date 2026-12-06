@@ -11,7 +11,9 @@ Assistant does not use and compare them with 15.0.9 for information: **differs: 
 ([nightscout-versions.md](nightscout-versions.md)) whose change that release's code lacks, **UNEXPLAINED** one that is
 not documented. Official images start at 14.1.0; there are no 12.x or 13.x images on Docker Hub, so those releases are
 not covered. **n/a** means every test in the area was skipped on that release (the reason is listed per release below),
-and **—** that no test in the area was run.
+and **—** that no test in the area was run. **Server: published API schemas** holds each release to its own published
+OpenAPI documents rather than to 15.0.9: **same** there means the served documents equal the image's files and every
+response matched them apart from the catalogued defects of those documents (P-1 to P-7, [nightscout-versions.md](nightscout-versions.md)).
 
 | Area | 15.0.9 | 15.0.8 | 15.0.7 | 15.0.6 | 15.0.5 | 15.0.4 | 15.0.3 | 15.0.2 | 15.0.1 | 15.0.0 | 14.2.6 | 14.2.5 | 14.2.4 | 14.2.3 | 14.2.2 | 14.2.1 | 14.2.0 | 14.1.0 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -22,31 +24,31 @@ and **—** that no test in the area was run.
 | Deleted records and dateless SGVs | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same |
 | Device (loop/pump) IOB and COB | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same |
 | Other parity checks | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same |
-| Server: published API schemas | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| Server: published API schemas | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same |
 | Server: API v3 | same | differs: D-17, D-21, D-22 | differs: D-17, D-21, D-22, D-23 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | differs: D-17, D-21, D-22, D-23, D-24 | n/a (132) |
 
 ## Runs
 
 | Release | Role | Image digest | Profiles run | Commit |
 | --- | --- | --- | --- | --- |
-| 15.0.9 | gate: latest stable | `sha256:28ec928271a293745724f934df2ed9f2cddaf66442de734c2780662171b611a2` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
-| 15.0.8 | compat: compatibility table only | `sha256:462266b2dac62f7fddc4656051039e53449f649d2a38851d6decd3a8b42e7301` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
-| 15.0.7 | compat: compatibility table only | `sha256:4399411fad4014352832865266207eb1ba4e3ec4129e4776ae3142a4e9abe913` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
-| 15.0.6 | compat: compatibility table only | `sha256:868f024f0aaf746aa9c6f639b4add7a78b07bcf4382f9955c5af61d413cad989` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
-| 15.0.5 | compat: compatibility table only | `sha256:87746b7bb2a5d949222599f30b4e31c7a7964a55fbebbe6e1306c24f753a61c3` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
-| 15.0.4 | compat: compatibility table only | `sha256:e48465232099aef45c63cec2be03df5059590a4af6bb27e2218e3994a68996ff` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
-| 15.0.3 | compat: compatibility table only | `sha256:f604dc4c03ca650d8bc8e769f3bfe7dcaacb8c70500e4511b353b86aff89e58e` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
-| 15.0.2 | compat: compatibility table only | `sha256:ad29ca7a4de6c8829eda593a1e33350d9649f568a443ed011ea0796b88dd3a56` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
-| 15.0.1 | compat: compatibility table only | `sha256:4e3f6fda1fe9ca820ac330059a3789ec33abc4c08e535f398cba4d8c5700567b` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
-| 15.0.0 | compat: compatibility table only | `sha256:164988e19a8e656907971b3f8a9a5b6926510b8a2478879cd5c4c7f00934302a` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
-| 14.2.6 | trace: much earlier release | `sha256:3b5972cf3d0f42b86d41359acf564309bf8855a557ce212149c086509608612a` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
-| 14.2.5 | compat: compatibility table only | `sha256:00c3b4833f1bc7cb6ed4df63138b19033464dc58f88215c2e3b9e63e5db9a6e1` | mgdl-custom, mgdl-default, mmol-custom | 831c2a9 |
-| 14.2.4 | compat: compatibility table only | `sha256:06e57a53ae7a444eae0a245b2a4c996f5ab11e3790cf5b3c72eadf4e4a88c627` | mgdl-custom, mgdl-default, mmol-custom | 831c2a9 |
-| 14.2.3 | compat: compatibility table only | `sha256:257a0d7a9a69372fd0ddc050539fe22145b0a79471d9aa713812c8ea8bd2ab1a` | mgdl-custom, mgdl-default, mmol-custom | 831c2a9 |
-| 14.2.2 | compat: compatibility table only | `sha256:e1b10b0a9d392b0982da6580fe6cb12cd2df0b0fc8c011f3b81c4d3d148d8326` | mgdl-custom, mgdl-default, mmol-custom | 831c2a9 |
-| 14.2.1 | compat: compatibility table only | `sha256:99deeee1bdd235266831e439027c24c70639d4a8885c49cd8ba618804f6dc72a` | mgdl-custom, mgdl-default, mmol-custom | 831c2a9 |
-| 14.2.0 | compat: compatibility table only | `sha256:d903e917b1116939bb6a61508896793f620c661bbb822d1e6382687916738770` | mgdl-custom, mgdl-default, mmol-custom | 831c2a9 |
-| 14.1.0 | compat: compatibility table only | `sha256:f7426d5b1106982e541e0aed510328761dffa75d44af80d5bf12918383db37f2` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd |
+| 15.0.9 | gate: latest stable | `sha256:28ec928271a293745724f934df2ed9f2cddaf66442de734c2780662171b611a2` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 72ad1cd |
+| 15.0.8 | compat: compatibility table only | `sha256:462266b2dac62f7fddc4656051039e53449f649d2a38851d6decd3a8b42e7301` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 72ad1cd |
+| 15.0.7 | compat: compatibility table only | `sha256:4399411fad4014352832865266207eb1ba4e3ec4129e4776ae3142a4e9abe913` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 72ad1cd |
+| 15.0.6 | compat: compatibility table only | `sha256:868f024f0aaf746aa9c6f639b4add7a78b07bcf4382f9955c5af61d413cad989` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 72ad1cd |
+| 15.0.5 | compat: compatibility table only | `sha256:87746b7bb2a5d949222599f30b4e31c7a7964a55fbebbe6e1306c24f753a61c3` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 72ad1cd |
+| 15.0.4 | compat: compatibility table only | `sha256:e48465232099aef45c63cec2be03df5059590a4af6bb27e2218e3994a68996ff` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 72ad1cd |
+| 15.0.3 | compat: compatibility table only | `sha256:f604dc4c03ca650d8bc8e769f3bfe7dcaacb8c70500e4511b353b86aff89e58e` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 72ad1cd |
+| 15.0.2 | compat: compatibility table only | `sha256:ad29ca7a4de6c8829eda593a1e33350d9649f568a443ed011ea0796b88dd3a56` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 72ad1cd |
+| 15.0.1 | compat: compatibility table only | `sha256:4e3f6fda1fe9ca820ac330059a3789ec33abc4c08e535f398cba4d8c5700567b` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 72ad1cd |
+| 15.0.0 | compat: compatibility table only | `sha256:164988e19a8e656907971b3f8a9a5b6926510b8a2478879cd5c4c7f00934302a` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 72ad1cd |
+| 14.2.6 | trace: much earlier release | `sha256:3b5972cf3d0f42b86d41359acf564309bf8855a557ce212149c086509608612a` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 72ad1cd |
+| 14.2.5 | compat: compatibility table only | `sha256:00c3b4833f1bc7cb6ed4df63138b19033464dc58f88215c2e3b9e63e5db9a6e1` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 831c2a9 |
+| 14.2.4 | compat: compatibility table only | `sha256:06e57a53ae7a444eae0a245b2a4c996f5ab11e3790cf5b3c72eadf4e4a88c627` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 831c2a9 |
+| 14.2.3 | compat: compatibility table only | `sha256:257a0d7a9a69372fd0ddc050539fe22145b0a79471d9aa713812c8ea8bd2ab1a` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 831c2a9 |
+| 14.2.2 | compat: compatibility table only | `sha256:e1b10b0a9d392b0982da6580fe6cb12cd2df0b0fc8c011f3b81c4d3d148d8326` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 831c2a9 |
+| 14.2.1 | compat: compatibility table only | `sha256:99deeee1bdd235266831e439027c24c70639d4a8885c49cd8ba618804f6dc72a` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 831c2a9 |
+| 14.2.0 | compat: compatibility table only | `sha256:d903e917b1116939bb6a61508896793f620c661bbb822d1e6382687916738770` | mgdl-custom, mgdl-default, mmol-custom | 00e2f0f, 831c2a9 |
+| 14.1.0 | compat: compatibility table only | `sha256:f7426d5b1106982e541e0aed510328761dffa75d44af80d5bf12918383db37f2` | mgdl-custom, mgdl-default, mmol-custom | 72ad1cd, 795b357 |
 
 ## Code markers
 
