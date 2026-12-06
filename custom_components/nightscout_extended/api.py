@@ -177,8 +177,9 @@ def parse_properties(
                 data.glucose = None
                 data.cgm_error_code = int(raw_mgdl) if float(raw_mgdl).is_integer() else None
             data.glucose_time = raw_time
-            data.delta = None  # Stock bgnow delta uses glucose values strictly above 39.
-            data.delta_display = data.delta_recent_mean = data.delta_previous_mean = None
+            # The change stays as served: stock's delta comes from the buckets of values above 39
+            # (lib/plugins/bgnow.js:96, 142-180) and its page keeps showing it beside LOW or an error code
+            # (bgnow.js updateVisualisation; lib/client/index.js updateCurrentSGV does not clear it).
             raw_direction = raw.get("direction")
             data.direction = raw_direction if isinstance(raw_direction, str) and raw_direction else None
 

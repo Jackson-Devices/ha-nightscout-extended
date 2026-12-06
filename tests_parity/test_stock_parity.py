@@ -562,6 +562,61 @@ async def test_latest_unusable_stock_row_suppresses_older_alarm(hass: HomeAssist
         assert not stock.get(collection)
 
 
+@pytest.mark.parametrize("newest", [39, 10])
+async def test_change_text_with_newest_low_limit_or_error_code(hass: HomeAssistant, stock, seeded, newest):
+    """With 39 or a CGM error code newest, Nightscout still shows the change of its valid readings.
+
+    lib/plugins/bgnow.js buckets only values above 39 (:96) and calcDelta (:142-180) works from those buckets;
+    updateVisualisation (:184-245) puts that delta in the page's pill, and nothing in lib/client/index.js
+    (updateCurrentSGV, :536-552) clears it for LOW or an error code. The change the integration exposes and the
+    card's change text must therefore equal the served delta, not disappear.
+    """
+    device = "parity-change-limit"
+    collection = "/api/v1/entries.json?" + urlencode({"find[device]": device, "count": 10})
+    assert not stock.get(collection), "change-limit test entries were already present"
+    older = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=2)
+    rows = [{"type": "sgv", "sgv": mgdl, "date": int(when.timestamp() * 1000), "dateString": _iso(when),
+             "direction": "Flat", "device": device}
+            for mgdl, when in [(155, older), (newest, older + timedelta(minutes=1))]]
+    try:
+        stock.post("/api/v1/entries", [rows[0]])
+        _wait_for_bgnow(stock, lambda bg: bg.get("mills") == rows[0]["date"], "report the valid reading")
+        stock.post("/api/v1/entries", [rows[1]])
+        _wait_for_bgnow(
+            stock,
+            lambda bg: any(r.get("mills") == rows[1]["date"] for r in bg.get("sgvs", []) + bg.get("errors", [])),
+            f"report the newest {newest}",
+        )
+        delta = stock.get("/api/v2/properties/delta").get("delta") or {}
+        bgnow = stock.get("/api/v2/properties/bgnow").get("bgnow") or {}
+        assert delta.get("display"), f"stock served no change with {newest} newest: {delta}"
+        assert bgnow.get("mills") == rows[0]["date"], "stock's change is not from the valid reading"
+        await _setup(hass, stock)
+        change = hass.states.get("sensor.parity_glucose_change")
+        assert change is not None
+        sent = change.attributes
+        inputs = {"site_display": delta["display"], "recent_mean_mgdl": bgnow.get("mean"),
+                  "previous_mean_mgdl": delta.get("mean5MinsAgo")}
+        wrong = [{"what": "change input", "newest": newest, "attribute": name, "nightscout": value,
+                  "integration": sent.get(name)} for name, value in inputs.items() if sent.get(name) != value]
+        case = {"glucose": hass.states.get("sensor.parity_glucose").as_dict(),
+                "last": hass.states.get("sensor.parity_last_reading").as_dict(), "delta": change.as_dict()}
+        now = datetime.fromtimestamp(rows[1]["date"] / 1000, timezone.utc) + timedelta(minutes=1)
+        [card] = node(HERE / "js" / "card_render.mjs", {"card": str(CARD), "now": now.isoformat(), "cases": [case]})
+        if card["delta"] != delta["display"]:
+            wrong.append({"what": "change text", "newest": newest, "nightscout": delta["display"],
+                          "card": card["delta"]})
+        assert not wrong, report(wrong)
+    finally:
+        for row in stock.get(collection):
+            entry_id = row["_id"]
+            assert re.fullmatch("[0-9a-fA-F]{24}", entry_id), "stock did not return a MongoDB entry ID"
+            stock.delete(f"/api/v1/entries/{entry_id}")
+        assert not stock.get(collection)
+        baseline = seeded["readings"][-1]["date"]
+        _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore bgnow after the change-limit case")
+
+
 async def test_card_change_text_matches_nightscout(hass: HomeAssistant, stock, seeded):
     """The card's change text equals Nightscout's own `delta.display` for the seeded readings."""
     settings = stock.get("/api/v1/status.json")["settings"]

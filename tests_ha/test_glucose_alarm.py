@@ -154,7 +154,8 @@ async def test_stock_39_uses_current_numeric_and_preserves_forecast_anchor(
     assert state.attributes["source_time"] == source_time.isoformat()
     assert hass.states.get("sensor.ns_last_reading").state == source_time.isoformat()
     assert state.attributes["direction"] == "Flat"
-    assert state.attributes["delta"] is None
+    # Stock keeps serving its change of the valid readings beside a newest 39 (bgnow.js calcDelta).
+    assert state.attributes["delta"] == (None if prior_reading is None else 12)
     assert state.attributes["simple_alarm"] is None
     assert state.attributes["simple_alarm_until"] is None
     if prior_reading is not None:
