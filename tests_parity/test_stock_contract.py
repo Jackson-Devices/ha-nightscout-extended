@@ -462,3 +462,57 @@ def test_query_value_rejects_a_non_integer_count():
 
     with pytest.raises(ContractViolation, match="count: expected an integer query value"):
         _query_value("1.5", "count", {"schema": {"type": "integer"}})
+
+
+# ---- Published-schema defect catalogue (schema_defects.py) ---------------------------------------------------
+
+_DEFECT_SAMPLES = {
+    "P-1": "v1 /status (HTTP 200): published response #/settings/timeFormat (type, schema "
+           "#/components/schemas/Settings/properties/timeFormat/type)",
+    "P-2": "v1 /status (HTTP 200): published response #/settings/alarmTypes (enum, schema "
+           "#/components/schemas/Settings/properties/alarmTypes/enum)",
+    "P-3": "v1 /devicestatus/ (HTTP 200): published response #/0/loop (type, schema "
+           "#/components/schemas/Devicestatus/properties/loop/type)",
+    "P-4": "v3 /{collection} (HTTP 200): collection response #/result/1/carbs (type, schema "
+           "#/components/schemas/Treatment/allOf/1/properties/carbs/type)",
+    "P-5": "v3 /{collection} (HTTP 200): collection response #/result/12 (required, schema "
+           "#/components/schemas/DocumentBase/required)",
+    "P-6": "v3 /{collection} (HTTP 200): published response #/result (oneOf, schema "
+           "#/components/schemas/DocumentArray/oneOf)",
+}
+
+
+def test_every_documented_schema_defect_has_a_sample():
+    from tests_parity.schema_defects import DEFECTS
+
+    assert {defect.name for defect in DEFECTS} == set(_DEFECT_SAMPLES)
+
+
+@pytest.mark.parametrize("name", sorted(_DEFECT_SAMPLES))
+def test_schema_defect_matches_only_its_own_diagnostic(name):
+    from tests_parity.schema_defects import classify
+
+    known, unknown = classify({_DEFECT_SAMPLES[name]})
+    assert (set(known), unknown) == ({name}, set())
+
+
+@pytest.mark.parametrize("diagnostic", [
+    # the same keyword on a field the catalogue does not name
+    "v1 /status (HTTP 200): published response #/settings/units (type, schema "
+    "#/components/schemas/Settings/properties/units/type)",
+    # carbs under one property but the schema location of the other
+    "v1 /treatments (HTTP 200): published response #/0/carbs (type, schema "
+    "#/components/schemas/Treatment/properties/insulin/type)",
+    # a documented location reached through another endpoint
+    "v1 /entries (HTTP 200): published response #/0/loop (type, schema "
+    "#/components/schemas/Devicestatus/properties/loop/type)",
+    # a documented location with another keyword
+    "v3 /{collection} (HTTP 200): published response #/result (enum, schema "
+    "#/components/schemas/DocumentArray/enum)",
+    # a documented diagnostic with trailing text
+    _DEFECT_SAMPLES["P-1"] + " and more",
+])
+def test_other_schema_differences_are_new_findings(diagnostic):
+    from tests_parity.schema_defects import classify
+
+    assert classify({diagnostic}) == ({}, {diagnostic})

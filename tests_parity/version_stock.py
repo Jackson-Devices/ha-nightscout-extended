@@ -93,6 +93,21 @@ def request(
             connection.close()
 
 
+def raw_request(path: str) -> tuple[int, str, bytes]:
+    """GET a non-JSON stock document (such as the API docs page script) as bytes, on the same loopback guard."""
+    require(BASE_URL == f"http://127.0.0.1:{PORT}", "stock fixture must bind to loopback")
+    with _allow_stock_loopback():
+        connection = HTTPConnection("127.0.0.1", PORT, timeout=10)
+        try:
+            connection.request("GET", path)
+            response = connection.getresponse()
+            return response.status, response.getheader("Content-Type", ""), response.read()
+        except (OSError, HTTPException) as exc:
+            raise AssertionError(f"stock HTTP transport failed ({type(exc).__name__})") from None
+        finally:
+            connection.close()
+
+
 @dataclass(frozen=True, repr=False)
 class ReadSubject:
     """Two transports for the same locally provisioned read-only subject."""
@@ -109,6 +124,8 @@ class ReadSubject:
 class StockReads:
     contract: StockContract
     reported_differences: set[str] = field(default_factory=set)
+    # Published-schema checks per API ("swagger-v1", "swagger-v3", "source-v2"), so a test can show reads happened.
+    checked: dict[str, int] = field(default_factory=dict)
 
     def exchange(
         self, path: str, *, subject: ReadSubject | None = None,
@@ -147,10 +164,12 @@ class StockReads:
 
     def _validate(self, route: str, status: int, media: str, body: object, params: Mapping[str, object]) -> None:
         try:
-            self.contract.validate_exchange(
+            kind = self.contract.validate_exchange(
                 "GET", route, status=status, content_type=media, body=body, params=params,
             )
+            self.checked[kind] = self.checked.get(kind, 0) + 1
         except PublishedResponseDifference as exc:
+            self.checked[f"swagger-{exc.api}"] = self.checked.get(f"swagger-{exc.api}", 0) + 1
             differences = {
                 f"{exc.api} {exc.path} (HTTP {exc.status}): {detail}" for detail in exc.diagnostics
             }

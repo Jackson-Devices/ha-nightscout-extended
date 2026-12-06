@@ -19,11 +19,13 @@ from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOM
 
 from .compatibility import markers_in
 from .conftest import BASE_URL
+from .schema_defects import DEFECTS, classify
+from .versions import GATE
 from .stock_contract import StockContract
 from .version_stock import (
     DEBUG_PERMISSION, EPOCH, PROPERTIES, READABLE, STOCK_VERSION, StockReads, alternate_seed_rows,
-    await_stock, instant, iso, millis, named_read_subject, read_subject, request, require, seeded_collections,
-    synthetic_data,
+    await_stock, instant, iso, millis, named_read_subject, raw_request, read_subject, request, require,
+    seeded_collections, synthetic_data,
 )
 
 LEGACY_COLLECTIONS = {
@@ -575,3 +577,61 @@ async def test_basal_under_missing_seeded_profile_follows_stock(
     basal = ((props.get("basal") or {}).get("current") or {}).get("totalbasal")
     async with _integration(hass, reader, monkeypatch) as (entry, entities, _):
         _assert_basal_matches_stock(entry.runtime_data.data, _state(hass, entities, "basal"), basal)
+
+
+# ---- Published schemas (server-only: compatibility.py "Server: published API schemas") -----------------------
+# Each release is held to its own published OpenAPI documents, copied from its digest-pinned image
+# (tests_parity/versions.py). These run last in the module so they see every read the module made.
+
+
+def _image_schema(native_lib, api: str) -> dict:
+    from .stock_contract import SCHEMA_SOURCES
+
+    return json.loads((native_lib / SCHEMA_SOURCES[api].image_path).read_bytes())
+
+
+def test_stock_get_published_v1_schema_is_served_unchanged(stock, native_lib):
+    """GET /swagger.json is byte-for-byte (as JSON) the image's lib/server/swagger.json."""
+    status, media, body = request("/swagger.json")
+    assert (status, media.split(";")[0]) == (200, "application/json")
+    assert body == _image_schema(native_lib, "v1"), "served /swagger.json differs from the image's file"
+
+
+def test_stock_get_published_v3_schema_is_served_unchanged(stock, native_lib):
+    """The API v3 docs page (lib/server/app.js: swagger-ui-express setup of ../api3/swagger.json) embeds the
+    image's lib/api3/swagger.json unchanged. Releases that do not mount /api3-docs are held to serving none."""
+    mounted = "'/api3-docs'" in (native_lib / "server" / "app.js").read_text()
+    page, _, _ = raw_request("/api3-docs/")
+    if not mounted:
+        assert page == 404, f"/api3-docs/ answered {page} although lib/server/app.js does not mount it"
+        return
+    assert page == 200, f"/api3-docs/ answered {page}"
+    # swagger-ui-express writes the init script when its page is served, into one module-level variable that
+    # /api-docs shares, so it is read straight after the v3 page.
+    status, _, script = raw_request("/api3-docs/swagger-ui-init.js")
+    assert status == 200, f"/api3-docs/swagger-ui-init.js answered {status}"
+    text = script.decode()
+    marker = '"swaggerDoc":'
+    assert marker in text, "the v3 docs page carries no swaggerDoc"
+    served, _ = json.JSONDecoder().raw_decode(text, text.index(marker) + len(marker) + 1)
+    assert served == _image_schema(native_lib, "v3"), "the v3 docs page serves a schema other than the image's"
+
+
+def test_stock_get_responses_match_published_schema(stock_wire, stock_reads):
+    """Every stock GET the module read matched the release's own published response schema, apart from the
+    documented defects of those documents (schema_defects.py, P-n).
+
+    StockReads checks each exchange against the image's OpenAPI documents (stock_contract.py validate_exchange);
+    a response that passed Nightscout's own field checks but not the published schema was only a warning. Here any
+    difference outside the catalogue fails, and on the gate every catalogued defect must be seen."""
+    checked = stock_reads.checked
+    assert checked.get("swagger-v1", 0) > 0, f"no v1 response was checked against the published schema: {checked}"
+    if 3 in _apis():
+        assert checked.get("swagger-v3", 0) > 0, f"no v3 response was checked: {checked}"
+    known, unknown = classify(stock_reads.reported_differences)
+    print(f"published-schema checks on {STOCK_VERSION}: {checked}; documented defects seen: {sorted(known)}")
+    assert not unknown, ("stock responses differ from the release's published schema beyond the documented "
+                         "defects:\n" + "\n".join(sorted(unknown)))
+    if STOCK_VERSION == GATE:
+        unseen = sorted({defect.name for defect in DEFECTS} - set(known))
+        assert not unseen, f"documented defects not seen on the gate {GATE}: {unseen}"
