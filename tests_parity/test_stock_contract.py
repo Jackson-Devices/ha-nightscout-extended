@@ -521,3 +521,24 @@ def test_other_schema_differences_are_new_findings(diagnostic):
     from tests_parity.schema_defects import classify
 
     assert classify({diagnostic}) == ({}, {diagnostic})
+
+
+def test_integration_counts_exactly_the_pinned_releases_as_tested():
+    """release.py TESTED_RELEASES (what the integration tells the user is tested) equals the releases the
+    parity suite pins and runs (versions.py), so neither can change without the other."""
+    import importlib.util
+    from pathlib import Path
+    import sys
+
+    from tests_parity.versions import RELEASES
+
+    # Loaded by path: this offline module runs without Home Assistant's custom_components package set up.
+    path = Path(__file__).resolve().parents[1] / "custom_components" / "nightscout_extended" / "release.py"
+    spec = importlib.util.spec_from_file_location("nightscout_release", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look their module up while the class is built
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    assert module.TESTED_RELEASES == frozenset(RELEASES)

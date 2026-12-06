@@ -6,6 +6,7 @@ from homeassistant.const import CONF_API_KEY, CONF_URL, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
@@ -42,6 +43,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NightscoutConfigEntry) -
         hass, entry, client, UNIT_MMOL if str(units).lower().startswith("mmol") else UNIT_MGDL
     )
     coordinator.status = status
+    coordinator.update_release_issue()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
 
@@ -56,3 +58,7 @@ async def _async_reload(hass: HomeAssistant, entry: NightscoutConfigEntry) -> No
 
 async def async_unload_entry(hass: HomeAssistant, entry: NightscoutConfigEntry) -> bool:
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: NightscoutConfigEntry) -> None:
+    ir.async_delete_issue(hass, DOMAIN, f"untested_release_{entry.entry_id}")

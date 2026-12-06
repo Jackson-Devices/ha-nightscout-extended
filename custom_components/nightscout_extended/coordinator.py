@@ -14,9 +14,10 @@ from typing import Literal, TypedDict
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .release import ReleaseBehaviour, behaviour_for
+from .release import TESTED_RELEASES, ReleaseBehaviour, behaviour_for
 from .api import NightscoutAuthError, NightscoutClient, NightscoutConnectionError, NightscoutData
 from .const import (
     ALARM_THRESHOLD_OPTIONS,
@@ -139,6 +140,27 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         return behaviour_for(self.status.get("version"))
 
     @property
+    def release_issue_id(self) -> str:
+        return f"untested_release_{self.config_entry.entry_id}"
+
+    def update_release_issue(self) -> None:
+        """Raise a repair issue while the server reports a release the parity suite has not run, clear it after.
+
+        Values the integration recomputes then follow the nearest release's rules (release.py), which nothing has
+        shown to match that server's own page."""
+        release = self.release
+        if release.tested:
+            ir.async_delete_issue(self.hass, DOMAIN, self.release_issue_id)
+            return
+        ordered = sorted(TESTED_RELEASES, key=lambda v: tuple(int(part) for part in v.split(".")))
+        ir.async_create_issue(
+            self.hass, DOMAIN, self.release_issue_id, is_fixable=False, is_persistent=False,
+            severity=ir.IssueSeverity.WARNING, translation_key="untested_release",
+            translation_placeholders={"title": self.config_entry.title, "version": release.reported or "unknown",
+                                      "oldest": ordered[0], "newest": ordered[-1]},
+        )
+
+    @property
     def alarm_settings(self) -> AlarmSettings | None:
         """Read current site units and enable flags, with local threshold overrides."""
         settings = self._site_settings
@@ -214,6 +236,7 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
             self._alarm_status_available = False
         else:
             self._alarm_status_available = True
+            self.update_release_issue()
         finally:
             self._status_refresh_due = monotonic() + _STATUS_REFRESH_SECONDS
 

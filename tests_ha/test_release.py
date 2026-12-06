@@ -29,3 +29,12 @@ def test_versions_older_than_any_checked_image_are_not_verified():
     assert behaviour_for("14.1.0").verified is True
     assert parse_version(" 15.0.9 ") == (15, 0, 9)
     assert parse_version(15) is None
+
+
+def test_only_exact_official_releases_are_tested():
+    from custom_components.nightscout_extended.release import TESTED_RELEASES
+
+    assert len(TESTED_RELEASES) == 18
+    assert all(behaviour_for(version).tested for version in TESTED_RELEASES)
+    for version in ("15.0.10", "15.1.0", "16.0.0", "13.0.1", "14.0.0", "15.0.9-dev", " 15.0.9", "dev", None, 15):
+        assert behaviour_for(version).tested is False, version

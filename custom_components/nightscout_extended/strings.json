@@ -104,5 +104,11 @@
         "name": "Treatments"
       }
     }
+  },
+  "issues": {
+    "untested_release": {
+      "title": "Nightscout {version} has not been tested with this integration",
+      "description": "{title} reports Nightscout release {version}. The integration has been tested against the official releases {oldest} to {newest} only. Values it works out itself, such as mmol/L text and the insulin display, follow the nearest tested release's rules and may not match what your own Nightscout page shows. Check the readings against your Nightscout page, or run one of the tested releases. This notice clears itself when the site reports a tested release."
+    }
   }
 }

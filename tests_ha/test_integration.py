@@ -241,3 +241,43 @@ async def test_card_skipped_without_frontend(hass: HomeAssistant, aioclient_mock
     assert added == []  # no crash, and the sensors still load
     assert hass.states.get("sensor.ns_glucose") is not None
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(("version", "tested"), [
+    ("15.0.9", True), ("14.1.0", True), ("14.2.6", True),
+    ("15.0.10", False), ("15.1.0", False), ("16.0.0", False), ("13.0.1", False), ("15.0.9-dev", False),
+    ("15.0.9 ", False), ("dev", False), (None, False), (15, False),
+])
+async def test_untested_release_raises_a_repair_issue(hass: HomeAssistant, aioclient_mock, version, tested):
+    """A release the parity suite has not run is shown as such, never silently treated as tested."""
+    from homeassistant.helpers import issue_registry as ir
+
+    status = {"settings": {"units": "mg/dl"}} | ({} if version is None else {"version": version})
+    entry = await _setup(hass, aioclient_mock, status)
+    attrs = hass.states.get("sensor.ns_glucose").attributes
+    assert attrs["site_release_tested"] is tested
+    assert attrs["site_release"] == (version if isinstance(version, str) else None)
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, f"untested_release_{entry.entry_id}")
+    if tested:
+        assert issue is None
+    else:
+        assert issue is not None and issue.severity == ir.IssueSeverity.WARNING
+        assert issue.translation_key == "untested_release"
+        assert issue.translation_placeholders == {
+            "title": "NS", "version": version if isinstance(version, str) else "unknown",
+            "oldest": "14.1.0", "newest": "15.0.9"}
+
+
+async def test_release_issue_clears_when_the_site_reports_a_tested_release(
+    hass: HomeAssistant, aioclient_mock, freezer,
+):
+    from homeassistant.helpers import issue_registry as ir
+
+    entry = await _setup(hass, aioclient_mock, {"version": "15.1.0", "settings": {"units": "mg/dl"}})
+    issues = ir.async_get(hass)
+    assert issues.async_get_issue(DOMAIN, f"untested_release_{entry.entry_id}") is not None
+    coordinator = entry.runtime_data
+    coordinator.status = {"version": "15.0.9", "settings": {"units": "mg/dl"}}
+    coordinator.update_release_issue()
+    assert issues.async_get_issue(DOMAIN, f"untested_release_{entry.entry_id}") is None
+    assert await hass.config_entries.async_remove(entry.entry_id)

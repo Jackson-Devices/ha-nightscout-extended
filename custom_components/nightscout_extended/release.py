@@ -23,6 +23,12 @@ _LATEST_FACTOR = 18.01559         # 15.0.4 onwards
 _INSULIN_ALLOWANCE_FROM = (15, 0, 7)
 # The oldest release whose behaviour was read from an image; older versions follow it unverified.
 OLDEST_VERIFIED = (14, 1, 0)
+# The official releases the parity suite runs the integration against (tests_parity/versions.py, every official image
+# from 14.1.0; docs/parity/compatibility.md). Kept equal to that list by the parity suite.
+TESTED_RELEASES = frozenset((
+    "14.1.0", "14.2.0", "14.2.1", "14.2.2", "14.2.3", "14.2.4", "14.2.5", "14.2.6",
+    "15.0.0", "15.0.1", "15.0.2", "15.0.3", "15.0.4", "15.0.5", "15.0.6", "15.0.7", "15.0.8", "15.0.9",
+))
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,15 @@ class ReleaseBehaviour:
     version: tuple[int, int, int] | None
     mgdl_per_mmol: float
     insulin_display: str  # "floor" (before 15.0.7) or "floor_with_allowance"
+    reported: str | None = None  # status.json `version` exactly as served
+
+    @property
+    def tested(self) -> bool:
+        """True only when the server reports exactly one of the official releases the parity suite runs.
+
+        A development build, a suffixed or unreadable version, and any release before or after that list follow
+        the nearest rules, but nothing has shown they match it."""
+        return self.reported in TESTED_RELEASES
 
     @property
     def verified(self) -> bool:
@@ -55,4 +70,5 @@ def behaviour_for(version: object) -> ReleaseBehaviour:
                 factor = value
                 break
     allowance = parsed is None or parsed >= _INSULIN_ALLOWANCE_FROM
-    return ReleaseBehaviour(parsed, factor, "floor_with_allowance" if allowance else "floor")
+    return ReleaseBehaviour(parsed, factor, "floor_with_allowance" if allowance else "floor",
+                            version if isinstance(version, str) else None)

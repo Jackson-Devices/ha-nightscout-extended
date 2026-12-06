@@ -300,6 +300,9 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
             release = self.coordinator.release
             attrs["site_mgdl_per_mmol"] = release.mgdl_per_mmol
             attrs["site_insulin_display"] = release.insulin_display
+            # Whether the parity suite has run the integration against exactly this release (release.py).
+            attrs["site_release"] = release.reported
+            attrs["site_release_tested"] = release.tested
             if data.cgm_error_code is not None:
                 attrs["cgm_error_code"] = data.cgm_error_code
             if (timeago := self.coordinator.timeago_minutes) is not None:

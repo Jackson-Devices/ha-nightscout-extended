@@ -5,6 +5,13 @@ Add a section here before tagging a release.
 
 ## [Unreleased]
 
+### Added
+- **Untested Nightscout releases are flagged.** When the site reports anything other than one of the 18 official
+  releases the integration is tested against (14.1.0 to 15.0.9), including a newer release, a development build
+  or an unreadable version, Home Assistant raises a repair notice saying so and the glucose sensor's
+  `site_release_tested` is `false` (`site_release` is the version reported). The notice clears itself once the site
+  reports a tested release. Before, such a site silently got the nearest release's rules.
+
 ### Fixed
 - **Follows your Nightscout release.** Where Home Assistant recomputes what Nightscout's page shows, it now uses
   the connected release's own rules: the mmol/L conversion (18 up to 14.2.4, 18.018018018 to 15.0.3, 18.01559
