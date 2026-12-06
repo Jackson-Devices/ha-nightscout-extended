@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+import hashlib
+import json
 import re
 
 import pytest
@@ -15,6 +17,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.nightscout_extended.api import NightscoutClient
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
+from .compatibility import markers_in
 from .conftest import BASE_URL
 from .stock_contract import StockContract
 from .version_stock import (
@@ -41,6 +44,27 @@ SENSOR_KEYS = (
 )
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
 MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
+
+
+_APIS: list[int] = []
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _served_apis(native_lib):
+    """v1 and v2 always; v3 only where the release serves 3.0.x (D-27: 14.1.0's 3.0.0-alpha needs TLS and a Date
+    header and has no {status, result} envelope). The integration reads v1 and v2, so it is checked everywhere."""
+    _APIS[:] = [1, 2, 3] if markers_in(native_lib.parent)["D-27"] else [1, 2]
+    yield
+
+
+def _apis() -> tuple[int, ...]:
+    require(bool(_APIS), "the served APIs were not determined")
+    return tuple(_APIS)
+
+
+def _reference_api() -> int:
+    """The API whose stored rows the plugin outputs are reconciled with: v3 where served, else v1."""
+    return 3 if 3 in _apis() else 1
 
 
 def v3_result(body):
@@ -139,18 +163,19 @@ def stock_wire(stock, stock_versions, stock_reads):
     wire.attest_legacy_subject(reader, name)
     _permissions(wire, reader)
 
-    version = v3_result(wire.exchange("/api/v3/version"))
-    status3 = v3_result(wire.exchange("/api/v3/status", subject=reader))
-    for result in (version, status3):
-        assert result["version"] == STOCK_VERSION
-        assert str(result["apiVersion"]).split(".")[0] == "3"
-    assert status3["apiPermissions"] == dict.fromkeys(READABLE, "r")
-    wire.exchange("/api/v3/entries", params={"limit": "1"}, expected_status=401)
-    # /status advertises settings:r; the settings collection requires settings:admin.
-    wire.exchange("/api/v3/settings", subject=reader, expected_status=403)
+    if 3 in _apis():
+        version = v3_result(wire.exchange("/api/v3/version"))
+        status3 = v3_result(wire.exchange("/api/v3/status", subject=reader))
+        for result in (version, status3):
+            assert result["version"] == STOCK_VERSION
+            assert str(result["apiVersion"]).split(".")[0] == "3"
+        assert status3["apiPermissions"] == dict.fromkeys(READABLE, "r")
+        wire.exchange("/api/v3/entries", params={"limit": "1"}, expected_status=401)
+        # /status advertises settings:r; the settings collection requires settings:admin.
+        wire.exchange("/api/v3/settings", subject=reader, expected_status=403)
 
     legacy_status, collections, missing = {}, {}, {}
-    for api in (1, 2, 3):
+    for api in _apis():
         if api != 3:
             legacy = wire.exchange(f"/api/v{api}/status.json", subject=reader)
             require(legacy.get("authorized") is None, "legacy status unexpectedly returned auth material")
@@ -195,9 +220,9 @@ def test_same_seed_and_read_scope_agree_on_stock_measurements(stock, stock_versi
     # stock.sh sets WARN_MINS in the environment for exactly one site.
     assert settings["alarmTimeagoWarnMins"] == ("20" if stock.profile == "mgdl-custom" else 15)
     assert settings["alarmTimeagoUrgentMins"] == 30
-    assert empty_treatments == {1: [], 2: [], 3: []}
+    assert empty_treatments == dict.fromkeys(_apis(), [])
 
-    for api in (1, 2, 3):
+    for api in _apis():
         for seed in docs["entries"]:
             raw = collections[api, "entries"][seed["_id"]]
             assert (raw["date"], raw["sgv"], raw["direction"], raw["type"], raw["device"]) == (
@@ -244,19 +269,20 @@ def test_same_seed_and_read_scope_agree_on_stock_measurements(stock, stock_versi
             assert raw["store"]["Synthetic"][field] == seed["store"]["Synthetic"][field]
 
     # Reconcile live plugin outputs with original stock collection fields before using them as HA expectations.
-    current, previous = (collections[3, "entries"][row["_id"]] for row in docs["entries"][-1:-3:-1])
+    ref = _reference_api()
+    current, previous = (collections[ref, "entries"][row["_id"]] for row in docs["entries"][-1:-3:-1])
     assert (props["bgnow"]["last"], props["bgnow"]["mills"]) == (current["sgv"], current["date"])
     assert props["delta"]["times"] == {"recent": current["date"], "previous": previous["date"]}
     assert props["delta"]["mgdl"] == current["sgv"] - previous["sgv"]
     assert props["direction"]["value"] == current["direction"]
-    latest_device = collections[3, "devicestatus"][docs["devicestatus"][-1]["_id"]]
+    latest_device = collections[ref, "devicestatus"][docs["devicestatus"][-1]["_id"]]
     for field in ("iob", "cob"):
         original = latest_device["loop"][field]
         assert (props[field][field], props[field]["source"], props[field]["mills"]) == (
             original[field], "Loop", millis(instant(original["timestamp"])),
         )
     [seed] = docs["profile"]
-    basal = collections[3, "profile"][seed["_id"]]["store"]["Synthetic"]["basal"][0]["value"]
+    basal = collections[ref, "profile"][seed["_id"]]["store"]["Synthetic"]["basal"][0]["value"]
     assert props["basal"]["current"]["totalbasal"] == basal
     points = props["ar2"]["forecast"]["predicted"]
     assert [point["mills"] for point in points] == [
@@ -319,10 +345,17 @@ def _assert_basal_matches_stock(data, state, stock_basal):
         assert state.attributes["unit_of_measurement"] == "U/h"
 
 
-def _storage_fence(wire, reader):
-    fields = v3_result(wire.exchange("/api/v3/lastModified", subject=reader))["collections"]
-    assert all(type(fields.get(key)) is int and fields[key] > 0 for key in LEGACY_COLLECTIONS)
-    return {key: fields[key] for key in LEGACY_COLLECTIONS}
+def _storage_fence(stock):
+    """Every stored document of the four collections, read in the database itself, so the fence holds on every
+    release (14.1.0's alpha v3 has no usable lastModified) and sees any change, not only the newest."""
+    script = "".join(
+        f"print(JSON.stringify({{c: {json.dumps(key)}, docs: db.getCollection({json.dumps(key)})"
+        ".find().sort({_id: 1}).toArray()}));"
+        for key in LEGACY_COLLECTIONS
+    )
+    dump = stock.mongo(script)
+    assert all(f'"c":"{key}"' in dump for key in LEGACY_COLLECTIONS), "the storage fence read no collections"
+    return hashlib.sha256(dump.encode()).hexdigest()
 
 
 async def test_implemented_legacy_integration_matches_independent_stock_reads(
@@ -331,7 +364,7 @@ async def test_implemented_legacy_integration_matches_independent_stock_reads(
     contract, name, anchor, _, _ = stock_versions
     wire, statuses, collections, _, props = stock_wire
     reader = await hass.async_add_executor_job(read_subject, stock, name, contract)
-    before = await hass.async_add_executor_job(_storage_fence, wire, reader)
+    before = await hass.async_add_executor_job(_storage_fence, stock)
     async with _integration(hass, reader, monkeypatch) as (entry, entities, observed):
         actual = {key: _state(hass, entities, key) for key in SENSOR_KEYS}
         data = entry.runtime_data.data
@@ -423,7 +456,7 @@ async def test_implemented_legacy_integration_matches_independent_stock_reads(
         record_property("legacy_api", "observed v1 status/treatments and v2 properties")
         record_property("source_only", "v2 plugin values; forecast source time as stock bgnow time")
         record_property("status_only", "timeago/alarm configuration; no HA alarm entity")
-    after = await hass.async_add_executor_job(_storage_fence, wire, reader)
+    after = await hass.async_add_executor_job(_storage_fence, stock)
     assert after == before, "stock document storage changed during the read-only HA comparison"
 
 
@@ -453,7 +486,7 @@ async def test_stock_original_time_distinguishes_stale_from_missing(
     mode, reader, seed = alternate_stock_reading
     wire = stock_reads
     props = await hass.async_add_executor_job(lambda: wire.exchange(PROPERTIES, subject=reader))
-    for api in (1, 2, 3):
+    for api in _apis():
         path = f"/api/v{api}/" + ("entries" if api == 3 else "entries/sgv.json")
         params = {"limit": "5"} if api == 3 else {"count": "5"}
         body = await hass.async_add_executor_job(lambda: wire.exchange(path, subject=reader, params=params))
@@ -493,10 +526,10 @@ async def test_stock_original_time_distinguishes_stale_from_missing(
 
 
 def _read_stock_profiles(wire, reader):
-    return {
-        1: wire.exchange("/api/v1/profile/", subject=reader),
-        3: wire.exchange("/api/v3/profile", subject=reader, params={"limit": "40"}),
-    }
+    profiles = {1: wire.exchange("/api/v1/profile/", subject=reader)}
+    if 3 in _apis():
+        profiles[3] = wire.exchange("/api/v3/profile", subject=reader, params={"limit": "40"})
+    return profiles
 
 
 @pytest.fixture
@@ -505,7 +538,7 @@ def stock_without_seeded_profile(stock, stock_versions, stock_wire):
     _, _, original, _, properties = stock_wire
     [profile] = docs["profile"]
     ident = profile["_id"]
-    assert all(ident in original[api, "profile"] for api in (1, 3))
+    assert all(ident in original[api, "profile"] for api in _apis())
     assert properties["basal"]["current"]["totalbasal"] == profile["store"]["Synthetic"]["basal"][0]["value"]
 
     with alternate_seed_rows(stock, "profile", docs["profile"], []):
@@ -527,13 +560,16 @@ async def test_basal_under_missing_seeded_profile_follows_stock(
     reader, removed_id = stock_without_seeded_profile
     wire = stock_reads
     profiles = await hass.async_add_executor_job(_read_stock_profiles, wire, reader)
-    legacy, modern = profiles[1], v3_result(profiles[3])
-    assert isinstance(legacy, list) and isinstance(modern, list)
+    legacy = profiles[1]
+    assert isinstance(legacy, list)
     legacy_ids = {row["_id"] for row in legacy}
-    modern_ids = {row["identifier"] for row in modern}
-    assert removed_id not in legacy_ids and removed_id not in modern_ids
-    assert len(legacy_ids) == len(legacy) and len(modern_ids) == len(modern)
-    assert legacy_ids == modern_ids, "legacy and v3 disagree on the remaining persisted profiles"
+    assert removed_id not in legacy_ids and len(legacy_ids) == len(legacy)
+    if 3 in profiles:
+        modern = v3_result(profiles[3])
+        assert isinstance(modern, list)
+        modern_ids = {row["identifier"] for row in modern}
+        assert removed_id not in modern_ids and len(modern_ids) == len(modern)
+        assert legacy_ids == modern_ids, "legacy and v3 disagree on the remaining persisted profiles"
 
     props = await hass.async_add_executor_job(lambda: wire.exchange(PROPERTIES, subject=reader))
     basal = ((props.get("basal") or {}).get("current") or {}).get("totalbasal")

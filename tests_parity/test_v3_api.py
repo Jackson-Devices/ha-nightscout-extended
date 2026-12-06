@@ -27,6 +27,7 @@ import uuid
 import pytest
 
 from .conftest import BASE_URL
+from .compatibility import markers_in
 from .version_stock import (
     AUTH_REQUEST, STOCK_VERSION, SUBJECTS, _allow_stock_loopback, iso, millis, parked_collections, request, require,
 )
@@ -199,6 +200,16 @@ def subject(stock, roles: list[str]):
         for r in rows or []:
             if r.get("name") == name:
                 request(f"{SUBJECTS}/{r['_id']}", method="DELETE", headers=stock.setup_headers)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _serves_v3_3x(native_lib):
+    """These tests describe API v3 3.0.x as 15.0.9 serves it; they check the server, not Home Assistant, which
+    reads v1 and v2. 14.1.0 serves 3.0.0-alpha instead (D-27: TLS and a Date header required, no envelope), so
+    there is no 3.0.x API to check; test_version_devices.py asserts what that release does with a v3 upload."""
+    if not markers_in(native_lib.parent)["D-27"]:
+        pytest.skip(f"Nightscout {STOCK_VERSION} serves API v3 3.0.0-alpha, not 3.0.x (D-27)")
+    yield
 
 
 @pytest.fixture(scope="module")

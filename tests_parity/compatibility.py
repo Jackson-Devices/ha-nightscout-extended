@@ -161,22 +161,36 @@ def _read_from_container(container: str, path: str) -> bytes | None:
         return handle.read() if handle is not None else None
 
 
+def evaluate_markers(read: Callable[[str], bytes | None]) -> dict[str, bool]:
+    """Which of 15.0.9's changes a release has, given a reader of its app files (path -> bytes or None)."""
+    found: dict[str, bool] = {}
+    for name, marker in MARKERS.items():
+        if marker.check is not None:
+            found[name] = marker.check(read)
+            continue
+        raw = read(marker.path)
+        if marker.pattern is None:
+            found[name] = raw is not None
+        else:
+            found[name] = raw is not None and re.search(marker.pattern, raw.decode()) is not None
+    return found
+
+
+def markers_in(app_root: Path) -> dict[str, bool]:
+    """evaluate_markers over a copy of a release's app (lib/ and node_modules/, as conftest.copy_native makes)."""
+    def read(path: str) -> bytes | None:
+        file = app_root / path
+        return file.read_bytes() if file.is_file() else None
+    return evaluate_markers(read)
+
+
 def collect_markers() -> dict[str, dict[str, bool]]:
     found: dict[str, dict[str, bool]] = {}
     for version, release in sorted(RELEASES.items(), key=lambda item: _version_key(item[0])):
-        found[version] = {}
         container = subprocess.run(["docker", "create", release.image], capture_output=True, text=True,
                                    check=True).stdout.strip()
         try:
-            for name, marker in MARKERS.items():
-                if marker.check is not None:
-                    found[version][name] = marker.check(lambda path: _read_from_container(container, path))
-                    continue
-                raw = _read_from_container(container, marker.path)
-                if marker.pattern is None:
-                    found[version][name] = raw is not None
-                else:
-                    found[version][name] = raw is not None and re.search(marker.pattern, raw.decode()) is not None
+            found[version] = evaluate_markers(lambda path: _read_from_container(container, path))
         finally:
             subprocess.run(["docker", "rm", container], capture_output=True, check=False)
     missing = [name for name, present in found.get(GATE, {}).items() if not present]

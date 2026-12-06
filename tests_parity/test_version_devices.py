@@ -16,7 +16,7 @@ and the served /api/v2/properties iob and cob are compared with what that releas
 
 Each seed also carries a device IOB with a valid timestamp that both releases read the same way (no profile
 needed), so the test knows the data loader has the seed without assuming the answer under test.
-A compatibility-table release is held to the gate's expectation, as in test_version_trace.py.
+Any other release is held to what its own source does (release_expectations.py); HA must show what it serves.
 """
 
 from __future__ import annotations
@@ -33,7 +33,8 @@ from .version_stock import (
     seeded_collections,
 )
 from .stock_contract import StockContract
-from .versions import GATE, release
+from .compatibility import markers_in
+from .release_expectations import expectation_for
 
 AAPS_COB = 25
 LOOP_COB = 18
@@ -45,11 +46,22 @@ EXPECTED = {
 }
 
 
+# Which change decides each case (docs/parity/nightscout-versions.md).
+CHANGES = {"aaps_stale": "D-18", "aaps_fresh": "D-18", "loop_no_profile": "D-18", "iob_bad_time": "D-19"}
+_RELEASE_EXPECTED: dict = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _release_expected(native_lib):
+    """What the connected release's own code serves for each case (release_expectations.py)."""
+    _RELEASE_EXPECTED.clear()
+    _RELEASE_EXPECTED.update(expectation_for(STOCK_VERSION, EXPECTED, CHANGES, native_lib))
+    yield
+
+
 def _expected(case: str):
-    if STOCK_VERSION in EXPECTED:
-        return EXPECTED[STOCK_VERSION][case]
-    require(release(STOCK_VERSION).role.startswith("compat"), f"no traced expectation for Nightscout {STOCK_VERSION}")
-    return EXPECTED[GATE][case]
+    require(case in _RELEASE_EXPECTED, f"no expectation derived for {case}")
+    return _RELEASE_EXPECTED[case]
 
 
 def _oid() -> str:
@@ -154,7 +166,7 @@ def test_device_iob_with_unparseable_timestamp(stock, isolated):
     assert (shown.iob, shown.iob_source) == (iob["iob"], "OpenAPS"), "the integration shows other IOB than stock"
 
 
-def test_sgv_uploaded_through_v3_is_the_current_reading(stock, isolated):
+def test_sgv_uploaded_through_v3_is_the_current_reading(stock, isolated, native_lib):
     """D-20 follow-up: API v3 stores created_at on entries by default (api3/const.json:5
     API3_CREATED_AT_FALLBACK_ENABLED true, generic/collection.js parseDate), and 14.2.6's loader dates a record by
     created_at (lib/data/ddata.js:38-40), so an SGV uploaded through v3 (as AndroidAPS does) is the current
@@ -162,6 +174,12 @@ def test_sgv_uploaded_through_v3_is_the_current_reading(stock, isolated):
     from .test_v3_api import call, subject
 
     contract, name = isolated
+    if not markers_in(native_lib.parent)["D-27"]:
+        # 14.1.0's API v3 3.0.0-alpha (lib/api3/security.js authenticate) refuses a plain-HTTP request before
+        # anything else, so no v3 upload reaches it here; that refusal is what this release does.
+        reply = call("POST", "/api/v3/entries", body={"date": millis(datetime.now(UTC)), "type": "sgv", "sgv": 140})
+        assert (reply.status, (reply.body or {}).get("message")) == (403, "Not using SSL/TLS"), reply
+        return
     now = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=30)
     world = {"entries": _entries(now), "devicestatus": []}
     with seeded_collections(stock, world, []), subject(stock, ["admin"]) as uploader:

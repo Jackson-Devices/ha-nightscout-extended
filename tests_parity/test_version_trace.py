@@ -33,7 +33,7 @@ from .version_stock import (
     STOCK_VERSION, await_stock, iso, millis, named_read_subject, parked_collections, read_subject, request, require,
     seeded_collections,
 )
-from .versions import GATE, release
+from .release_expectations import expectation_for
 
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
 MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
@@ -46,13 +46,22 @@ EXPECTED = {
 }
 
 
+# Which change decides each expectation (docs/parity/nightscout-versions.md).
+CHANGES = {"deleted_in_v1": "D-14", "deleted_in_iob_cob": "D-14", "dateless_sgv_is_current": "D-20"}
+_RELEASE_EXPECTED: dict[str, bool] = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _release_expected(native_lib):
+    """What the connected release's own code does with the seed (release_expectations.py)."""
+    _RELEASE_EXPECTED.clear()
+    _RELEASE_EXPECTED.update(expectation_for(STOCK_VERSION, EXPECTED, CHANGES, native_lib))
+    yield
+
+
 def _expected() -> dict[str, bool]:
-    """A compatibility-table release (versions.py role 'compat') has no traced expectation of its own: it is held
-    to the gate's, so a failure there records that it behaves differently from 15.0.9."""
-    if STOCK_VERSION in EXPECTED:
-        return EXPECTED[STOCK_VERSION]
-    require(release(STOCK_VERSION).role.startswith("compat"), f"no traced expectation for Nightscout {STOCK_VERSION}")
-    return EXPECTED[GATE]
+    require(bool(_RELEASE_EXPECTED), "the release's expectation was not derived")
+    return _RELEASE_EXPECTED
 
 
 def _oid() -> str:
