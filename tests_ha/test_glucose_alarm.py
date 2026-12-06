@@ -146,6 +146,8 @@ async def test_stock_39_uses_current_numeric_and_preserves_forecast_anchor(
     else:
         properties = _properties(prior_reading, raw=[current, _row(prior_reading)])
         properties["ar2"] = {"forecast": {"predicted": [_row(170, 902), _row(180, 1802)]}}
+    # Stock's direction property describes the newest SGV, here the 39 (lib/sandbox.js lastEntry).
+    properties["direction"] = {"value": "Flat"}
     entry = await _setup(hass, aioclient_mock, properties)
 
     state = hass.states.get(GLUCOSE)

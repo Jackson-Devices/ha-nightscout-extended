@@ -49,14 +49,29 @@ class Stock:
         self.secret = secret_file.read_text()
         self.profile = (STATE_DIR / "profile").read_text()
         self.version = (STATE_DIR / "version").read_text().strip()
+        self._has_enclave: bool | None = None
         # Session fixtures are created before the per-test socket fixture runs.
         pytest_socket.enable_socket()
         pytest_socket.socket_allow_hosts(["127.0.0.1"], allow_unix_socket=True)
 
     @property
     def setup_headers(self) -> dict[str, str]:
-        """lib/server/enclave.js (14.2.6 and 15.0.9) accepts a SHA-512 hex digest for fixture setup."""
-        return {"api-secret": hashlib.sha512(self.secret.encode()).hexdigest()}
+        """The API_SECRET digest this release accepts for fixture setup.
+
+        lib/server/enclave.js (14.2.0 onwards, isApiKey) accepts a SHA-1 or a SHA-512 hex digest; SHA-512 is
+        sent there. Releases without it (14.1.0) compare the header with env.api_secret, a SHA-1 hex digest
+        (env.js:86-88, lib/authorization/index.js:99), so they are sent SHA-1.
+        """
+        if self._has_enclave is None:
+            probe = subprocess.run(
+                ["docker", "exec", NS_CONTAINER, "test", "-f", "/opt/app/lib/server/enclave.js"],
+                capture_output=True, timeout=60, check=False,
+            )
+            if probe.returncode not in (0, 1):
+                raise RuntimeError(f"could not inspect {NS_CONTAINER}: {probe.stderr.decode().strip()}")
+            self._has_enclave = probe.returncode == 0
+        digest = hashlib.sha512 if self._has_enclave else hashlib.sha1
+        return {"api-secret": digest(self.secret.encode()).hexdigest()}
 
     # ---- HTTP -------------------------------------------------------------
 

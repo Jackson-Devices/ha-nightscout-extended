@@ -180,8 +180,9 @@ def parse_properties(
             # The change stays as served: stock's delta comes from the buckets of values above 39
             # (lib/plugins/bgnow.js:96, 142-180) and its page keeps showing it beside LOW or an error code
             # (bgnow.js updateVisualisation; lib/client/index.js updateCurrentSGV does not clear it).
-            raw_direction = raw.get("direction")
-            data.direction = raw_direction if isinstance(raw_direction, str) and raw_direction else None
+            # The direction also stays as served: it already describes this newest SGV, 39 and error codes
+            # included (lib/data/dataloader.js, lib/sandbox.js lastEntry), normalised on 15.0.9 and only
+            # while current (lib/plugins/direction.js).
 
     iob = props.get("iob") or {}
     data.iob = _num(iob.get("iob"))

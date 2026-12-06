@@ -1,5 +1,5 @@
 // Render the bundled card with real HA states through its normal setup and update callbacks.
-// Input (stdin JSON): { card, now, cases: [{ glucose, delta?, last, now? }] }
+// Input (stdin JSON): { card, now, cases: [{ glucose, delta?, last, iob?, cob?, config?, now? }] }
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -62,7 +62,8 @@ const out = input.cases.map((c) => {
   if (!Number.isFinite(now)) throw new Error("Card render requires a valid observation time");
 
   const card = new CardClass();
-  card.setConfig({ entity: "sensor.parity_glucose", show_chart: false, show_footer: false, show_clock: false });
+  card.setConfig({ entity: "sensor.parity_glucose", show_chart: false, show_footer: false, show_clock: false,
+    ...(c.config ?? {}) });
   card.connectedCallback();
   try {
     card.hass = {
@@ -70,6 +71,8 @@ const out = input.cases.map((c) => {
         "sensor.parity_glucose": c.glucose,
         ...(c.last ? { "sensor.parity_last_reading": c.last } : {}),
         ...(c.delta ? { "sensor.parity_glucose_change": c.delta } : {}),
+        ...(c.iob ? { "sensor.parity_insulin_on_board": c.iob } : {}),
+        ...(c.cob ? { "sensor.parity_carbs_on_board": c.cob } : {}),
       },
     };
     const wrap = card._root.querySelector(".wrap");
@@ -78,6 +81,8 @@ const out = input.cases.map((c) => {
       text: card._root.querySelector(".value").textContent,
       paint: { background: wrap.style["--ngc-bg"] ?? null, foreground: wrap.style["--ngc-fg"] ?? null },
       delta: card._root.querySelector(".delta").textContent,
+      arrow: card._root.querySelector(".arrow").textContent,
+      footer: card._root.querySelector(".footer").children.map((span) => span.textContent),
       ariaLabel: wrap.attributes["aria-label"] ?? null,
       hasAlarmElement: alarm !== null,
       alarm: alarm && !alarm.hidden ? alarm.textContent : null,

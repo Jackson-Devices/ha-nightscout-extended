@@ -3,6 +3,19 @@
 Each version's section becomes its GitHub release notes, which Home Assistant shows in the update dialog.
 Add a section here before tagging a release.
 
+## [Unreleased]
+
+### Fixed
+- **Glucose change** stays as Nightscout serves it when 39 or a CGM error code is the newest entry; Nightscout's
+  page keeps showing the change of the valid readings beside LOW or the error code.
+- **Glucose trend** is the direction Nightscout serves, also when 39 or a CGM error code is newest: on 15.0.9
+  that is normalised text (e.g. `slight up` is `FortyFiveUp`) and nothing once the reading is no longer current.
+  The trend sensor now has `triple_up` and `triple_down`.
+- **Glucose card arrow** is Nightscout's direction pill: `⤊` and `⤋`, `⇼` for NONE, `-` for NOT COMPUTABLE and
+  unknown names, `⇕` for RATE OUT OF RANGE, and `✖` when a CGM error code is newest.
+- **Glucose card IOB and COB** are Nightscout's pills: IOB floored to 0.01 U as 15.0.9 does (`0.00`, never
+  `-0.00`), COB in tenths of a gram (`12.5 g`, not `13 g`). The COB sensor suggests one decimal place.
+
 ## [0.3.3] - 2026-11-22
 
 ### Added

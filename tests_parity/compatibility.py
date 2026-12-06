@@ -60,6 +60,9 @@ def _v1_id_queries_work(read: Callable[[str], bytes | None]) -> bool:
 # docs/parity/nightscout-versions.md; each pattern is quoted from 15.0.9 at the cited lines.
 MARKERS = {
     "D-1": Marker("lib/constants.json", r"18\.01559", "mg/dL per mmol/L is 18.01559 (constants.json:10)"),
+    "D-3": Marker("lib/sandbox.js", r"Math\.floor\(insulin \* 100 \+ 1e-9\)",
+                  "insulin display floors with a 1e-9 allowance (sandbox.js roundInsulinForDisplayFormat)"),
+    "D-4": Marker("lib/direction-normalizer.js", None, "trend direction text is normalised (direction-normalizer.js)"),
     "D-12": Marker("lib/api3/swagger.json", r'"spaceDelimited"',
                    "v3 filter_parameters is a spaceDelimited array (api3/swagger.json)"),
     "D-14": Marker("lib/server/soft-deleted.js", None, "deleted records are left out of v1 reads and the loader"),
@@ -89,6 +92,8 @@ EXPLAINS = [
     # and simplealarms compares 181 -> 10.1 with a 180 target top -> 10.0, so stock alarms high where 15.0.9 does not.
     (r"test_stock_parity\.py::test_card_display_limits_match_nightscout$", "D-1"),
     (r"test_simple_alarm\.py::test_strict_boundaries_units_eligibility_and_expiry$", "D-1"),
+    # The card follows 15.0.9's IOB pill; before D-3, e.g. 0.29 U shows as 0.28U on the page.
+    (r"test_stock_parity\.py::test_card_iob_and_cob_text_match_nightscout_pills$", "D-3"),
     (r"test_version_parity\.py::test_stock_get_responses_match_published_schema", "D-12"),
     (r"test_version_trace\.py::test_deleted_treatments_", "D-14"),
     (r"test_version_trace\.py::test_sgv_without_sys_time$", "D-20"),
@@ -117,7 +122,8 @@ EXPLAINS = [
 AREAS = [
     ("Glucose, trend and thresholds (v1, properties)", r"test_stock_parity\.py::test_stock_|"
                                                        r"test_stock_parity\.py::test_units|"
-                                                       r"test_stock_parity\.py::test_glucose"),
+                                                       r"test_stock_parity\.py::test_glucose|"
+                                                       r"test_stock_parity\.py::test_trend"),
     ("Card text and colours", r"test_stock_parity\.py::test_card"),
     ("Alarms", r"test_simple_alarm\.py::"),
     ("Published API schemas", r"test_version_parity\.py::test_stock_get"),

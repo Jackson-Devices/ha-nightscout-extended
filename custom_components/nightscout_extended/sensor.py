@@ -31,8 +31,9 @@ from .entity import device_info
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
 MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
 
-# Nightscout's trend names (direction plugin) -> HA state keys, which must be snake_case.
+# Every trend name Nightscout's page labels (lib/plugins/direction.js dir2Char) -> HA state keys (snake_case).
 DIRECTIONS = {
+    "TripleUp": "triple_up",
     "DoubleUp": "double_up",
     "SingleUp": "single_up",
     "FortyFiveUp": "forty_five_up",
@@ -40,6 +41,7 @@ DIRECTIONS = {
     "FortyFiveDown": "forty_five_down",
     "SingleDown": "single_down",
     "DoubleDown": "double_down",
+    "TripleDown": "triple_down",
     "NOT COMPUTABLE": "not_computable",
     "RATE OUT OF RANGE": "rate_out_of_range",
     "NONE": "none",
@@ -130,7 +132,8 @@ SENSORS: tuple[NightscoutSensorDescription, ...] = (
         translation_key="cob",
         native_unit_of_measurement="g",
         state_class=SensorStateClass.MEASUREMENT,
-        suggested_display_precision=0,
+        # Nightscout's COB pill shows tenths of a gram (lib/plugins/cob.js updateVisualisation).
+        suggested_display_precision=1,
         value_fn=lambda d: d.cob,
         attrs_fn=lambda d: {"source": d.cob_source},
     ),

@@ -26,10 +26,33 @@ const KEYS = {
   forecast: "forecast_30",
 };
 
-const ARROWS = {
-  double_up: "⇈", single_up: "↑", forty_five_up: "↗", flat: "→",
-  forty_five_down: "↘", single_down: "↓", double_down: "⇊",
+// Nightscout's direction pill (lib/plugins/direction.js): its dir2Char labels by direction name, "-" for any
+// other name, the CGM error mark below 39, each followed by U+FE0E (text presentation) as the page renders it.
+const DIRECTION_LABELS = {
+  NONE: "⇼", TripleUp: "⤊", DoubleUp: "⇈", SingleUp: "↑", FortyFiveUp: "↗", Flat: "→",
+  FortyFiveDown: "↘", SingleDown: "↓", DoubleDown: "⇊", TripleDown: "⤋",
+  "NOT COMPUTABLE": "-", "RATE OUT OF RANGE": "⇕",
 };
+// The trend entity's states, for a glucose entity without the direction attribute.
+const TREND_NAMES = {
+  none: "NONE", triple_up: "TripleUp", double_up: "DoubleUp", single_up: "SingleUp", forty_five_up: "FortyFiveUp",
+  flat: "Flat", forty_five_down: "FortyFiveDown", single_down: "SingleDown", double_down: "DoubleDown",
+  triple_down: "TripleDown", not_computable: "NOT COMPUTABLE", rate_out_of_range: "RATE OUT OF RANGE",
+};
+
+// Nightscout 15.0.9's IOB pill: the property's display, utils.toFixed (two decimals, "0" for 0, no "-0.00"),
+// passed through sandbox.roundInsulinForDisplayFormat (floor to 0.01 with a 1e-9 allowance).
+function insulinPill(iob) {
+  let display = iob ? iob.toFixed(2) : "0";
+  if (display === "-0.00") display = "0.00";
+  return (Math.floor(Number(display) * 100 + 1e-9) / 100).toFixed(2);
+}
+
+function directionPill(direction, cgmError) {
+  if (typeof direction !== "string" || !direction) return "";
+  const label = cgmError ? "✖" : (Object.hasOwn(DIRECTION_LABELS, direction) ? DIRECTION_LABELS[direction] : "-");
+  return `${label}\ufe0e`;
+}
 
 const DAY = {
   stale: { bg: "#5f6368", fg: "#ffffff" },
@@ -583,7 +606,10 @@ class NightscoutGlucoseCard extends HTMLElement {
       this._alarmTimer = setTimeout(() => this._render(), Math.min(alarmUntil - now, 2147483647));
     }
     const trend = this._state("trend");
-    el.arrow.textContent = stale ? "" : ARROWS[trend ? trend.state : ""] || "";
+    const direction = g.attributes && "direction" in g.attributes
+      ? g.attributes.direction : TREND_NAMES[trend ? trend.state : ""];
+    // The page marks a newest SGV below 39 as a CGM error (direction.updateVisualisation, lastSGVMgdl() < 39).
+    el.arrow.textContent = stale ? "" : directionPill(direction, hasError && errorCode < 39);
     const deltaState = this._state("delta");
     el.delta.textContent = stale || !deltaState || !Number.isFinite(num(deltaState))
       ? "" : logic.deltaText(deltaState.attributes, mmol, displayGlucose(deltaState, mmol));
@@ -599,8 +625,9 @@ class NightscoutGlucoseCard extends HTMLElement {
       const iob = num(this._state("iob"));
       const cob = num(this._state("cob"));
       const fc = displayGlucose(this._state("forecast"), mmol);
-      if (Number.isFinite(iob)) parts.push(`IOB ${iob.toFixed(2)} U`);
-      if (Number.isFinite(cob)) parts.push(`COB ${Math.round(cob)} g`);
+      if (Number.isFinite(iob)) parts.push(`IOB ${insulinPill(iob)} U`);
+      // Nightscout's COB pill (lib/plugins/cob.js updateVisualisation): Math.round(cob * 10) / 10.
+      if (Number.isFinite(cob)) parts.push(`COB ${Math.round(cob * 10) / 10} g`);
       if (Number.isFinite(fc) && !stale) parts.push(`30 min ≈ ${formatGlucose(fc, mmol)}`);
       el.footer.replaceChildren(...parts.map((p) => Object.assign(document.createElement("span"), { textContent: p })));
     }

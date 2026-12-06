@@ -617,6 +617,121 @@ async def test_change_text_with_newest_low_limit_or_error_code(hass: HomeAssista
         _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore bgnow after the change-limit case")
 
 
+# Every direction name stock's page has a label for (lib/plugins/direction.js dir2Char), as a Home Assistant state.
+STOCK_TREND_STATES = {
+    "NONE": "none", "TripleUp": "triple_up", "DoubleUp": "double_up", "SingleUp": "single_up",
+    "FortyFiveUp": "forty_five_up", "Flat": "flat", "FortyFiveDown": "forty_five_down", "SingleDown": "single_down",
+    "DoubleDown": "double_down", "TripleDown": "triple_down", "NOT COMPUTABLE": "not_computable",
+    "RATE OUT OF RANGE": "rate_out_of_range",
+}
+
+
+@pytest.mark.parametrize(("sent", "newest"), [
+    ("Flat", 120), ("flat", 120), ("slight up", 120), ("TripleUp", 120), ("TripleDown", 120), ("NONE", 120),
+    ("NOT COMPUTABLE", 120), ("RATE OUT OF RANGE", 120), ("sideways", 120), ("slight down", 39), ("up", 10),
+])
+async def test_trend_matches_nightscout(hass: HomeAssistant, stock, seeded, native_lib, sent, newest):
+    """The trend the integration exposes and the card's arrow equal what Nightscout serves and shows.
+
+    The direction property describes the newest stored SGV not in the future, 39 and CGM error codes included
+    (lib/data/dataloader.js keeps every `sgv`; lib/sandbox.js lastEntry), and only while it is current
+    (lib/plugins/direction.js setProperties). 15.0.9 normalises its text (lib/direction-normalizer.js, D-4);
+    earlier releases serve it as stored. The page's pill is direction.updateVisualisation, run here from the
+    release's own source: the dir2Char label, '-' for an unknown name, and the CGM error mark below 39.
+    """
+    device = "parity-trend"
+    collection = "/api/v1/entries.json?" + urlencode({"find[device]": device, "count": 10})
+    assert not stock.get(collection), "trend test entries were already present"
+    older = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=2)
+    rows = [{"type": "sgv", "sgv": mgdl, "date": int(when.timestamp() * 1000), "dateString": _iso(when),
+             "direction": text, "device": device}
+            for mgdl, text, when in [(155, "Flat", older), (newest, sent, older + timedelta(minutes=1))]]
+    try:
+        stock.post("/api/v1/entries", [rows[0]])
+        _wait_for_bgnow(stock, lambda bg: bg.get("mills") == rows[0]["date"], "report the older reading")
+        stock.post("/api/v1/entries", [rows[1]])
+        _wait_for_bgnow(
+            stock,
+            lambda bg: any(r.get("mills") == rows[1]["date"] for r in bg.get("sgvs", []) + bg.get("errors", [])),
+            f"report the newest {newest}",
+        )
+        served = stock.get("/api/v2/properties/direction").get("direction")
+        assert served and served.get("value"), f"stock served no direction for a current reading: {served}"
+        [pill] = node(HERE / "js" / "native_direction.mjs",
+                      {"lib": str(native_lib), "cases": [{"prop": served, "lastMgdl": newest}]})
+        await _setup(hass, stock)
+        glucose = hass.states.get("sensor.parity_glucose")
+        trend = hass.states.get("sensor.parity_glucose_trend")
+        assert glucose is not None and trend is not None
+        wrong = []
+        if glucose.attributes.get("direction") != served["value"]:
+            wrong.append({"what": "direction attribute", "sent": sent, "newest": newest,
+                          "nightscout": served["value"], "integration": glucose.attributes.get("direction")})
+        expected_state = STOCK_TREND_STATES.get(served["value"], "unknown")
+        if trend.state != expected_state:
+            wrong.append({"what": "trend state", "sent": sent, "newest": newest, "nightscout": served["value"],
+                          "expected": expected_state, "integration": trend.state})
+        case = {"glucose": glucose.as_dict(), "last": hass.states.get("sensor.parity_last_reading").as_dict()}
+        now = datetime.fromtimestamp(rows[1]["date"] / 1000, timezone.utc) + timedelta(minutes=1)
+        [card] = node(HERE / "js" / "card_render.mjs", {"card": str(CARD), "now": now.isoformat(), "cases": [case]})
+        if card["arrow"] != pill["text"]:
+            wrong.append({"what": "arrow", "sent": sent, "newest": newest, "nightscout": pill["text"],
+                          "card": card["arrow"]})
+        assert not wrong, report(wrong)
+    finally:
+        for row in stock.get(collection):
+            entry_id = row["_id"]
+            assert re.fullmatch("[0-9a-fA-F]{24}", entry_id), "stock did not return a MongoDB entry ID"
+            stock.delete(f"/api/v1/entries/{entry_id}")
+        assert not stock.get(collection)
+        baseline = seeded["readings"][-1]["date"]
+        _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore bgnow after the trend case")
+
+
+async def test_card_iob_and_cob_text_match_nightscout_pills(hass: HomeAssistant, stock, seeded, native_lib):
+    """The card's IOB and COB amounts equal Nightscout's own pills for every IOB from -1.000 to 10.000 U and every
+    COB from 0.00 to 150.00 g.
+
+    The pills are lib/plugins/iob.js and cob.js updateVisualisation, run from the release's source: IOB is the
+    property's display (utils.toFixed) through sandbox.roundInsulinForDisplayFormat (D-3); COB is
+    Math.round(cob * 10) / 10. Each IOB goes through iob.calcTotal as a device IOB, so the card is given the
+    value the server serves.
+    """
+    await _setup(hass, stock)
+    glucose = hass.states.get("sensor.parity_glucose").as_dict()
+    last = hass.states.get("sensor.parity_last_reading").as_dict()
+    now = datetime.fromisoformat(last["state"]) + timedelta(minutes=1)
+    iob_grid = [round(i / 1000, 3) for i in range(-1000, 10001)]
+    cob_grid = [round(i / 100, 2) for i in range(0, 15001)]
+    pills = node(HERE / "js" / "native_pills.mjs",
+                 {"lib": str(native_lib), "now": now.isoformat(), "iob": iob_grid, "cob": cob_grid})
+
+    def state(entity_id, value, unit):
+        return {"entity_id": entity_id, "state": str(value), "attributes": {"unit_of_measurement": unit}}
+
+    cases = []
+    for index in range(max(len(iob_grid), len(cob_grid))):
+        case = {"glucose": glucose, "last": last, "config": {"show_footer": True}}
+        if index < len(iob_grid):
+            case["iob"] = state("sensor.parity_insulin_on_board", pills["iob"][index]["served"], "U")
+        if index < len(cob_grid):
+            case["cob"] = state("sensor.parity_carbs_on_board", pills["cob"][index]["served"], "g")
+        cases.append(case)
+    cards = node(HERE / "js" / "card_render.mjs", {"card": str(CARD), "now": now.isoformat(), "cases": cases})
+    wrong = []
+    for index, card in enumerate(cards):
+        shown = {part.split(" ", 1)[0]: part.split(" ")[1] for part in card["footer"] if part[:4] in ("IOB ", "COB ")}
+        for name, unit in (("iob", "U"), ("cob", "g")):
+            if index >= len(pills[name]):
+                continue
+            expected = pills[name][index]["pill"]
+            got = shown.get(name.upper())
+            if got is None or got + unit != expected:
+                wrong.append({"what": name, "served": pills[name][index]["served"], "nightscout": expected,
+                              "card": None if got is None else got + unit})
+    assert not wrong, f"{len(wrong)} amounts differ; first ones: " + report(wrong[:20])
+
+
 async def test_card_change_text_matches_nightscout(hass: HomeAssistant, stock, seeded):
     """The card's change text equals Nightscout's own `delta.display` for the seeded readings."""
     settings = stock.get("/api/v1/status.json")["settings"]
