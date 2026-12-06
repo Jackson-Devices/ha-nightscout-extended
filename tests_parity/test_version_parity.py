@@ -598,9 +598,13 @@ def test_stock_get_published_v1_schema_is_served_unchanged(stock, native_lib):
 
 
 def test_stock_get_published_v3_schema_is_served_unchanged(stock, native_lib):
-    """The API v3 docs page (lib/server/app.js: swagger-ui-express setup of ../api3/swagger.json) embeds the
+    """The API v3 docs page (swagger-ui-express setup of lib/api3/swagger.json in the app's app.js) embeds the
     image's lib/api3/swagger.json unchanged. Releases that do not mount /api3-docs are held to serving none."""
-    mounted = "'/api3-docs'" in (native_lib / "server" / "app.js").read_text()
+    # app.js is lib/server/app.js from 14.2.0 and the app root's app.js in 14.1.0.
+    sources = [stock.read_app_file(path) for path in ("lib/server/app.js", "app.js")]
+    app_js = next((source for source in sources if source is not None), None)
+    require(app_js is not None, "the stock app has no app.js at lib/server/ or the app root")
+    mounted = b"'/api3-docs'" in app_js
     page, _, _ = raw_request("/api3-docs/")
     if not mounted:
         assert page == 404, f"/api3-docs/ answered {page} although lib/server/app.js does not mount it"

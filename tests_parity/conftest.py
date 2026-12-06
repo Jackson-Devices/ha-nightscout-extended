@@ -103,6 +103,13 @@ class Stock:
         with urllib.request.urlopen(request, timeout=20) as response:
             response.read()
 
+    @staticmethod
+    def read_app_file(path: str) -> bytes | None:
+        """A file of the running stock app, relative to /opt/app, or None when the release has no such file."""
+        result = subprocess.run(["docker", "exec", NS_CONTAINER, "cat", f"/opt/app/{path}"],
+                                capture_output=True, timeout=60, check=False)
+        return result.stdout if result.returncode == 0 else None
+
     def delete_entry(self, row: dict) -> None:
         """Delete one stored entry through stock's v1 HTTP storage path.
 
@@ -114,12 +121,7 @@ class Stock:
         if self._v1_id_queries_work is None:
             from .compatibility import MARKERS
 
-            def read(path: str) -> bytes | None:
-                result = subprocess.run(["docker", "exec", NS_CONTAINER, "cat", f"/opt/app/{path}"],
-                                        capture_output=True, timeout=60, check=False)
-                return result.stdout if result.returncode == 0 else None
-
-            self._v1_id_queries_work = MARKERS["D-26"].check(read)
+            self._v1_id_queries_work = MARKERS["D-26"].check(self.read_app_file)
         if self._v1_id_queries_work:
             self.delete(f"/api/v1/entries/{row['_id']}")
             return
