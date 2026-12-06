@@ -33,6 +33,7 @@ from .version_stock import (
     STOCK_VERSION, await_stock, iso, millis, named_read_subject, parked_collections, read_subject, request, require,
     seeded_collections,
 )
+from .versions import GATE, release
 
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
 MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
@@ -46,8 +47,12 @@ EXPECTED = {
 
 
 def _expected() -> dict[str, bool]:
-    require(STOCK_VERSION in EXPECTED, f"no traced expectation for Nightscout {STOCK_VERSION}; add it from its code")
-    return EXPECTED[STOCK_VERSION]
+    """A compatibility-table release (versions.py role 'compat') has no traced expectation of its own: it is held
+    to the gate's, so a failure there records that it behaves differently from 15.0.9."""
+    if STOCK_VERSION in EXPECTED:
+        return EXPECTED[STOCK_VERSION]
+    require(release(STOCK_VERSION).role.startswith("compat"), f"no traced expectation for Nightscout {STOCK_VERSION}")
+    return EXPECTED[GATE]
 
 
 def _oid() -> str:

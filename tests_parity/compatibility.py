@@ -1,0 +1,263 @@
+"""Build the Nightscout compatibility table from parity-suite reports, one per release and site profile.
+
+    python3 tests_parity/compatibility.py markers --out DIR/markers.json   # needs docker and the pinned images
+    python3 tests_parity/compatibility.py table --reports DIR --out docs/parity/compatibility.md
+
+Each report is the JSON the suite writes when PARITY_REPORT is set (tests_parity/conftest.py), for one release
+(tests_parity/versions.py) and one profile (tests_parity/stock.sh). The suite holds every release to what 15.0.9,
+the gate, serves; a failure on another release is a behaviour difference from 15.0.9.
+
+A failure counts as explained only when both hold:
+  1. the test is mapped below to a documented difference (docs/parity/nightscout-versions.md, D-n), and
+  2. that release's own code lacks the 15.0.9 change behind D-n (MARKERS, read from the pinned image).
+Every other failure is reported as UNEXPLAINED. 15.0.9 must have every marker, or the table is refused.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from dataclasses import dataclass
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from versions import GATE, RELEASES  # noqa: E402
+
+APP = "/opt/app"  # every official image from 14.1.0 to 15.0.9 (checked when the digests were pinned)
+
+
+@dataclass(frozen=True)
+class Marker:
+    """A file in the image and, optionally, a pattern it must contain, present exactly when 15.0.9's change is."""
+
+    path: str
+    pattern: str | None
+    change: str
+
+
+# docs/parity/nightscout-versions.md; each pattern is quoted from 15.0.9 at the cited lines.
+MARKERS = {
+    "D-1": Marker("lib/constants.json", r"18\.01559", "mg/dL per mmol/L is 18.01559 (constants.json:10)"),
+    "D-12": Marker("lib/api3/swagger.json", r'"spaceDelimited"',
+                   "v3 filter_parameters is a spaceDelimited array (api3/swagger.json)"),
+    "D-14": Marker("lib/server/soft-deleted.js", None, "deleted records are left out of v1 reads and the loader"),
+    "D-17": Marker("lib/api3/generic/search/input.js", r"sort\._id = sortDirection",
+                   "v3 search sorts by _id last (search/input.js:191)"),
+    "D-20": Marker("lib/server/cache.js", r"object\.mills \|\| object\.date",
+                   "the cache dates entries by mills or else date (cache.js:47)"),
+    "D-21": Marker("lib/api3/generic/update/validate.js", r"isSameAsStored",
+                   "v3 accepts a first app/device and the created_at date on v1 records (update/validate.js)"),
+    "D-22": Marker("lib/api3/generic/collection.js", r"Number\.isSafeInteger\(requested\)",
+                   "v3 limit takes plain digits only (collection.js:85-90)"),
+    "D-23": Marker("lib/api3/shared/writePurifier.js", None, "v3 writes are sanitized (writePurifier.js)"),
+    "D-24": Marker("lib/server/food.js", r"docs\.map", "v1 food sets created_at on every document (food.js:49-51)"),
+}
+
+# Which documented difference can explain a failing test (pytest node id relative to tests_parity, regex).
+EXPLAINS = [
+    (r"test_stock_parity\.py::test_card_change_text_grid_matches_nightscout$", "D-1"),
+    (r"test_stock_parity\.py::test_card_shows_what_nightscout_shows$", "D-1"),
+    (r"test_version_parity\.py::test_stock_get_responses_match_published_schema", "D-12"),
+    (r"test_version_trace\.py::test_deleted_treatments_", "D-14"),
+    (r"test_version_trace\.py::test_sgv_without_sys_time$", "D-20"),
+    (r"test_version_trace\.py::test_integration_shows_what_the_connected_server_served$", "D-14"),
+    (r"test_v3_api\.py::test_search_paging_is_a_total_order_with_ties$", "D-17"),
+    (r"test_v3_api\.py::test_fallback_fields_deduplicate_against_a_v1_record$", "D-21"),
+    (r"test_v3_api\.py::test_entries_deduplicate_against_a_v1_entry_on_date_and_type$", "D-21"),
+    (r"test_v3_api\.py::test_devicestatus_deduplicates_on_created_at_and_device$", "D-21"),
+    (r"test_v3_api\.py::test_patch_of_a_v1_record_validates_a_first_app$", "D-21"),
+    (r"test_v3_api\.py::test_profile_matching_a_v1_profile_is_rejected_on_utc_offset$", "D-21"),
+    (r"test_v3_api\.py::test_search_limit_bounds\[1\.5-False\]$", "D-22"),
+    (r"test_v3_api\.py::test_limit_accepts_plain_digits_only\[", "D-22"),
+    (r"test_v3_api\.py::test_writes_strip_script_markup_except_settings\[(treatments|entries|devicestatus)-True\]$",
+     "D-23"),
+    (r"test_v3_api\.py::test_purifier_scrubs_nested_strings$", "D-23"),
+    (r"test_v3_api\.py::test_food_from_v1_never_matches_by_created_at$", "D-24"),
+]
+
+AREAS = [
+    ("Glucose, trend and thresholds (v1, properties)", r"test_stock_parity\.py::test_stock_|"
+                                                       r"test_stock_parity\.py::test_units|"
+                                                       r"test_stock_parity\.py::test_glucose"),
+    ("Card text and colours", r"test_stock_parity\.py::test_card"),
+    ("Alarms", r"test_simple_alarm\.py::"),
+    ("Published API schemas", r"test_version_parity\.py::test_stock_get"),
+    ("Read paths (legacy, current, v3)", r"test_version_parity\.py::|test_candidate_modes\.py::"),
+    ("Deleted records and dateless SGVs", r"test_version_trace\.py::"),
+    ("API v3", r"test_v3_api\.py::"),
+    ("Other parity checks", r"test_stock_parity\.py::"),
+]
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def _read_from_container(container: str, path: str) -> bytes | None:
+    copied = subprocess.run(["docker", "cp", f"{container}:{APP}/{path}", "-"], capture_output=True, check=False)
+    if copied.returncode != 0:
+        return None
+    with tarfile.open(fileobj=io.BytesIO(copied.stdout)) as archive:
+        member = archive.next()
+        handle = archive.extractfile(member) if member is not None else None
+        return handle.read() if handle is not None else None
+
+
+def collect_markers() -> dict[str, dict[str, bool]]:
+    found: dict[str, dict[str, bool]] = {}
+    for version, release in sorted(RELEASES.items(), key=lambda item: _version_key(item[0])):
+        found[version] = {}
+        container = subprocess.run(["docker", "create", release.image], capture_output=True, text=True,
+                                   check=True).stdout.strip()
+        try:
+            for name, marker in MARKERS.items():
+                raw = _read_from_container(container, marker.path)
+                if marker.pattern is None:
+                    found[version][name] = raw is not None
+                else:
+                    found[version][name] = raw is not None and re.search(marker.pattern, raw.decode()) is not None
+        finally:
+            subprocess.run(["docker", "rm", container], capture_output=True, check=False)
+    missing = [name for name, present in found.get(GATE, {}).items() if not present]
+    if missing:
+        raise SystemExit(f"the gate {GATE} lacks markers {missing}: the markers do not describe 15.0.9")
+    return found
+
+
+def _explanation(test: str, version: str, markers: dict[str, dict[str, bool]]) -> str | None:
+    for pattern, difference in EXPLAINS:
+        if re.search(pattern, test) and markers.get(version, {}).get(difference) is False:
+            return difference
+    return None
+
+
+def _area(test: str) -> str:
+    for label, pattern in AREAS:
+        if re.search(pattern, test):
+            return label
+    return "Other parity checks"
+
+
+def build_table(reports: list[dict], markers: dict[str, dict[str, bool]]) -> str:
+    if any(not present for present in markers.get(GATE, {}).values()) or GATE not in markers:
+        raise SystemExit(f"markers for the gate {GATE} are missing or incomplete")
+    # outcome per version and test, over every profile run: a failure anywhere is a failure.
+    runs: dict[str, list[str]] = defaultdict(list)
+    outcome: dict[str, dict[str, str]] = defaultdict(dict)
+    messages: dict[tuple[str, str], str] = {}
+    for report in reports:
+        version = report["nightscout"]
+        runs[version].append(report["profile"])
+        for test, result in report["tests"].items():
+            # failed in any profile > passed in any profile > skipped everywhere
+            observed = "failed" if result["outcome"] in ("failed", "error") else result["outcome"]
+            previous = outcome[version].get(test, "skipped")
+            outcome[version][test] = min(previous, observed, key=("failed", "passed", "skipped").index)
+            if observed in ("failed", "skipped"):
+                messages.setdefault((version, test), (result.get("message") or "").splitlines()[0][:200]
+                                    if result.get("message") else "")
+    versions = sorted(RELEASES, key=_version_key, reverse=True)
+    areas = [label for label, _ in AREAS]
+    lines = [
+        "# Nightscout compatibility",
+        "",
+        "Generated by `tests_parity/compatibility.py` from parity-suite runs; do not edit by hand.",
+        "",
+        f"Every release is held to what {GATE} (the gate) serves. **same** means every test in the area passed;",
+        "**differs: D-n** means every failure is a documented difference "
+        "([nightscout-versions.md](nightscout-versions.md)) whose 15.0.9 change that release's own code lacks;",
+        "**UNEXPLAINED** means a failure no documented difference accounts for. Official images start at 14.1.0;",
+        "there are no 12.x or 13.x images on Docker Hub, so those releases are not covered.",
+        "",
+        "| Area | " + " | ".join(versions) + " |",
+        "| --- |" + " --- |" * len(versions),
+    ]
+    unexplained_total = 0
+    details: dict[str, list[str]] = defaultdict(list)
+    for area in areas:
+        cells = []
+        for version in versions:
+            if version not in runs:
+                cells.append("not run")
+                continue
+            tests = {t: o for t, o in outcome[version].items() if _area(t) == area}
+            if not tests:
+                cells.append("—")
+                continue
+            failed = sorted(t for t, o in tests.items() if o == "failed")
+            skipped = sorted(t for t, o in tests.items() if o == "skipped")
+            explained = {t: _explanation(t, version, markers) for t in failed}
+            unexplained = [t for t, why in explained.items() if why is None]
+            unexplained_total += len(unexplained)
+            for test in failed:
+                why = explained[test]
+                details[version].append(f"- `{test}`: " + (f"{why}" if why else "**UNEXPLAINED**")
+                                        + (f" — {messages[(version, test)]}" if messages.get((version, test)) else ""))
+            for test in skipped:
+                details[version].append(f"- `{test}`: skipped — {messages.get((version, test), '')}")
+            if unexplained:
+                cell = f"**UNEXPLAINED ({len(unexplained)})**"
+            elif failed:
+                cell = "differs: " + ", ".join(sorted({w for w in explained.values() if w}, key=_d_key))
+            else:
+                cell = "same"
+            if skipped:
+                cell += f" ({len(skipped)} n/a)"
+            cells.append(cell)
+        lines.append(f"| {area} | " + " | ".join(cells) + " |")
+    lines += ["", "## Runs", "", "| Release | Role | Image digest | Profiles run |", "| --- | --- | --- | --- |"]
+    for version in versions:
+        release = RELEASES[version]
+        lines.append(f"| {version} | {release.role} | `{release.image.split('@')[1]}` | "
+                     + (", ".join(sorted(runs[version])) if version in runs else "not run") + " |")
+    lines += ["", "## Code markers", "",
+              "Whether each release's own code has the 15.0.9 change behind a documented difference.", "",
+              "| Difference | 15.0.9 change | " + " | ".join(versions) + " |",
+              "| --- | --- |" + " --- |" * len(versions)]
+    for name, marker in sorted(MARKERS.items(), key=lambda item: _d_key(item[0])):
+        lines.append(f"| {name} | {marker.change} | "
+                     + " | ".join("yes" if markers.get(v, {}).get(name) else "no" for v in versions) + " |")
+    lines += ["", "## Failures and skips per release", ""]
+    for version in versions:
+        if details.get(version):
+            lines += [f"### {version}", "", *details[version], ""]
+    lines.append(f"Unexplained failures: {unexplained_total}.")
+    return "\n".join(lines) + "\n"
+
+
+def _d_key(name: str) -> int:
+    return int(name.split("-")[1])
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    mark = commands.add_parser("markers")
+    mark.add_argument("--out", required=True, type=Path)
+    table = commands.add_parser("table")
+    table.add_argument("--reports", required=True, type=Path)
+    table.add_argument("--markers", type=Path)
+    table.add_argument("--out", required=True, type=Path)
+    args = parser.parse_args(argv)
+    if args.command == "markers":
+        args.out.write_text(json.dumps(collect_markers(), indent=2, sort_keys=True) + "\n")
+        return 0
+    markers = json.loads((args.markers or args.reports / "markers.json").read_text())
+    reports = []
+    for path in sorted(args.reports.glob("*.json")):
+        data = json.loads(path.read_text())
+        if isinstance(data, dict) and "tests" in data and data.get("subject") == "current":
+            reports.append(data)
+    text = build_table(reports, markers)
+    args.out.write_text(text)
+    return 1 if "**UNEXPLAINED" in text else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

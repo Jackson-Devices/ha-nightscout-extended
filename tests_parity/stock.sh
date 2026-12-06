@@ -7,16 +7,20 @@
 # Profiles set the site settings the parity tests compare against. Versions (docs/parity/nightscout-versions.md):
 #   15.0.9  latest stable, the gate (default)
 #   14.2.6  a much earlier release, to trace behaviour that changed between versions
+#   others  every official image from 14.1.0, for the compatibility table only (tests_parity/versions.py)
 # Images are pinned by digest.
 set -euo pipefail
 umask 077
 
 ns_image() {
-  case "$1" in
-    15.0.9) echo "docker.io/nightscout/cgm-remote-monitor:15.0.9@sha256:28ec928271a293745724f934df2ed9f2cddaf66442de734c2780662171b611a2" ;;
-    14.2.6) echo "docker.io/nightscout/cgm-remote-monitor:14.2.6@sha256:3b5972cf3d0f42b86d41359acf564309bf8855a557ce212149c086509608612a" ;;
-    *) echo "unknown Nightscout version: $1 (expected 15.0.9 or 14.2.6)" >&2; return 2 ;;
-  esac
+  # The digest-pinned image comes from tests_parity/versions.py, the one list of releases.
+  local here
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import versions
+try:
+    print(versions.release(sys.argv[2]).image)
+except RuntimeError as error:
+    sys.exit(str(error))' "$here" "$1"
 }
 MONGO_IMAGE="docker.io/library/mongo:5.0.32@sha256:5e3e87afd24d75e722884d777c5713d254f7e88ba65381b5d6484f75a21b73e3"
 STATE_DIR="${PARITY_STATE_DIR:-${RUNNER_TEMP:-/tmp}/ns-parity}"

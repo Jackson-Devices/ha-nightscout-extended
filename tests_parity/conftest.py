@@ -111,6 +111,13 @@ class Stock:
             if probe.returncode == 0:
                 subprocess.run(["docker", "cp", f"{NS_CONTAINER}:{app}/lib", str(destination)], check=True)
                 subprocess.run(["docker", "cp", f"{NS_CONTAINER}:{app}/node_modules", str(destination)], check=True)
+                # 14.1.0 publishes its v1 schema at the app root, not in lib/server (versions.py).
+                root_schema = subprocess.run(
+                    ["docker", "exec", NS_CONTAINER, "test", "-f", f"{app}/swagger.json"],
+                    capture_output=True, check=False,
+                )
+                if root_schema.returncode == 0:
+                    subprocess.run(["docker", "cp", f"{NS_CONTAINER}:{app}/swagger.json", str(destination)], check=True)
                 return destination / "lib"
         raise RuntimeError("Could not find Nightscout's lib/ directory in the stock container")
 

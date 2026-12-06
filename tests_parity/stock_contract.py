@@ -111,7 +111,7 @@ def _pointer(parts):
 class _Schema:
     def __init__(self, api, stock_lib):
         source = SCHEMA_SOURCES[api]
-        self.origin = f"Nightscout {STOCK_VERSION}:lib/{source.image_path}"
+        self.origin = f"Nightscout {STOCK_VERSION}:{(Path('lib') / source.image_path).as_posix()}"
         self.digest = source.sha256
         try:
             raw = (stock_lib / source.image_path).read_bytes()

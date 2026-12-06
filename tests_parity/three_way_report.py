@@ -33,7 +33,10 @@ def _native(current: dict, legacy: dict) -> str:
         return f"**unknown stock version ({version!r}): no result can be trusted**"
     found = RELEASES[version]
     text = f"stock Nightscout {version}, {found.role} (`{found.image.split('@')[1][:19]}…`)"
-    if found.role.startswith("trace"):
+    if found.role.startswith("compat"):
+        text += (". A compatibility-table run: results are reported, not gated; tests_parity/compatibility.py "
+                 "collects them")
+    elif found.role.startswith("trace"):
         text += (". Results on this server are reported, not gated; compare them with the gate run and the "
                  "documented differences in docs/parity/nightscout-versions.md")
     return text
