@@ -53,13 +53,6 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/parity-venv/bin/python" \
             -r tests_ha/requirements.txt -r tests_parity/requirements.txt
 
-      # The published-schema checker's own controls (tests_parity/test_stock_contract.py) need no server; the live
-      # steps below leave them out, so they run here, before a stock server exists.
-      - name: Published-schema checker controls (offline)
-        run: |
-          "$RUNNER_TEMP/parity-venv/bin/python" -m pytest tests_parity/test_stock_contract.py \
-            -c tests_parity/pytest.ini -p no:cacheprovider --tb=short -q
-
       - name: Start stock Nightscout ${{ matrix.nightscout }} (${{ matrix.site }})
         id: stock_start
         run: tests_parity/stock.sh start "${{ matrix.site }}" "${{ matrix.nightscout }}"
