@@ -24,7 +24,9 @@ __all__ = ["SchemaSource"]  # re-exported for the offline controls
 
 def _running_version() -> str:
     """The version tests_parity/stock.sh started, or the gate version when no server state exists."""
-    state = Path(os.environ.get("PARITY_STATE_DIR") or Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "ns-parity")
+    slot = int(os.environ.get("PARITY_SLOT") or 0)  # tests_parity/stock.sh: slot n keeps state in ns-parity-n
+    state = Path(os.environ.get("PARITY_STATE_DIR") or Path(os.environ.get("RUNNER_TEMP", "/tmp"))
+                 / (f"ns-parity-{slot}" if slot else "ns-parity"))
     marker = state / "version"
     return marker.read_text().strip() if marker.exists() else GATE
 

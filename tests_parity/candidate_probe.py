@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 DOMAIN = "nightscout_extended"
 PACKAGE = f"custom_components.{DOMAIN}"
-LOOPBACK = "http://127.0.0.1:1337"
+LOOPBACK = f"http://127.0.0.1:{1337 + int(os.environ.get('PARITY_SLOT') or 0)}"  # tests_parity/stock.sh
 SENSOR_FIELDS = {
     "glucose": ("direction", "delta", "thresholds_mgdl"),
     "glucose_delta": (),

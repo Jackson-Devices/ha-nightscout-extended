@@ -19,7 +19,7 @@ import warnings
 import pytest
 import pytest_socket
 
-from .conftest import BASE_URL, MONGO_CONTAINER, NS_CONTAINER
+from .conftest import BASE_URL, MONGO_CONTAINER, NS_CONTAINER, PORT
 from .stock_contract import STOCK_VERSION, PublishedResponseDifference, StockContract
 from .versions import MONGO_IMAGE, release
 
@@ -71,7 +71,7 @@ def request(
     params: Mapping[str, object] | None = None, method: str = "GET", body: object = None,
 ) -> tuple[int, str, object]:
     """Return decoded observations without redirects, environment proxies, or URL diagnostics."""
-    require(BASE_URL == "http://127.0.0.1:1337", "stock fixture must bind to loopback")
+    require(BASE_URL == f"http://127.0.0.1:{PORT}", "stock fixture must bind to loopback")
     request_headers = {"Accept": "application/json", **(headers or {})}
     data = None
     if body is not None:
@@ -79,7 +79,7 @@ def request(
         data = json.dumps(body, allow_nan=False)
     target = f"{path}?{urlencode(params)}" if params else path
     with _allow_stock_loopback():
-        connection = HTTPConnection("127.0.0.1", 1337, timeout=10)
+        connection = HTTPConnection("127.0.0.1", PORT, timeout=10)
         try:
             connection.request(method, target, body=data, headers=request_headers)
             response = connection.getresponse()

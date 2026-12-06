@@ -23,11 +23,16 @@ except RuntimeError as error:
     sys.exit(str(error))' "$here" "$1"
 }
 MONGO_IMAGE="docker.io/library/mongo:5.0.32@sha256:5e3e87afd24d75e722884d777c5713d254f7e88ba65381b5d6484f75a21b73e3"
-STATE_DIR="${PARITY_STATE_DIR:-${RUNNER_TEMP:-/tmp}/ns-parity}"
-NET=parity-net
-MONGO=parity-mongo
-NS=parity-ns
-PORT=1337
+# PARITY_SLOT (0-9) runs several stock servers side by side: slot n serves on port 1337+n with its own
+# containers, network and state directory. Slot 0, the default, keeps the original names.
+SLOT="${PARITY_SLOT:-0}"
+[[ "$SLOT" =~ ^[0-9]$ ]] || { echo "PARITY_SLOT must be 0-9" >&2; exit 2; }
+SUFFIX=""; [[ "$SLOT" == 0 ]] || SUFFIX="-$SLOT"
+STATE_DIR="${PARITY_STATE_DIR:-${RUNNER_TEMP:-/tmp}/ns-parity$SUFFIX}"
+NET="parity-net$SUFFIX"
+MONGO="parity-mongo$SUFFIX"
+NS="parity-ns$SUFFIX"
+PORT=$((1337 + SLOT))
 LABEL=org.nightscout.parity.disposable
 
 stop() {

@@ -26,7 +26,7 @@ import uuid
 
 import pytest
 
-from .conftest import BASE_URL
+from .conftest import BASE_URL, PORT
 from .compatibility import markers_in
 from .version_stock import (
     AUTH_REQUEST, STOCK_VERSION, SUBJECTS, _allow_stock_loopback, iso, millis, parked_collections, request, require,
@@ -162,7 +162,7 @@ class Reply:
 
 def call(method: str, path: str, *, token: str | None = None, params: dict | None = None, body: object = None,
          headers: dict[str, str] | None = None, raw_body: bytes | None = None) -> Reply:
-    require(BASE_URL == "http://127.0.0.1:1337", "stock fixture must bind to loopback")
+    require(BASE_URL == f"http://127.0.0.1:{PORT}", "stock fixture must bind to loopback")
     send = {"Accept": "application/json", **(headers or {})}
     if token is not None:
         send["Authorization"] = f"Bearer {token}"
@@ -172,7 +172,7 @@ def call(method: str, path: str, *, token: str | None = None, params: dict | Non
         send["Content-Type"] = "application/json"
     target = path + ("?" + urlencode(params) if params else "")
     with _allow_stock_loopback():
-        connection = http.client.HTTPConnection("127.0.0.1", 1337, timeout=30)
+        connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=30)
         try:
             connection.request(method, target, body=data, headers=send)
             response = connection.getresponse()
