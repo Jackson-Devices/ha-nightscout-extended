@@ -12,7 +12,12 @@
 export const CARD_VERSION = "0.3.3";
 const PLATFORM = "nightscout_extended";
 const MGDL_PER_MMOL = 18.016; // Home Assistant conversion for decoded entity states and history.
-const NIGHTSCOUT_MGDL_PER_MMOL = 18.01559; // Nightscout display conversion for native values.
+// The connected release's MMOL_TO_MGDL arrives as `site_mgdl_per_mmol` (release.py: 18 up to 14.2.4,
+// 18.018018018 to 15.0.3, 18.01559 from 15.0.4); entities from older integration versions get 15.0.9's.
+const NIGHTSCOUT_MGDL_PER_MMOL = 18.01559;
+const siteFactor = (attrs) =>
+  (Number.isFinite(attrs?.site_mgdl_per_mmol) && attrs.site_mgdl_per_mmol > 0
+    ? attrs.site_mgdl_per_mmol : NIGHTSCOUT_MGDL_PER_MMOL);
 const DEFAULT_THRESHOLDS = { urgent_low: 55, low: 80, high: 180, urgent_high: 260 };
 
 // Sensor translation keys, matched within the same Nightscout device.
@@ -40,12 +45,16 @@ const TREND_NAMES = {
   triple_down: "TripleDown", not_computable: "NOT COMPUTABLE", rate_out_of_range: "RATE OUT OF RANGE",
 };
 
-// Nightscout 15.0.9's IOB pill: the property's display, utils.toFixed (two decimals, "0" for 0, no "-0.00"),
-// passed through sandbox.roundInsulinForDisplayFormat (floor to 0.01 with a 1e-9 allowance).
-function insulinPill(iob) {
+// Nightscout's IOB pill: the property's display, utils.toFixed (two decimals, "0" for 0, no "-0.00"), passed
+// through the connected release's sandbox.roundInsulinForDisplayFormat (`site_insulin_display`, release.py):
+// Math.floor(x / 0.01) * 0.01 before 15.0.7, Math.floor(x * 100 + 1e-9) / 100 from 15.0.7 (D-3).
+function insulinPill(iob, style) {
   let display = iob ? iob.toFixed(2) : "0";
   if (display === "-0.00") display = "0.00";
-  return (Math.floor(Number(display) * 100 + 1e-9) / 100).toFixed(2);
+  const insulin = Number(display);
+  return (style === "floor"
+    ? Math.floor(insulin / 0.01) * 0.01
+    : Math.floor(insulin * 100 + 1e-9) / 100).toFixed(2);
 }
 
 function directionPill(direction, cgmError) {
@@ -171,9 +180,9 @@ export const logic = {
     const v = mmol ? Math.round(delta * 10) / 10 : Math.round(delta);
     return (v >= 0 ? "+" : "") + String(v === 0 ? 0 : v);
   },
-  /** Nightscout's mgdlToMMOL as a number: round(x / 18.01559, 1 dp). */
-  nsMmol(mgdl) {
-    return Number((Math.round((mgdl / NIGHTSCOUT_MGDL_PER_MMOL) * 10) / 10).toFixed(1));
+  /** Nightscout's mgdlToMMOL as a number: round(x / the release's MMOL_TO_MGDL, 1 dp). */
+  nsMmol(mgdl, factor = NIGHTSCOUT_MGDL_PER_MMOL) {
+    return Number((Math.round((mgdl / factor) * 10) / 10).toFixed(1));
   },
   /**
    * Change text exactly as Nightscout computes it (bgnow.js calcDelta): the server's own display when the card
@@ -188,7 +197,7 @@ export const logic = {
     const previous = attrs?.previous_mean_mgdl;
     if (Number.isFinite(recent) && Number.isFinite(previous)) {
       const v = mmol
-        ? Math.round((logic.nsMmol(recent) - logic.nsMmol(previous)) * 10) / 10
+        ? Math.round((logic.nsMmol(recent, siteFactor(attrs)) - logic.nsMmol(previous, siteFactor(attrs))) * 10) / 10
         : Math.round(recent - previous);
       return (v >= 0 ? "+" : "") + String(v === 0 ? 0 : v);
     }
@@ -240,11 +249,11 @@ function canonicalMgdl(state) {
   return value * (isMmol(state) ? MGDL_PER_MMOL : 1);
 }
 
-function displayGlucose(state, mmol) {
+function displayGlucose(state, mmol, factor = siteFactor(state?.attributes)) {
   const value = num(state);
   if (!Number.isFinite(value)) return NaN;
   const native = state.attributes?.native_mgdl;
-  if (Number.isFinite(native)) return mmol ? native / NIGHTSCOUT_MGDL_PER_MMOL : native;
+  if (Number.isFinite(native)) return mmol ? native / factor : native;
 
   if (isMmol(state) === mmol) return value;
   return mmol ? value / MGDL_PER_MMOL : value * MGDL_PER_MMOL;
@@ -258,7 +267,7 @@ function formatGlucose(value, mmol) {
 function readingText(state, mmol) {
   const native = state.attributes?.native_mgdl;
   if (Number.isFinite(native) && Number.isFinite(num(state))) {
-    return mmol ? logic.nsMmol(native).toFixed(1) : String(native);
+    return mmol ? logic.nsMmol(native, siteFactor(state.attributes)).toFixed(1) : String(native);
   }
   const displayed = displayGlucose(state, mmol);
   return Number.isFinite(displayed) ? formatGlucose(displayed, mmol) : "---";
@@ -624,8 +633,8 @@ class NightscoutGlucoseCard extends HTMLElement {
       if (themeMissing) parts.push("⚠ Site theme unavailable: update the integration or pick a colour mode");
       const iob = num(this._state("iob"));
       const cob = num(this._state("cob"));
-      const fc = displayGlucose(this._state("forecast"), mmol);
-      if (Number.isFinite(iob)) parts.push(`IOB ${insulinPill(iob)} U`);
+      const fc = displayGlucose(this._state("forecast"), mmol, siteFactor(g.attributes));
+      if (Number.isFinite(iob)) parts.push(`IOB ${insulinPill(iob, g.attributes?.site_insulin_display)} U`);
       // Nightscout's COB pill (lib/plugins/cob.js updateVisualisation): Math.round(cob * 10) / 10.
       if (Number.isFinite(cob)) parts.push(`COB ${Math.round(cob * 10) / 10} g`);
       if (Number.isFinite(fc) && !stale) parts.push(`30 min ≈ ${formatGlucose(fc, mmol)}`);

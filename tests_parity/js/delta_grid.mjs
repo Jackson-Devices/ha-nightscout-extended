@@ -1,5 +1,6 @@
 // Compare the card's change text with Nightscout's own bgnow.calcDelta over a grid of readings.
-// Input (stdin JSON): { lib, card, low, high, maxStep }
+// Input (stdin JSON): { lib, card, low, high, maxStep, siteMgdlPerMmol }
+// siteMgdlPerMmol is the release's MMOL_TO_MGDL as the integration supplies it (site_mgdl_per_mmol).
 // Nightscout's lib/plugins/bgnow.js and lib/sandbox.js are loaded unchanged from the stock container (with its
 // lodash copied beside lib/). Every pair (recent, previous) with low <= recent <= high and
 // |recent - previous| <= maxStep is checked for both site units and both card display units:
@@ -48,7 +49,7 @@ for (let recent = input.low; recent <= input.high; recent++) {
       const served = site === "mmol" ? delta.mmol : delta.mgdl;
       const attrs = {
         site_units: site, site_display: served.display,
-        recent_mean_mgdl: recent, previous_mean_mgdl: previous,
+        recent_mean_mgdl: recent, previous_mean_mgdl: previous, site_mgdl_per_mmol: input.siteMgdlPerMmol,
       };
       for (const mmol of [false, true]) {
         checked++;

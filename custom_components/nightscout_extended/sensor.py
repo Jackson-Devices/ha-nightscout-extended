@@ -296,6 +296,10 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
             # Nightscout's Time Ago limits (None for a disabled limit).
             if (units := self.coordinator.site_units) is not None:
                 attrs["site_units"] = units
+            # For the card: how the connected release's page converts mmol/L and shows insulin (release.py).
+            release = self.coordinator.release
+            attrs["site_mgdl_per_mmol"] = release.mgdl_per_mmol
+            attrs["site_insulin_display"] = release.insulin_display
             if data.cgm_error_code is not None:
                 attrs["cgm_error_code"] = data.cgm_error_code
             if (timeago := self.coordinator.timeago_minutes) is not None:
@@ -311,4 +315,5 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
             }
             if (units := self.coordinator.site_units) is not None:
                 attrs["site_units"] = units
+            attrs["site_mgdl_per_mmol"] = self.coordinator.release.mgdl_per_mmol
         return attrs

@@ -5,12 +5,12 @@ from math import floor, isfinite
 from typing import Any
 
 _FRESHNESS = timedelta(minutes=10)
-_MMOL_TO_MGDL = 18.01559  # Nightscout's conversion factor for simple alarms.
 
 
-def _scale_mgdl(value: float, units: str) -> float:
+def _scale_mgdl(value: float, units: str, mgdl_per_mmol: float) -> float:
+    """simplealarms' scaleMgdl: mmol tenths by the connected release's MMOL_TO_MGDL (release.py)."""
     if units == "mmol":
-        scaled = value / _MMOL_TO_MGDL * 10
+        scaled = value / mgdl_per_mmol * 10
         whole = floor(scaled)
         # JavaScript Math.round rounds ties toward positive infinity.
         return (whole + (scaled - whole >= 0.5)) / 10
@@ -38,16 +38,17 @@ def evaluate_simple_alarm(
     units = settings["units"]
     thresholds = settings["thresholds_mgdl"]
     enabled = settings["enabled"]
-    glucose = _scale_mgdl(mgdl, units)
+    factor = settings["mgdl_per_mmol"]
+    glucose = _scale_mgdl(mgdl, units, factor)
     alarm = "none"
-    if enabled["urgent_high"] and glucose > _scale_mgdl(thresholds["urgent_high"], units):
+    if enabled["urgent_high"] and glucose > _scale_mgdl(thresholds["urgent_high"], units, factor):
         alarm = "urgent_high"
-    elif enabled["high"] and glucose > _scale_mgdl(thresholds["high"], units):
+    elif enabled["high"] and glucose > _scale_mgdl(thresholds["high"], units, factor):
         alarm = "high"
 
     # Stock makes a second, independent low-side comparison.
-    if enabled["urgent_low"] and glucose < _scale_mgdl(thresholds["urgent_low"], units):
+    if enabled["urgent_low"] and glucose < _scale_mgdl(thresholds["urgent_low"], units, factor):
         alarm = "urgent_low"
-    elif enabled["low"] and glucose < _scale_mgdl(thresholds["low"], units):
+    elif enabled["low"] and glucose < _scale_mgdl(thresholds["low"], units, factor):
         alarm = "low"
     return alarm, source_time.astimezone(UTC) + _FRESHNESS

@@ -6,6 +6,11 @@ Add a section here before tagging a release.
 ## [Unreleased]
 
 ### Fixed
+- **Follows your Nightscout release.** Where Home Assistant recomputes what Nightscout's page shows, it now uses
+  the connected release's own rules: the mmol/L conversion (18 up to 14.2.4, 18.018018018 to 15.0.3, 18.01559
+  from 15.0.4) for the card's readings, change text and the alarm badge, and the IOB rounding (from 15.0.7 the
+  1e-9 allowance, before it a plain floor). The glucose sensor exposes `site_mgdl_per_mmol` and
+  `site_insulin_display`; an unknown or newer release gets 15.0.9's rules.
 - **Glucose change** stays as Nightscout serves it when 39 or a CGM error code is the newest entry; Nightscout's
   page keeps showing the change of the valid readings beside LOW or the error code.
 - **Glucose trend** is the direction Nightscout serves, also when 39 or a CGM error code is newest: on 15.0.9

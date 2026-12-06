@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .release import ReleaseBehaviour, behaviour_for
 from .api import NightscoutAuthError, NightscoutClient, NightscoutConnectionError, NightscoutData
 from .const import (
     ALARM_THRESHOLD_OPTIONS,
@@ -49,6 +50,7 @@ class AlarmSettings(TypedDict):
     units: Literal["mg/dl", "mmol"]
     thresholds_mgdl: dict[str, float]
     enabled: dict[str, bool]
+    mgdl_per_mmol: float  # the connected release's MMOL_TO_MGDL (release.py)
 
 
 def finite_threshold_mgdl(value: object) -> float | None:
@@ -132,6 +134,11 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         }
 
     @property
+    def release(self) -> ReleaseBehaviour:
+        """The connected release's page behaviour for values the integration recomputes."""
+        return behaviour_for(self.status.get("version"))
+
+    @property
     def alarm_settings(self) -> AlarmSettings | None:
         """Read current site units and enable flags, with local threshold overrides."""
         settings = self._site_settings
@@ -156,7 +163,8 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
 
         if len(thresholds) != len(ALARM_THRESHOLD_OPTIONS) or not thresholds_ordered(thresholds):
             return None
-        return {"units": units, "thresholds_mgdl": thresholds, "enabled": enabled}
+        return {"units": units, "thresholds_mgdl": thresholds, "enabled": enabled,
+                "mgdl_per_mmol": self.release.mgdl_per_mmol}
 
     @property
     def site_units(self) -> str | None:

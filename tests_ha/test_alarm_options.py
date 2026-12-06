@@ -63,6 +63,7 @@ async def test_options_override_independently_and_clear(hass, aioclient_mock):
         "units": "mmol",
         "thresholds_mgdl": SITE_THRESHOLDS,
         "enabled": {"urgent_low": True, "low": False, "high": True, "urgent_high": True},
+        "mgdl_per_mmol": 18.01559,  # no version in STATUS: the newest release's factor (release.py)
     }
 
     result = await _form(hass, entry)

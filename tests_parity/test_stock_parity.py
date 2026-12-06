@@ -865,16 +865,46 @@ async def test_cgm_error_codes_show_what_nightscout_shows(hass: HomeAssistant, s
     assert not mismatches, report(mismatches)
 
 
-def test_card_change_text_grid_matches_nightscout(native_lib):
+def test_card_change_text_grid_matches_nightscout(stock, native_lib):
     """The card's change text equals Nightscout's bgnow.calcDelta display for every reading pair in the grid.
 
     Recent 40-400 mg/dL against every previous within 29 mg/dL, on mg/dL and mmol sites, shown in both units.
+    The card is given the conversion factor the integration supplies for the connected release.
     """
+    from custom_components.nightscout_extended.release import behaviour_for
+
+    factor = behaviour_for(stock.get("/api/v1/status.json")["version"]).mgdl_per_mmol
     result = node(HERE / "js" / "delta_grid.mjs", {
         "lib": str(native_lib), "card": str(CARD), "low": 40, "high": 400, "maxStep": 29,
+        "siteMgdlPerMmol": factor,
     })
     assert result["checked"] == 361 * 59 * 4, f"the grid did not cover every case: {result['checked']}"
     assert result["mismatchCount"] == 0, (
         f"{result['mismatchCount']} of {result['checked']} change texts differ from Nightscout\n"
         + report(result["mismatches"])
     )
+
+
+def test_release_behaviour_matches_the_connected_server(stock, native_lib):
+    """The behaviour the integration assumes for this release (release.py) is what this release's own source does.
+
+    MMOL_TO_MGDL is lib/constants.json's value; the insulin display style is read from
+    lib/sandbox.js roundInsulinForDisplayFormat. Both are taken from the running server's files.
+    """
+    from custom_components.nightscout_extended.release import behaviour_for
+
+    version = stock.get("/api/v1/status.json")["version"]
+    assumed = behaviour_for(version)
+    constants = json.loads((native_lib / "constants.json").read_text())
+    sandbox = (native_lib / "sandbox.js").read_text()
+    start = sandbox.index("roundInsulinForDisplayFormat = function")
+    body = sandbox[start:sandbox.index("};", start)]
+    if "Math.floor(insulin * 100 + 1e-9) / 100" in body:
+        served_style = "floor_with_allowance"
+    elif "Math.floor(insulin / 0.01) * 0.01" in body:
+        served_style = "floor"
+    else:
+        raise AssertionError(f"Nightscout {version}: unrecognised roundInsulinForDisplayFormat: {body}")
+    assert (assumed.mgdl_per_mmol, assumed.insulin_display) == (constants["MMOL_TO_MGDL"], served_style), (
+        f"Nightscout {version}: the integration assumes {assumed}")
+    assert assumed.verified

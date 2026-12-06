@@ -55,9 +55,12 @@ def _case(settings, reading, now=NOW):
 @pytest_asyncio.fixture
 async def alarm_site(stock):
     """Serve bounded synthetic cases using the real stock status schema and site unit."""
-    settings = stock.get("/api/v1/status.json")["settings"]
+    status = stock.get("/api/v1/status.json")
+    settings = status["settings"]
     assert set(FLAGS) <= settings.keys(), "stock status did not publish all four alarm flags"
     wire = {
+        # The real release version too: the integration follows the connected release's MMOL_TO_MGDL.
+        "version": status["version"],
         "settings": deepcopy(settings),
         "bgnow": {},
         "entries": [],
@@ -69,7 +72,7 @@ async def alarm_site(stock):
         if request.method != "GET":
             raise web.HTTPMethodNotAllowed(request.method, ["GET"])
         if request.path == "/api/v1/status.json":
-            return web.json_response({"settings": wire["settings"]})
+            return web.json_response({"version": wire["version"], "settings": wire["settings"]})
         if request.path.startswith("/api/v2/properties/"):
             return web.json_response({"bgnow": wire["bgnow"]})
         if request.path in {"/api/v1/entries.json", "/api/v1/entries/sgv.json"}:
