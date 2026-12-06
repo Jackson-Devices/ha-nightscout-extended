@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 import io
 import json
@@ -39,6 +40,21 @@ class Marker:
     path: str
     pattern: str | None
     change: str
+    # For a change that depends on more than one file: given a reader (path -> bytes or None), True when the
+    # release behaves as 15.0.9. Overrides path and pattern.
+    check: Callable[[Callable[[str], bytes | None]], bool] | None = None
+
+
+def _v1_id_queries_work(read: Callable[[str], bytes | None]) -> bool:
+    """D-26: lib/server/query.js updateIdQuery calls ObjectID(...) without `new`; from MongoDB driver 4 ObjectId is a
+    class, so that call throws and every v1 query naming an _id answers HTTP 500."""
+    query = read("lib/server/query.js")
+    package = read("node_modules/mongodb/package.json")
+    if query is None or package is None:
+        return False
+    major = int(json.loads(package)["version"].split(".")[0])
+    calls_without_new = re.search(r"(?<!new )\bObjectI[Dd]\(query\._id\)", query.decode()) is not None
+    return not (calls_without_new and major >= 4)
 
 
 # docs/parity/nightscout-versions.md; each pattern is quoted from 15.0.9 at the cited lines.
@@ -60,6 +76,8 @@ MARKERS = {
     "D-22": Marker("lib/api3/generic/collection.js", r"Number\.isSafeInteger\(requested\)",
                    "v3 limit takes plain digits only (collection.js:85-90)"),
     "D-23": Marker("lib/api3/shared/writePurifier.js", None, "v3 writes are sanitized (writePurifier.js)"),
+    "D-26": Marker("lib/server/query.js", None, "v1 queries by _id work (no ObjectID() call without new on driver 4+)",
+                   check=_v1_id_queries_work),
     "D-24": Marker("lib/server/food.js", r"docs\.map", "v1 food sets created_at on every document (food.js:49-51)"),
 }
 
@@ -85,6 +103,11 @@ EXPLAINS = [
      "D-23"),
     (r"test_v3_api\.py::test_purifier_scrubs_nested_strings$", "D-23"),
     (r"test_v3_api\.py::test_food_from_v1_never_matches_by_created_at$", "D-24"),
+    # D-26: these tests delete their own rows by _id; on 15.0.0 the delete is HTTP 500 and the rows stay behind.
+    (r"test_stock_parity\.py::test_cgm_error_codes_show_what_nightscout_shows$", "D-26"),
+    (r"test_stock_parity\.py::test_latest_unusable_stock_row_suppresses_older_alarm$", "D-26"),
+    # Knock-on of D-26: the undeletable 39 row of the test above stays newest, so this test's baseline never shows.
+    (r"test_stock_parity\.py::test_newest_entry_labelled_mmol_is_not_a_reading$", "D-26"),
 ]
 
 AREAS = [
@@ -124,6 +147,9 @@ def collect_markers() -> dict[str, dict[str, bool]]:
                                    check=True).stdout.strip()
         try:
             for name, marker in MARKERS.items():
+                if marker.check is not None:
+                    found[version][name] = marker.check(lambda path: _read_from_container(container, path))
+                    continue
                 raw = _read_from_container(container, marker.path)
                 if marker.pattern is None:
                     found[version][name] = raw is not None
