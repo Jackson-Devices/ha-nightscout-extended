@@ -42,6 +42,17 @@ RELEASES = {
                                "60afd6b5b33c7ce5da959239ad61ab92091dccfa52dde9cdb0458ef957e35aea"),
         },
     ),
+    "15.0.8": StockRelease(
+        "15.0.8", "compat: compatibility table only",
+        "docker.io/nightscout/cgm-remote-monitor:15.0.8@sha256:"
+        "462266b2dac62f7fddc4656051039e53449f649d2a38851d6decd3a8b42e7301",
+        {
+            "v1": SchemaSource("server/swagger.json", "779b4495b1c3ca7e6c1770fcdde9ca4f051cb324",
+                               "6cf2be15ebbfd8736d3a18c25a995c6fe049759543756b841b72e61042d5eff5"),
+            "v3": SchemaSource("api3/swagger.json", "747a140af96dfdc7948f9ef6d47f16171f0a5912",
+                               "7022ed4de222b7e892a5f0004d785bc0fdb5946834b08104184faca302c7f850"),
+        },
+    ),
     "15.0.7": StockRelease(
         "15.0.7", "compat: compatibility table only",
         "docker.io/nightscout/cgm-remote-monitor:15.0.7@sha256:"
