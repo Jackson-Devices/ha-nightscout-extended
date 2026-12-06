@@ -4,13 +4,15 @@
     python3 tests_parity/compatibility.py table --reports DIR --out docs/parity/compatibility.md
 
 Each report is the JSON the suite writes when PARITY_REPORT is set (tests_parity/conftest.py), for one release
-(tests_parity/versions.py) and one profile (tests_parity/stock.sh). The suite holds every release to what 15.0.9,
-the gate, serves; a failure on another release is a behaviour difference from 15.0.9.
+(tests_parity/versions.py) and one profile (tests_parity/stock.sh; PARITY_SLOT runs several side by side).
 
-A failure counts as explained only when both hold:
+Home Assistant areas hold the integration to what the connected release itself serves, so any failure there is a
+**MISMATCH** and nothing explains it away. Server-only areas (API v3, published schemas) compare the release with
+15.0.9, the gate; a failure there counts as explained only when both hold:
   1. the test is mapped below to a documented difference (docs/parity/nightscout-versions.md, D-n), and
   2. that release's own code lacks the 15.0.9 change behind D-n (MARKERS, read from the pinned image).
-Every other failure is reported as UNEXPLAINED. 15.0.9 must have every marker, or the table is refused.
+Every other server failure is UNEXPLAINED. 15.0.9 must have every marker, or the table is refused. The exit status
+is 1 when any MISMATCH or UNEXPLAINED remains.
 """
 
 from __future__ import annotations
