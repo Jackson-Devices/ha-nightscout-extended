@@ -85,8 +85,23 @@ Cited files whose text differs but whose result is the same for every input, che
 | `lib/authorization/endpoints.js` | subject list adds `notes`; storage name errors return 400 | Admin subject endpoints only; the integration does not call them. |
 | `lib/server/app.js` | content-security and frame headers, trusted-proxy setting | Response headers only; data is unchanged. |
 
+## Published-schema defects
+
+Every release's responses are checked against that release's own `lib/server/swagger.json` and `lib/api3/swagger.json` (`tests_parity/stock_contract.py`). These differences are defects of those documents, met with ordinary data, not behaviour differences between releases. They are catalogued in `tests_parity/schema_defects.py`. `test_stock_get_responses_match_published_schema` fails on any other difference, and on 15.0.9 it fails unless every one below is seen. Before this check existed a difference was only a warning, and the compatibility runs suppressed warnings.
+
+| | Published schema says | Stock serves | Cause |
+| --- | --- | --- | --- |
+| P-1 | `Settings.timeFormat`: `type: string`, `enum: [12, 24]` | the number `12` or `24` | `lib/settings.js` default `timeFormat: 12`, parsed with `mapNumber`; the schema contradicts itself |
+| P-2 | `Settings.alarmTypes`: `type: array` with `enum: ["simple", "predict"]` on the array | `["predict"]` or `["simple"]` | the enum belongs on `items`; as written no array can match (`lib/settings.js` `prepareAlarmTypes`) |
+| P-3 | `Devicestatus.loop`: `type: string` ("TODO: Fill Out Details") | an object, as Loop uploads it (e.g. `{"iob": {...}, "cob": {...}}`) | the schema was never filled in |
+| P-4 | `Treatment.carbs`, `Treatment.insulin`: `type: number` (v1 and v3) | `null` for a treatment without them; a stored non-number unchanged | v1 `POST` stores `Number(undefined)` for absent amounts (`lib/server/treatments.js:514-515`): a Note posted as `{"eventType":"Note"}` reads back with `"carbs": null, "insulin": null` (checked on 15.0.9) |
+| P-5 | v3 `DocumentBase` requires `app` and `date` | documents without `app` | anything written through API v1 (most uploaders) has no `app` |
+| P-6 | v3 `DocumentArray`: `type: object`, `oneOf` six array schemas | an array | the result is an array, and an array of one collection's documents can match more than one `oneOf` branch (an empty array matches all) |
+
+The served `/swagger.json` and the schema embedded in the v3 docs page (`/api3-docs`, `lib/server/app.js`) are also checked against the image's files (`test_stock_get_published_v1_schema_is_served_unchanged`, `..._v3_...`).
+
 ## What this means for the integration
 
-- The card's current-reading text, colour classes, Time Ago status and simple alarms must match both servers, because the code is identical in both. A mismatch on either is a defect in the integration.
-- D-1, D-3 and D-4 change what a person sees. When the gate (15.0.9) and the trace server (14.2.6) differ, the parity report states which version the integration matched. The owner decides whether the integration follows the site's version (`status.version`) or the latest stable.
+- Home Assistant must show exactly what the connected release serves and shows. Each release is held to its own behaviour, not to 15.0.9's: where Home Assistant recomputes what the page shows it uses that release's rules (`custom_components/nightscout_extended/release.py`), and a mismatch on any release is a defect in the integration (`docs/parity/compatibility.md`).
+- D-1 and D-3 change what a person sees, and the integration follows the connected release's `status.version` for both. D-4 is applied by the server in what it serves, so the integration follows it as served.
 - D-2 changes the thresholds the server sends. The integration uses the served thresholds as served, so it follows each server automatically.
