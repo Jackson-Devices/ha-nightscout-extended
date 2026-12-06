@@ -324,7 +324,9 @@ def main(argv: list[str] | None = None) -> int:
             reports.append(data)
     text = build_table(reports, markers)
     args.out.write_text(text)
-    return 1 if "**UNEXPLAINED" in text or "**MISMATCH" in text else 0
+    # The legend names **MISMATCH** and **UNEXPLAINED** too, so judge by the count build_table states.
+    total = re.search(r"^Home Assistant mismatches and unexplained server differences: (\d+)\.$", text, re.M)
+    return 0 if total and total.group(1) == "0" else 1
 
 
 if __name__ == "__main__":
