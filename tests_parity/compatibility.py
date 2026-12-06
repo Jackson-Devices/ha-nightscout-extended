@@ -302,7 +302,7 @@ def build_table(reports: list[dict], markers: dict[str, dict[str, bool]]) -> str
     for version in versions:
         release = RELEASES[version]
         lines.append(f"| {version} | {release.role} | `{release.image.split('@')[1]}` | "
-                     + (", ".join(sorted(runs[version])) if version in runs else "not run") + " | "
+                     + (", ".join(sorted(set(runs[version]))) if version in runs else "not run") + " | "
                      + (", ".join(sorted(commits[version])) if version in commits else "—") + " |")
     lines += ["", "## Code markers", "",
               "Whether each release's own code has the 15.0.9 change behind a documented difference.", "",
