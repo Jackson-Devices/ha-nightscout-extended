@@ -329,6 +329,41 @@ def seeded_collections(stock, documents: dict[str, list[dict]], alternate_entrie
 
 
 @contextmanager
+def parked_collections(stock, names: tuple[str, ...]) -> Iterator[None]:
+    """Move whole collections aside so a module sees only its own seed, then put them back unchanged.
+
+    Other modules leave documents behind (test_stock_parity's edge-case treatments include an Infinity
+    insulin amount, which makes IOB NaN for every later reader). Collections that did not exist are removed
+    again on the way out.
+    """
+    tag = uuid4().hex
+    parked = {}
+    for name in names:
+        require(re.fullmatch(r"[a-z]+", name), "invalid stock collection name")
+        parked[name] = f"parity_parked_{name}_{tag}"
+    moved = []
+    try:
+        with stopped_stock():
+            for name, backup in parked.items():
+                _mongo(stock, f'assert.eq(db.getCollectionInfos({{name: "{backup}"}}).length, 0);'
+                              f'if (db.getCollectionInfos({{name: "{name}"}}).length === 1) {{'
+                              f' assert.commandWorked(db.getCollection("{name}")'
+                              f'.renameCollection("{backup}", false)); }}')
+                moved.append(name)
+        yield
+    finally:
+        if moved:
+            with stopped_stock():
+                for name in moved:
+                    backup = parked[name]
+                    _mongo(stock, f'if (db.getCollectionInfos({{name: "{name}"}}).length === 1) {{'
+                                  f' assert(db.getCollection("{name}").drop()); }}'
+                                  f'if (db.getCollectionInfos({{name: "{backup}"}}).length === 1) {{'
+                                  f' assert.commandWorked(db.getCollection("{backup}")'
+                                  f'.renameCollection("{name}", false)); }}')
+
+
+@contextmanager
 def alternate_seed_rows(stock, collection: str, current: list[dict], alternate: list[dict]) -> Iterator[None]:
     """Temporarily replace only known fixture IDs and restore on failure."""
     replacement = _insert(collection, alternate) if alternate else ""
@@ -347,9 +382,12 @@ def synthetic_data(anchor: datetime) -> tuple[dict[str, list[dict]], list[dict]]
         return uuid4().hex[:24]
 
     def entry(when: datetime, value: int, direction: str) -> dict:
+        # As the v1 entries API stores an upload (lib/server/entries.js: 14.2.6 :102-106, 15.0.9 :125-130): sysTime
+        # and utcOffset added, dateString rewritten to sysTime. 14.2.6's data loader dates entries only by
+        # sysTime or created_at, so a seed without sysTime never reaches bgnow there (D-20).
         return {
-            "_id": oid(), "type": "sgv", "date": millis(when), "dateString": iso(when),
-            "sgv": value, "direction": direction, "device": "version-parity-cgm",
+            "_id": oid(), "type": "sgv", "date": millis(when), "dateString": iso(when), "sysTime": iso(when),
+            "utcOffset": 0, "sgv": value, "direction": direction, "device": "version-parity-cgm",
         }
 
     def treatment(when: datetime, event: str, notes: str, **values: object) -> dict:

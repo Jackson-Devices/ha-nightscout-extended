@@ -32,7 +32,11 @@ def _native(current: dict, legacy: dict) -> str:
     if version not in RELEASES:
         return f"**unknown stock version ({version!r}): no result can be trusted**"
     found = RELEASES[version]
-    return f"stock Nightscout {version}, {found.role} (`{found.image.split('@')[1][:19]}…`)"
+    text = f"stock Nightscout {version}, {found.role} (`{found.image.split('@')[1][:19]}…`)"
+    if found.role.startswith("trace"):
+        text += (". Results on this server are reported, not gated; compare them with the gate run and the "
+                 "documented differences in docs/parity/nightscout-versions.md")
+    return text
 
 
 def _short(nodeid: str) -> str:
