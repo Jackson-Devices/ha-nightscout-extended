@@ -85,6 +85,10 @@ MARKERS = {
 EXPLAINS = [
     (r"test_stock_parity\.py::test_card_change_text_grid_matches_nightscout$", "D-1"),
     (r"test_stock_parity\.py::test_card_shows_what_nightscout_shows$", "D-1"),
+    # Up to 14.2.4 the factor is 18 (constants.json MMOL_TO_MGDL): on a mmol site 40.5 mg/dL shows 2.3, not 2.2,
+    # and simplealarms compares 181 -> 10.1 with a 180 target top -> 10.0, so stock alarms high where 15.0.9 does not.
+    (r"test_stock_parity\.py::test_card_display_limits_match_nightscout$", "D-1"),
+    (r"test_simple_alarm\.py::test_strict_boundaries_units_eligibility_and_expiry$", "D-1"),
     (r"test_version_parity\.py::test_stock_get_responses_match_published_schema", "D-12"),
     (r"test_version_trace\.py::test_deleted_treatments_", "D-14"),
     (r"test_version_trace\.py::test_sgv_without_sys_time$", "D-20"),
