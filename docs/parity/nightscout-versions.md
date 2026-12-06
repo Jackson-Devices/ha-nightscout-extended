@@ -87,7 +87,7 @@ Cited files whose text differs but whose result is the same for every input, che
 
 ## Published-schema defects
 
-Every release's responses are checked against that release's own `lib/server/swagger.json` and `lib/api3/swagger.json` (`tests_parity/stock_contract.py`). These differences are defects of those documents, met with ordinary data, not behaviour differences between releases. They are catalogued in `tests_parity/schema_defects.py`. `test_stock_get_responses_match_published_schema` fails on any other difference, and on 15.0.9 it fails unless every one below is seen. Before this check existed a difference was only a warning, and the compatibility runs suppressed warnings.
+Every release's responses are checked against that release's own `lib/server/swagger.json` and `lib/api3/swagger.json` (`tests_parity/stock_contract.py`). These differences are defects of those documents, met with ordinary data, not behaviour differences between releases. They are catalogued in `tests_parity/schema_defects.py`. `test_stock_get_responses_match_published_schema` fails on any other difference, and on 15.0.9 it fails unless every one below is seen on the profiles that can show it. Before this check existed a difference was only a warning, and the compatibility runs suppressed warnings.
 
 | | Published schema says | Stock serves | Cause |
 | --- | --- | --- | --- |
@@ -97,6 +97,7 @@ Every release's responses are checked against that release's own `lib/server/swa
 | P-4 | `Treatment.carbs`, `Treatment.insulin`: `type: number` (v1 and v3) | `null` for a treatment without them; a stored non-number unchanged | v1 `POST` stores `Number(undefined)` for absent amounts (`lib/server/treatments.js:514-515`): a Note posted as `{"eventType":"Note"}` reads back with `"carbs": null, "insulin": null` (checked on 15.0.9) |
 | P-5 | v3 `DocumentBase` requires `app` and `date` | documents without `app` | anything written through API v1 (most uploaders) has no `app` |
 | P-6 | v3 `DocumentArray`: `type: object`, `oneOf` six array schemas | an array | the result is an array, and an array of one collection's documents can match more than one `oneOf` branch (an empty array matches all) |
+| P-7 | `Settings.alarmTimeagoWarnMins`, `alarmTimeagoUrgentMins`: `type: number` | the string `"20"` on a site that sets `ALARM_TIMEAGO_WARN_MINS=20` | `lib/settings.js` `valueMappers` maps `timeFormat`, the `bg*` thresholds and the alarm `*Mins` arrays, but neither of these, so an environment value stays a string (checked on 15.0.9 with the mgdl-custom profile). Only a site that sets the variable shows it |
 
 The served `/swagger.json` and the schema embedded in the v3 docs page (`/api3-docs`, `lib/server/app.js`) are also checked against the image's files (`test_stock_get_published_v1_schema_is_served_unchanged`, `..._v3_...`).
 

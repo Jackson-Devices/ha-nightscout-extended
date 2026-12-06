@@ -479,6 +479,8 @@ _DEFECT_SAMPLES = {
            "#/components/schemas/DocumentBase/required)",
     "P-6": "v3 /{collection} (HTTP 200): published response #/result (oneOf, schema "
            "#/components/schemas/DocumentArray/oneOf)",
+    "P-7": "v1 /status (HTTP 200): published response #/settings/alarmTimeagoWarnMins (type, schema "
+           "#/components/schemas/Settings/properties/alarmTimeagoWarnMins/type)",
 }
 
 
@@ -509,6 +511,9 @@ def test_schema_defect_matches_only_its_own_diagnostic(name):
     # a documented location with another keyword
     "v3 /{collection} (HTTP 200): published response #/result (enum, schema "
     "#/components/schemas/DocumentArray/enum)",
+    # the warn property under the urgent property's schema location
+    "v1 /status (HTTP 200): published response #/settings/alarmTimeagoWarnMins (type, schema "
+    "#/components/schemas/Settings/properties/alarmTimeagoUrgentMins/type)",
     # a documented diagnostic with trailing text
     _DEFECT_SAMPLES["P-1"] + " and more",
 ])

@@ -18,7 +18,7 @@ from custom_components.nightscout_extended.api import NightscoutClient
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
 from .compatibility import markers_in
-from .conftest import BASE_URL
+from .conftest import BASE_URL, STATE_DIR
 from .schema_defects import DEFECTS, classify
 from .versions import GATE
 from .stock_contract import StockContract
@@ -633,5 +633,6 @@ def test_stock_get_responses_match_published_schema(stock_wire, stock_reads):
     assert not unknown, ("stock responses differ from the release's published schema beyond the documented "
                          "defects:\n" + "\n".join(sorted(unknown)))
     if STOCK_VERSION == GATE:
-        unseen = sorted({defect.name for defect in DEFECTS} - set(known))
-        assert not unseen, f"documented defects not seen on the gate {GATE}: {unseen}"
+        profile = (STATE_DIR / "profile").read_text().strip()
+        unseen = sorted({d.name for d in DEFECTS if d.expected_on(profile)} - set(known))
+        assert not unseen, f"documented defects not seen on the gate {GATE} ({profile}): {unseen}"

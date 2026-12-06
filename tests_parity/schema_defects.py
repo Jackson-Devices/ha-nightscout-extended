@@ -21,10 +21,15 @@ class SchemaDefect:
     name: str
     pattern: re.Pattern[str]
     summary: str
+    # Site profiles (tests_parity/stock.sh) on which the gate must show it; None means every profile.
+    profiles: frozenset[str] | None = None
+
+    def expected_on(self, profile: str) -> bool:
+        return self.profiles is None or profile in self.profiles
 
 
-def _defect(name: str, pattern: str, summary: str) -> SchemaDefect:
-    return SchemaDefect(name, re.compile(pattern), summary)
+def _defect(name: str, pattern: str, summary: str, profiles: tuple[str, ...] | None = None) -> SchemaDefect:
+    return SchemaDefect(name, re.compile(pattern), summary, frozenset(profiles) if profiles else None)
 
 
 DEFECTS = (
@@ -52,6 +57,11 @@ DEFECTS = (
                    r"\((type|oneOf), schema #/components/schemas/DocumentArray/\1\)",
             "DocumentArray is typed object although result is an array, and is a oneOf of six array schemas that "
             "one result can match more than once"),
+    _defect("P-7", r"v1 /status \(HTTP 200\): published response #/settings/alarmTimeago(Warn|Urgent)Mins "
+                   r"\(type, schema #/components/schemas/Settings/properties/alarmTimeago\1Mins/type\)",
+            "Settings.alarmTimeagoWarnMins and alarmTimeagoUrgentMins are typed number; lib/settings.js maps "
+            "neither (valueMappers), so a site setting ALARM_TIMEAGO_WARN_MINS=20 is served the string '20'",
+            profiles=("mgdl-custom",)),
 )
 
 
