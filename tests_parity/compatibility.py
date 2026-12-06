@@ -81,11 +81,23 @@ MARKERS = {
     "D-23": Marker("lib/api3/shared/writePurifier.js", None, "v3 writes are sanitized (writePurifier.js)"),
     "D-26": Marker("lib/server/query.js", None, "v1 queries by _id work (no ObjectID() call without new on driver 4+)",
                    check=_v1_id_queries_work),
+    "D-27": Marker("lib/api3/shared/operationTools.js", r"function sendJSON \(\{ res, result, status, fields \}\)",
+                   "API v3 answers in a {status, result} envelope, over plain HTTP, without a Date header "
+                   "(api3/shared/operationTools.js sendJSON; 14.1.0's 3.0.0-alpha has none of these)"),
     "D-24": Marker("lib/server/food.js", r"docs\.map", "v1 food sets created_at on every document (food.js:49-51)"),
 }
 
 # Which documented difference can explain a failing test (pytest node id relative to tests_parity, regex).
 EXPLAINS = [
+    # First, so a 14.1.0 failure names its cause rather than a later v3 change it also lacks.
+    # D-27: 14.1.0's API v3 is 3.0.0-alpha (no envelope, TLS and Date header required); every v3 exchange fails,
+    # including the independent v3 reads that test_version_parity.py's stock_wire fixture compares against.
+    (r"test_v3_api\.py::", "D-27"),
+    (r"test_version_devices\.py::test_sgv_uploaded_through_v3_is_the_current_reading$", "D-27"),
+    (r"test_version_parity\.py::test_(stock_original_time_distinguishes_stale_from_missing|"
+     r"same_seed_and_read_scope_agree_on_stock_measurements|implemented_legacy_integration_matches_independent_"
+     r"stock_reads|candidate_legacy_and_v3_match_same_stock_seed|basal_under_missing_seeded_profile_follows_stock)",
+     "D-27"),
     (r"test_stock_parity\.py::test_card_change_text_grid_matches_nightscout$", "D-1"),
     (r"test_stock_parity\.py::test_card_shows_what_nightscout_shows$", "D-1"),
     # Up to 14.2.4 the factor is 18 (constants.json MMOL_TO_MGDL): on a mmol site 40.5 mg/dL shows 2.3, not 2.2,
