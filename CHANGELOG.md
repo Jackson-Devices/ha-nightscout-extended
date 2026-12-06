@@ -21,6 +21,11 @@ Add a section here before tagging a release.
 - **Glucose card IOB and COB** are Nightscout's pills: IOB floored to 0.01 U as 15.0.9 does (`0.00`, never
   `-0.00`), COB in tenths of a gram (`12.5 g`, not `13 g`). The COB sensor suggests one decimal place.
 
+### Tested
+- **Every official Nightscout release from 14.1.0 to 15.0.9** (18 releases, mg/dL default, mg/dL custom and mmol/L
+  custom sites): Home Assistant shows what that release serves in every area
+  ([docs/parity/compatibility.md](docs/parity/compatibility.md)). 12.x and 13.x have no official images.
+
 ## [0.3.3] - 2026-11-22
 
 ### Added

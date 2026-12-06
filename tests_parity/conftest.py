@@ -32,7 +32,8 @@ PORT = 1337 + SLOT
 BASE_URL = f"http://127.0.0.1:{PORT}"
 NS_CONTAINER = f"parity-ns{_SUFFIX}"
 MONGO_CONTAINER = f"parity-mongo{_SUFFIX}"
-STATE_DIR = Path(os.environ.get("PARITY_STATE_DIR") or Path(os.environ.get("RUNNER_TEMP", "/tmp")) / f"ns-parity{_SUFFIX}")
+STATE_DIR = Path(os.environ.get("PARITY_STATE_DIR")
+                 or Path(os.environ.get("RUNNER_TEMP", "/tmp")) / f"ns-parity{_SUFFIX}")
 
 
 @pytest.fixture(autouse=True)

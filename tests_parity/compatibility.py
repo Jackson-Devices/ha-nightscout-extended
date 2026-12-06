@@ -203,11 +203,13 @@ def build_table(reports: list[dict], markers: dict[str, dict[str, bool]]) -> str
         raise SystemExit(f"markers for the gate {GATE} are missing or incomplete")
     # outcome per version and test, over every profile run: a failure anywhere is a failure.
     runs: dict[str, list[str]] = defaultdict(list)
+    commits: dict[str, set[str]] = defaultdict(set)
     outcome: dict[str, dict[str, str]] = defaultdict(dict)
     messages: dict[tuple[str, str], str] = {}
     for report in reports:
         version = report["nightscout"]
         runs[version].append(report["profile"])
+        commits[version].add(report.get("product_sha", "")[:7] or "unknown")
         for test, result in report["tests"].items():
             # failed in any profile > passed in any profile > skipped everywhere
             observed = "failed" if result["outcome"] in ("failed", "error") else result["outcome"]
@@ -239,7 +241,9 @@ def build_table(reports: list[dict], markers: dict[str, dict[str, bool]]) -> str
         "**UNEXPLAINED** one that is",
         "not documented. Official images start at 14.1.0; there are no 12.x or 13.x images on Docker Hub, so "
         "those releases are",
-        "not covered.",
+        "not covered. **n/a** means every test in the area was skipped on that release (the reason is listed per "
+        "release below),",
+        "and **—** that no test in the area was run.",
         "",
         "| Area | " + " | ".join(versions) + " |",
         "| --- |" + " --- |" * len(versions),
@@ -267,12 +271,24 @@ def build_table(reports: list[dict], markers: dict[str, dict[str, bool]]) -> str
                 label = why if why else ("**UNEXPLAINED**" if server_only else "**MISMATCH**")
                 details[version].append(f"- `{test}`: " + label
                                         + (f" — {messages[(version, test)]}" if messages.get((version, test)) else ""))
+            by_reason: dict[str, list[str]] = defaultdict(list)
             for test in skipped:
-                details[version].append(f"- `{test}`: skipped — {messages.get((version, test), '')}")
+                by_reason[messages.get((version, test), "")].append(test)
+            for reason, tests_skipped in by_reason.items():
+                if len(tests_skipped) > 3:  # one line per reason, not per test
+                    module = sorted({t.split("::")[0] for t in tests_skipped})
+                    details[version].append(
+                        f"- {len(tests_skipped)} tests in `{', '.join(module)}`: skipped — {reason}")
+                else:
+                    details[version] += [f"- `{test}`: skipped — {reason}" for test in tests_skipped]
             if unexplained and not server_only:
                 cell = f"**MISMATCH ({len(unexplained)})**"
             elif unexplained:
                 cell = f"**UNEXPLAINED ({len(unexplained)})**"
+            elif not failed and skipped and len(skipped) == len(tests):
+                cell = f"n/a ({len(skipped)})"
+                cells.append(cell)
+                continue
             elif failed:
                 cell = "differs: " + ", ".join(sorted({w for w in explained.values() if w}, key=_d_key))
             else:
@@ -281,11 +297,13 @@ def build_table(reports: list[dict], markers: dict[str, dict[str, bool]]) -> str
                 cell += f" ({len(skipped)} n/a)"
             cells.append(cell)
         lines.append(f"| {area} | " + " | ".join(cells) + " |")
-    lines += ["", "## Runs", "", "| Release | Role | Image digest | Profiles run |", "| --- | --- | --- | --- |"]
+    lines += ["", "## Runs", "", "| Release | Role | Image digest | Profiles run | Commit |",
+              "| --- | --- | --- | --- | --- |"]
     for version in versions:
         release = RELEASES[version]
         lines.append(f"| {version} | {release.role} | `{release.image.split('@')[1]}` | "
-                     + (", ".join(sorted(runs[version])) if version in runs else "not run") + " |")
+                     + (", ".join(sorted(runs[version])) if version in runs else "not run") + " | "
+                     + (", ".join(sorted(commits[version])) if version in commits else "—") + " |")
     lines += ["", "## Code markers", "",
               "Whether each release's own code has the 15.0.9 change behind a documented difference.", "",
               "| Difference | 15.0.9 change | " + " | ".join(versions) + " |",
