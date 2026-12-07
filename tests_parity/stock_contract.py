@@ -51,7 +51,8 @@ _COLLECTIONS = {
     "settings": "Settings",
     "treatments": "Treatment",
 }
-_PROPERTIES = frozenset(("bgnow", "delta", "direction", "iob", "cob", "ar2", "basal"))
+_PROPERTIES = frozenset(("bgnow", "delta", "direction", "iob", "cob", "ar2", "basal",
+                         "cage", "sage", "iage", "bage", "upbat", "pump", "openaps", "loop"))
 _V2_AUTH_REQUEST = "/api/v2/authorization/request/<subject>"
 _V2_AUTH_PERMISSION = "/api/v2/authorization/debug/check/<permission>"
 _JSON = "application/json"

@@ -44,6 +44,8 @@ ROUTES = {
     "/api/v1/devicestatus": "v1.devicestatus",
     "/api/v2/properties/bgnow": "v2.bgnow",
     "/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal": "v2.properties",
+    "/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal,cage,sage,iage,bage,upbat,pump,openaps,loop":
+        "v2.properties",
     "/api/v3/version": "v3.version",
     "/api/v3/entries": "v3.entries",
     "/api/v3/treatments": "v3.treatments",

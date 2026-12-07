@@ -160,6 +160,47 @@ test("current value stays numeric across Nightscout display limits in both units
   }
 });
 
+test("limit_text shows Nightscout's LOW and HIGH at the meter limits in both units", () => {
+  // Expected text from stock lib/client/index.js updateCurrentSGV: value < 40 is LOW, value > 400 is HIGH.
+  const cases = [
+    { native: 39, mgdl: "39", mmol: "2.2", text: "LOW" },
+    { native: 39.9, mgdl: "39.9", mmol: "2.2", text: "LOW" },
+    { native: 40, mgdl: "40", mmol: "2.2", text: null },
+    { native: 400, mgdl: "400", mmol: "22.2", text: null },
+    { native: 400.1, mgdl: "400.1", mmol: "22.2", text: "HIGH" },
+    { native: 401, mgdl: "401", mmol: "22.3", text: "HIGH" },
+  ];
+  for (const { native, mgdl, mmol, text } of cases) {
+    const mg = renderCard({ glucose: glucose(mgdl, "mg/dL", native), config: { limit_text: true } });
+    const m = renderCard({ glucose: glucose(mmol, "mmol/L", native), config: { limit_text: true } });
+    assert.equal(mg.value.textContent, text ?? mgdl, `mg/dL at ${native}`);
+    assert.equal(m.value.textContent, text ?? mmol, `mmol/L at ${native}`);
+    if (text) {
+      assert.ok(mg.wrap.attributes["aria-label"].startsWith(`Glucose ${text},`));
+      assert.ok(m.wrap.attributes["aria-label"].startsWith(`Glucose ${text},`));
+    }
+  }
+});
+
+test("limit_text leaves CGM error codes as the page shows them", () => {
+  const plain = renderCard({ glucose: glucose("unknown", "mg/dL", undefined), config: { limit_text: false } });
+  for (const code of [5, 10]) {
+    const state = glucose("unknown", "mg/dL", undefined);
+    state.attributes.cgm_error_code = code;
+    const on = renderCard({ glucose: state, config: { limit_text: true } });
+    const off = renderCard({ glucose: state, config: { limit_text: false } });
+    assert.equal(on.value.textContent, off.value.textContent, `code ${code}`);
+  }
+  assert.equal(plain.value.textContent, "---");
+});
+
+test("limit_text must be true or false", () => {
+  for (const value of ["true", 1, null, "LOW"]) {
+    assert.throws(() => setupCard({ limit_text: value }), /limit_text must be true or false/);
+  }
+  assert.equal(setupCard({})._config.limit_text, false);
+});
+
 test("native mmol/L display rounds using Nightscout, including change and forecast", () => {
   // 181.058 mg/dL falls between the Nightscout and HA 10.05 mmol/L boundaries.
   const el = renderCard({

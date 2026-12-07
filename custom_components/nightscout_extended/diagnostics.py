@@ -30,7 +30,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Nightsc
             "enabled_plugins": (status.get("settings") or {}).get("enable"),
         },
         "values_present": (
-            {k: (len(v) if isinstance(v, list) else v is not None) for k, v in asdict(coordinator.data).items()}
+            {k: (len(v) if isinstance(v, list) else sorted(v) if isinstance(v, dict) else v is not None)
+             for k, v in asdict(coordinator.data).items()}
             if coordinator.data else None
         ),
     }

@@ -54,6 +54,9 @@ def evaluate_simple_alarm(
     return alarm, source_time.astimezone(UTC) + _FRESHNESS
 
 
+# Every alarm evaluate_page_alarm names: the glucose alarm sensor's states.
+PAGE_ALARMS = ("urgent_high", "high", "warning", "urgent", "low", "urgent_low", "none")
+
 _URGENT, _WARN = 2, 1  # lib/constants.json LEVEL_URGENT, LEVEL_WARN
 _SIMPLE_REQUESTS = {"urgent_high": (_URGENT, "high"), "high": (_WARN, "high"),
                     "low": (_WARN, "low"), "urgent_low": (_URGENT, "low")}

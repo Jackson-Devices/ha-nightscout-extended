@@ -8,8 +8,10 @@ Every reading either side of each threshold the server serves is then written to
   page's own alarm classes and the alarm events its server sent);
 * Home Assistant refreshes from the same server, and the card renders those states in the same browser.
 
-The card's text, the colour behind it and its text colour must equal the page's, and the card's alarm badge must
-show the alarm the page raises. Expected values come only from the stock page and server: nothing here knows a
+The card's text, the colour behind it and its text colour must equal the page's, and the card's alarm badge and the
+glucose alarm entity must show the alarm the page raises. The card is rendered twice: by default (numeric at the
+meter limits, owner decision E-1d) and with `limit_text`, whose text must equal the page's for every reading.
+Expected values come only from the stock page and server: nothing here knows a
 threshold, a colour or an alarm rule. Thresholds are given to the server as a site owner would configure them,
 including values it adjusts itself (a target bottom at or above the target top) and, on mmol sites, values it
 converts; the comparison uses what it serves.
@@ -21,16 +23,9 @@ first so no alarm carries over from it (the page's alarm state persists until it
 
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime, timedelta, timezone
-import hashlib
+from datetime import datetime, timezone
 import json
-import os
-from pathlib import Path
-import subprocess
-import time
-from urllib.parse import urlencode
-import urllib.request
+import math
 
 import pytest
 from homeassistant.const import CONF_API_KEY, CONF_URL
@@ -40,9 +35,9 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
 from .conftest import HERE, ROOT, SLOT, STATE_DIR, approved_exceptions, node, note_exception, report
+from .stock_site import Browser, SecondSite, second_site
 
 CARD = ROOT / "custom_components" / "nightscout_extended" / "www" / "nightscout-glucose-card.js"
-STOCK = HERE / "stock.sh"
 DEVICE = "rendered-page-sweep"
 # The sweep server runs beside the suite's own server, five slots up (stock.sh PARITY_SLOT).
 SWEEP_SLOT = SLOT + 5
@@ -72,6 +67,10 @@ SWEEPS = {
 CARD_ALARMS = {"Urgent low alarm": ("urgent", "LOW"), "Low alarm": ("warning", "LOW"),
                "High alarm": ("warning", "HIGH"), "Urgent high alarm": ("urgent", "HIGH"),
                "Urgent alarm: check BG": ("urgent", None), "Alarm: check BG": ("warning", None)}
+# The glucose alarm entity's states, by the page's alarm (level, side); "none" where the page raises none.
+ENTITY_ALARMS = {("urgent", "LOW"): "urgent_low", ("warning", "LOW"): "low", ("warning", "HIGH"): "high",
+                 ("urgent", "HIGH"): "urgent_high", ("urgent", None): "urgent", ("warning", None): "warning",
+                 None: "none"}
 
 
 def _profile() -> str:
@@ -89,125 +88,11 @@ def _sweep_ids():
         return []
 
 
-class SweepSite:
-    """The sweep's own stock server: its URL, secret and the settings it serves."""
-
-    def __init__(self, configured: str, state_dir: Path) -> None:
-        self.configured = configured
-        self.secret = (state_dir / "secret").read_text()
-        container = f"parity-ns-{SWEEP_SLOT}"
-        enclave = subprocess.run(["docker", "exec", container, "test", "-f", "/opt/app/lib/server/enclave.js"],
-                                 capture_output=True, timeout=60, check=False).returncode == 0
-        # As Stock.setup_headers: SHA-512 where lib/server/enclave.js accepts it, SHA-1 before (14.1.0).
-        digest = hashlib.sha512 if enclave else hashlib.sha1
-        self.headers = {"api-secret": digest(self.secret.encode()).hexdigest()}
-
-    def request(self, method: str, path: str, body=None):
-        data = None if body is None else json.dumps(body).encode()
-        headers = {"Accept": "application/json", **({"Content-Type": "application/json"} if data else {}),
-                   **(self.headers if method != "GET" else {})}
-        request = urllib.request.Request(SWEEP_URL + path, data=data, method=method, headers=headers)
-        with urllib.request.urlopen(request, timeout=20) as response:
-            raw = response.read()
-        return json.loads(raw) if raw and method == "GET" else None
-
-    def write_reading(self, mgdl: float, now: datetime) -> None:
-        """The reading at `now` with the same value 5 and 10 minutes before it (flat AR2, one 5-minute value)."""
-        rows = []
-        for minutes in (10, 5, 0):
-            at = now - timedelta(minutes=minutes)
-            rows.append({"type": "sgv", "sgv": mgdl, "date": int(at.timestamp() * 1000),
-                         "dateString": at.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-                         "direction": "Flat", "device": DEVICE})
-        self.request("POST", "/api/v1/entries", rows)
-
-    def write_profile(self) -> None:
-        """The page opens only on a site with a profile active over its whole chart (lib/client/renderer.js sends it
-        to /profile otherwise)."""
-        at = datetime.now(timezone.utc) - timedelta(days=7)
-        stamp = at.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-        units = "mmol" if self.configured.startswith("site:mmol") else "mg/dl"
-        self.request("POST", "/api/v1/profile", {
-            "defaultProfile": "Sweep", "startDate": stamp, "created_at": stamp, "units": units,
-            "store": {"Sweep": {"dia": 3, "carbs_hr": 20, "units": units, "timezone": "Etc/UTC", **{
-                key: [{"time": "00:00", "value": value, "timeAsSeconds": 0}]
-                for key, value in {"basal": 0.85, "sens": 48, "carbratio": 10,
-                                   "target_low": 90, "target_high": 110}.items()}}},
-        })
-
-    def prepare(self) -> None:
-        """A profile and a first reading (between the served targets), loaded into the server's own data.
-
-        The page opens only on a site whose profile covers its chart, which it draws from data: until then it sends
-        the browser to the profile editor (lib/client/renderer.js). The server loads writes into the data it sends
-        pages a moment later (lib/server/bootevent.js data-received), so wait for both in that data."""
-        self.write_profile()
-        thresholds = self.request("GET", "/api/v1/status.json")["settings"]["thresholds"]
-        first = round((thresholds["bgTargetBottom"] + thresholds["bgTargetTop"]) / 2)
-        self.write_reading(first, datetime.now(timezone.utc))
-        deadline = time.monotonic() + 60
-        while True:
-            data = self.request("GET", "/api/v2/ddata/at/")
-            if data.get("profiles") and any(row.get("mgdl") == first for row in data.get("sgvs") or []):
-                return
-            if time.monotonic() > deadline:
-                raise RuntimeError("the sweep server did not load its profile and first reading")
-            time.sleep(0.5)
-
-    async def delete_readings(self) -> None:
-        """Delete the sweep's readings and wait until the server's own data no longer holds them."""
-        self.request("DELETE", "/api/v1/entries/?" + urlencode({"find[device]": DEVICE}))
-        deadline = time.monotonic() + 60
-        while any(row.get("device") == DEVICE for row in self.request("GET", "/api/v2/ddata/at/").get("sgvs") or []):
-            if time.monotonic() > deadline:
-                raise RuntimeError("the sweep server kept deleted readings in its data")
-            await asyncio.sleep(0.2)
-
-
 @pytest.fixture(params=_sweep_ids() or [pytest.param(None, marks=pytest.mark.skip(
     reason="the threshold sweep runs on the suite's site profiles"))])
 def sweep(request, tmp_path):
-    configured = request.param
-    state_dir = tmp_path / "sweep-state"
-    environment = {**os.environ, "PARITY_SLOT": str(SWEEP_SLOT), "PARITY_STATE_DIR": str(state_dir)}
-    started = subprocess.run([str(STOCK), "start", configured, _version()], env=environment,
-                             capture_output=True, text=True, timeout=300, check=False)
-    try:
-        if started.returncode != 0:
-            raise RuntimeError(f"sweep server did not start: {started.stderr.strip()}")
-        site = SweepSite(configured, state_dir)
-        site.prepare()
+    with second_site(request.param, _version(), tmp_path / "sweep-state", SWEEP_SLOT, DEVICE) as site:
         yield site
-    finally:
-        subprocess.run([str(STOCK), "stop"], env=environment, capture_output=True, timeout=120, check=False)
-
-
-class Browser:
-    """tests_parity/js/stock_page.mjs: the stock page (alarms on, alarms off) and the card, in Chromium."""
-
-    def __init__(self) -> None:
-        self.process = subprocess.Popen(["node", str(HERE / "js" / "stock_page.mjs")], stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, text=True)
-
-    def __call__(self, op: str, **arguments):
-        self.process.stdin.write(json.dumps({"op": op, **arguments}) + "\n")
-        self.process.stdin.flush()
-        line = self.process.stdout.readline()
-        if not line:
-            raise RuntimeError(f"stock_page.mjs exited during {op}")
-        reply = json.loads(line)
-        if "error" in reply:
-            raise RuntimeError(f"stock_page.mjs {op}: {reply['error']}")
-        return reply
-
-    def close(self) -> None:
-        try:
-            if self.process.poll() is None:
-                self("close")
-        finally:
-            self.process.stdin.close()
-            self.process.wait(timeout=60)
-            self.process.stdout.close()
 
 
 def _daytime_zone(now: datetime) -> str:
@@ -249,7 +134,7 @@ def _page_alarm(observed: dict):
 
 
 async def test_card_matches_the_rendered_stock_page_across_thresholds(
-    hass: HomeAssistant, sweep: SweepSite, native_lib,
+    hass: HomeAssistant, sweep: SecondSite, native_lib,
 ):
     status = sweep.request("GET", "/api/v1/status.json")
     settings = status["settings"]
@@ -299,6 +184,10 @@ async def test_card_matches_the_rendered_stock_page_across_thresholds(
             card = browser("card", states={"sensor.parity_glucose": glucose.as_dict(),
                                            "sensor.parity_last_reading": last.as_dict()})
             assert card["hour"] not in range(0, 7) and card["hour"] < 21, "card rendered in night mode"
+            # With limit_text the card prints the page's own LOW / HIGH: its text must be the page's, always.
+            limits = browser("card", states={"sensor.parity_glucose": glucose.as_dict(),
+                                             "sensor.parity_last_reading": last.as_dict()},
+                             config={"limit_text": True})
 
             shown = page["paint"]
             if 39 < mgdl < 40 and card["text"] == numeric[mgdl] and shown["text"] == "LOW":
@@ -318,9 +207,23 @@ async def test_card_matches_the_rendered_stock_page_across_thresholds(
             elif card["text"] != shown["text"]:
                 mismatches.append({"mgdl": mgdl, "what": "text", "page": shown["text"], "card": card["text"]})
 
-            if card["paint"] != shown["paint"]:
-                mismatches.append({"mgdl": mgdl, "what": "colours", "page": shown["paint"], "card": card["paint"],
-                                   "page_classes": shown["classes"]})
+            if limits["text"] != shown["text"]:
+                mismatches.append({"mgdl": mgdl, "what": "limit_text text", "page": shown["text"],
+                                   "card": limits["text"]})
+            # The glucose sensor's own state is a number in every case (in the site's unit), for graphs and statistics.
+            try:
+                numeric_state = math.isfinite(float(glucose.state))
+            except ValueError:
+                numeric_state = False
+            if not numeric_state:
+                mismatches.append({"mgdl": mgdl, "what": "glucose state", "state": glucose.state})
+
+            for mode, rendered in (("default", card), ("limit_text", limits)):
+                if rendered["paint"] != shown["paint"]:
+                    mismatches.append({"mgdl": mgdl, "what": f"{mode} colours", "page": shown["paint"],
+                                       "card": rendered["paint"], "page_classes": shown["classes"]})
+                if rendered["alarm"] != card["alarm"]:
+                    mismatches.append({"mgdl": mgdl, "what": f"{mode} alarm", "card": rendered["alarm"]})
             seen["paint"].add(json.dumps(shown["paint"], sort_keys=True))
 
             page_alarm = _page_alarm(page["alarms"])
@@ -330,6 +233,10 @@ async def test_card_matches_the_rendered_stock_page_across_thresholds(
             elif page_alarm != card_alarm:
                 mismatches.append({"mgdl": mgdl, "what": "alarm", "page": page_alarm, "card": card["alarm"],
                                    "page_events": page["alarms"]["alarms"]})
+            entity = hass.states.get("sensor.parity_glucose_alarm")
+            if entity is None or entity.state != ENTITY_ALARMS.get(page_alarm):
+                mismatches.append({"mgdl": mgdl, "what": "glucose alarm entity", "page": page_alarm,
+                                   "entity": entity and entity.state})
             seen["alarms"].add(page_alarm)
     finally:
         browser.close()

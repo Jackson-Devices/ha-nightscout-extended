@@ -27,6 +27,42 @@
       },
       "last_insulin": {
         "default": "mdi:needle"
+      },
+      "glucose_alarm": {
+        "default": "mdi:bell-outline",
+        "state": {
+          "urgent_high": "mdi:bell-alert",
+          "high": "mdi:bell-ring",
+          "warning": "mdi:bell-ring",
+          "urgent": "mdi:bell-alert",
+          "low": "mdi:bell-ring",
+          "urgent_low": "mdi:bell-alert",
+          "none": "mdi:bell-outline"
+        }
+      },
+      "cannula_age": {
+        "default": "mdi:needle"
+      },
+      "sensor_age": {
+        "default": "mdi:access-point"
+      },
+      "insulin_age": {
+        "default": "mdi:water"
+      },
+      "pump_battery_age": {
+        "default": "mdi:battery-clock"
+      },
+      "pump_reservoir": {
+        "default": "mdi:cup-water"
+      },
+      "pump_status": {
+        "default": "mdi:medical-bag"
+      },
+      "openaps_status": {
+        "default": "mdi:sync"
+      },
+      "loop_status": {
+        "default": "mdi:sync"
       }
     },
     "calendar": {

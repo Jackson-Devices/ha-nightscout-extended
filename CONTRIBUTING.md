@@ -47,10 +47,14 @@ Owner decisions on the card so far: **E-1d**, the card shows the number at 39 an
 Nightscout's display prints its fixed `LOW`/`HIGH` text, with alarm state in a separate badge computed by
 Nightscout's `simplealarms` rule from the site's alarm levels. **E-1b/E-1c/E-1e** are opt-in only (colour modes
 other than `site`, and HA threshold overrides), so every default-configuration check stays strict.
-*Pending owner confirmation (2026-12-07):* the badge now shows the alarm the site's own page raises, simplealarms
-and AR2 together, as the rendered-page sweep (`tests_parity/test_rendered_page.py`) compares it. A stock site that
-sets no threshold and no `ALARM_TYPES` runs AR2 alone, so a simplealarms-only badge was wrong there in both
-directions. The E-1d record above is unchanged until the owner decides.
+*Owner said in the working session (2026-12-07), not yet recorded with an owner link:* keep the badge showing the
+alarm the site's own page raises, simplealarms and AR2 together, as the rendered-page sweep
+(`tests_parity/test_rendered_page.py`) compares it (a stock site that sets no threshold and no `ALARM_TYPES` runs
+AR2 alone, so a simplealarms-only badge was wrong there in both directions); keep the glucose sensor numeric; add
+the opt-in card option `limit_text`, which prints the page's own `LOW`/`HIGH` and must equal the page for every
+reading, and a separate glucose alarm entity. Still open for an owner-linked record: whether E-1d's numeric default
+also covers readings between 39 and 40 mg/dL, where the page prints `LOW` (the sweep reports it as
+`needs_owner_approval`). The E-1d record above and `tests_parity/exceptions.json` are unchanged until then.
 [Stock display](https://github.com/nightscout/cgm-remote-monitor/blob/9cd304f78a5c12401c9711cbd56d2a12eaca0632/lib/client/index.js#L518) ·
 [Stock alarms](https://github.com/nightscout/cgm-remote-monitor/blob/9cd304f78a5c12401c9711cbd56d2a12eaca0632/lib/plugins/simplealarms.js#L39)
 

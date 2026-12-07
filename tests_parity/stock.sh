@@ -84,6 +84,23 @@ start() {
       local types="$alarms"; [[ "$alarms" == both ]] && types="simple predict"
       site=(-e "DISPLAY_UNITS=$units" -e "BG_HIGH=$high" -e "BG_TARGET_TOP=$top" -e "BG_TARGET_BOTTOM=$bottom"
             -e "BG_LOW=$low" -e "THEME=$theme" -e "ALARM_TYPES=$types" -e "ENABLE=careportal iob cob basal") ;;
+    devices:default|devices:tuned)
+      # The device plugins' own site (tests_parity/test_device_plugins.py): ages, uploader battery, pump and
+      # closed loop enabled, with each plugin's stock defaults, or with every limit and display option changed.
+      # The page draws a plugin's pill only if SHOW_PLUGINS names it (lib/settings.js: its default, dbsize, is not
+      # empty, so enabled plugins are not added to it).
+      site=(-e DISPLAY_UNITS=mg/dl -e "ENABLE=careportal iob cob basal cage sage iage bage upbat pump openaps loop"
+            -e "SHOW_PLUGINS=iob cob basal cage sage iage bage upbat pump openaps loop")
+      if [[ "$profile" == devices:tuned ]]; then
+        site+=(-e CAGE_DISPLAY=days -e CAGE_INFO=20 -e CAGE_WARN=30 -e CAGE_URGENT=40
+               -e SAGE_INFO=50 -e SAGE_WARN=60 -e SAGE_URGENT=70 -e IAGE_INFO=10 -e IAGE_WARN=20 -e IAGE_URGENT=30
+               -e BAGE_DISPLAY=hours -e BAGE_INFO=100 -e BAGE_WARN=200 -e BAGE_URGENT=300
+               -e "PUMP_FIELDS=reservoir battery status clock" -e PUMP_WARN_RES=50 -e PUMP_URGENT_RES=20
+               -e PUMP_WARN_BATT_P=60 -e PUMP_URGENT_BATT_P=40 -e PUMP_WARN_BATT_V=1.5 -e PUMP_URGENT_BATT_V=1.4
+               -e PUMP_WARN_CLOCK=10 -e PUMP_URGENT_CLOCK=20 -e PUMP_WARN_ON_SUSPEND=true
+               -e UPBAT_WARN=50 -e UPBAT_URGENT=30 -e "OPENAPS_FIELDS=status-symbol status-label iob"
+               -e OPENAPS_WARN=10 -e OPENAPS_URGENT=20 -e LOOP_WARN=10 -e LOOP_URGENT=20)
+      fi ;;
     *)
       echo "unknown profile: $profile" >&2; exit 2 ;;
   esac

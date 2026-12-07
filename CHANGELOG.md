@@ -11,6 +11,14 @@ Add a section here before tagging a release.
   or an unreadable version, Home Assistant raises a repair notice saying so and the glucose sensor's
   `site_release_tested` is `false` (`site_release` is the version reported). The notice clears itself once the site
   reports a tested release. Before, such a site silently got the nearest release's rules.
+- **Glucose alarm sensor.** The alarm your Nightscout page raises (`site_alarm`) as an entity of its own:
+  `urgent_high`, `high`, `low`, `urgent_low`, `urgent`, `warning` or `none`, with `until`. The glucose sensor
+  stays numeric, so graphs and long-term statistics are unaffected.
+- **Card option `limit_text`.** Shows Nightscout's `LOW` and `HIGH` at the meter limits, as its page does (below
+  40 and above 400 mg/dL). Off by default: the card shows the number there.
+- **Device sensors** for the cannula, sensor, insulin and pump battery ages, the uploader battery, the pump
+  (reservoir, battery, status) and the OpenAPS and Loop status. Each exists only where the site enables the plugin,
+  and carries the value, pill text and level the connected release computes.
 
 ### Fixed
 - **Alarm badge shows the alarm your Nightscout page raises.** Before, the badge applied Nightscout's threshold
@@ -40,6 +48,16 @@ Add a section here before tagging a release.
   `-0.00`), COB in tenths of a gram (`12.5 g`, not `13 g`). The COB sensor suggests one decimal place.
 
 ### Tested
+- **Device plugins against stock** (`tests_parity/test_device_plugins.py`): a stock server with the device plugins
+  enabled, at their defaults and with every limit and display option changed. In four scenarios (nothing recorded;
+  ages, pump, uploader and both loops; a restarted sensor, empty reservoir, volts, a suspended pump and failed
+  loops; a patch pump, charging uploader and a loop recommendation) every device entity must equal what the server
+  serves, and its text and level the pill the stock page draws. IOB (with its source: a rig's or Loop's own, else
+  the treatments'), COB and basal must equal what the server serves, and the card's IOB and COB the page's own
+  pills. Passes on 14.1.0, 14.2.6 and 15.0.9.
+- **`limit_text` and the glucose alarm sensor on the rendered page**: the threshold sweep renders the card with
+  `limit_text` too, whose text must equal the page's for every reading, and the alarm entity must equal the
+  page's alarm.
 - **Every official Nightscout release from 14.1.0 to 15.0.9** (18 releases, mg/dL default, mg/dL custom and mmol/L
   custom sites): Home Assistant shows what that release serves in every area
   ([docs/parity/compatibility.md](docs/parity/compatibility.md)). 12.x and 13.x have no official images.

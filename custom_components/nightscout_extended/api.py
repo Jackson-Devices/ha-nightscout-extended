@@ -14,7 +14,12 @@ import aiohttp
 
 MMOL_PER_MGDL = 1 / 18.0182
 
-PROPERTIES = "bgnow,delta,direction,iob,cob,ar2,basal"
+# Device plugins: their entities exist only where the site's enable list names the plugin (sensor.py).
+DEVICE_PLUGINS = ("cage", "sage", "iage", "bage", "upbat", "pump", "openaps", "loop")
+PROPERTIES = ",".join(("bgnow", "delta", "direction", "iob", "cob", "ar2", "basal", *DEVICE_PLUGINS))
+
+# lib/levels.js level2Display, lower-cased: the levels plugins serve (lib/constants.json).
+LEVELS = {2: "urgent", 1: "warning", 0: "info", -1: "low", -2: "lowest", -3: "none"}
 
 
 class NightscoutAuthError(Exception):
@@ -23,6 +28,14 @@ class NightscoutAuthError(Exception):
 
 class NightscoutConnectionError(Exception):
     """Nightscout could not be reached or answered with something unexpected."""
+
+
+@dataclass(frozen=True)
+class Pill:
+    """One device value as the server's plugin computed it: the entity state and its attributes."""
+
+    value: Any
+    attrs: dict[str, Any]
 
 
 @dataclass
@@ -86,6 +99,8 @@ class NightscoutData:
     delta_display: str | None = None
     delta_recent_mean: float | None = None
     delta_previous_mean: float | None = None
+    # Device plugins' values by entity key (parse_device_pills); a key is absent where the server served nothing.
+    pills: dict[str, Pill] = field(default_factory=dict)
 
     def last_treatment(self, attr: str, now: datetime) -> Treatment | None:
         """The most recent treatment at or before `now` with a non-zero `attr` (carbs or insulin)."""
@@ -212,7 +227,129 @@ def parse_properties(
         if when is not None and mgdl is not None:
             data.forecast.append(ForecastPoint(when, mgdl))
     data.forecast.sort(key=lambda p: p.time)
+    data.pills = parse_device_pills(props)
     return data
+
+
+def _number(value: Any) -> float | int | None:
+    """A served JSON number, unchanged; anything else (strings, booleans, NaN) is no number."""
+    if type(value) in (int, float) and value == value and value not in (float("inf"), float("-inf")):
+        return value
+    return None
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _level(value: Any) -> str | None:
+    return LEVELS.get(value) if type(value) is int else None
+
+
+def _served_time(value: Any) -> str | None:
+    """A served time (epoch milliseconds, or the ISO text a moment serializes to) as ISO 8601 UTC."""
+    if type(value) in (int, float):
+        when = _ms_to_dt(value)
+        return when.isoformat() if when is not None else None
+    if isinstance(value, str) and value:
+        try:
+            when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return when.astimezone(timezone.utc).isoformat() if when.tzinfo else None
+    return None
+
+
+def _age_pill(info: Any, **extra: Any) -> Pill | None:
+    """cage, iage, bage and the chosen sage event: age in whole hours as the plugin computed it (moment diff)."""
+    if not isinstance(info, dict) or type(info.get("found")) is not bool:
+        return None
+    found = info["found"]
+    age = _number(info.get("age")) if found else None
+    return Pill(age, {
+        "changed_at": _served_time(info.get("treatmentDate")) if found else None,
+        "site_display": _text(info.get("display")),
+        "level": _level(info.get("level")),
+        "notes": _text(info.get("notes")) if found else None,
+        **extra,
+    })
+
+
+def _loop_pill(display: Any, last_loop: Any) -> Pill | None:
+    if not isinstance(display, dict) or not isinstance(display.get("code"), str):
+        return None
+    return Pill(display["code"], {
+        "symbol": _text(display.get("symbol")),
+        "label": _text(display.get("label")),
+        "last_loop": _served_time(last_loop),
+    })
+
+
+def parse_device_pills(props: dict[str, Any]) -> dict[str, Pill]:
+    """The device plugins' values exactly as the server computed them for /api/v2/properties.
+
+    Ages (lib/plugins/cannulaage.js, sensorage.js, insulinage.js, batteryage.js), the uploader battery
+    (upbat.js), the pump (pump.js prepareData) and the closed loop (openaps.js, loop.js). Each value and text is
+    passed through unchanged, so Home Assistant shows what the connected release shows; a value of the wrong type
+    is no value.
+    """
+    pills: dict[str, Pill] = {}
+
+    def put(key: str, pill: Pill | None) -> None:
+        if pill is not None:
+            pills[key] = pill
+
+    put("cannula_age", _age_pill(props.get("cage")))
+    put("insulin_age", _age_pill(props.get("iage")))
+    put("pump_battery_age", _age_pill(props.get("bage")))
+    sage = props.get("sage")
+    if isinstance(sage, dict) and sage.get("min") in ("Sensor Start", "Sensor Change"):
+        put("sensor_age", _age_pill(sage.get(sage["min"]), event=sage["min"]))
+
+    upbat = props.get("upbat")
+    if isinstance(upbat, dict):
+        lowest = upbat.get("min") if isinstance(upbat.get("min"), dict) else {}
+        put("uploader_battery", Pill(_number(lowest.get("battery")), {
+            "site_display": _text(upbat.get("display")),
+            "voltage": _number(lowest.get("voltage")),
+            "level": _number(upbat.get("level")),
+            "status": _text(upbat.get("status")),
+        }))
+
+    pump = props.get("pump")
+    data = pump.get("data") if isinstance(pump, dict) else None
+    if isinstance(data, dict):
+        reservoir = data.get("reservoir") if isinstance(data.get("reservoir"), dict) else None
+        battery = data.get("battery") if isinstance(data.get("battery"), dict) else None
+        status = data.get("status") if isinstance(data.get("status"), dict) else None
+        clock = data.get("clock") if isinstance(data.get("clock"), dict) else None
+        put("pump_reservoir", Pill(_number(reservoir.get("value")) if reservoir else None, {
+            "site_display": _text(reservoir.get("display")) if reservoir else None,
+            "level": _level(reservoir.get("level")) if reservoir else None,
+        }))
+        unit = battery.get("unit") if battery else None
+        put("pump_battery", Pill(_number(battery.get("value")) if unit == "percent" else None, {
+            "site_display": _text(battery.get("display")) if battery else None,
+            "voltage": _number(battery.get("value")) if unit == "volts" else None,
+            "level": _level(battery.get("level")) if battery else None,
+        }))
+        put("pump_status", Pill(_text(status.get("value")) if status else None, {
+            "pump_clock": _served_time(clock.get("value")) if clock else None,
+            "clock_display": _text(clock.get("display")) if clock else None,
+            "level": _level(data.get("level")),
+            "title": _text(data.get("title")),
+            "manufacturer": _text(data.get("manufacturer")),
+            "model": _text(data.get("model")),
+        }))
+
+    openaps = props.get("openaps")
+    if isinstance(openaps, dict):
+        put("openaps_status", _loop_pill(openaps.get("status"), openaps.get("lastLoopMoment")))
+    loop = props.get("loop")
+    if isinstance(loop, dict):
+        last = loop.get("lastLoop")
+        put("loop_status", _loop_pill(loop.get("display"), last.get("timestamp") if isinstance(last, dict) else None))
+    return pills
 
 
 def _parse_time(item: dict[str, Any]) -> datetime | None:

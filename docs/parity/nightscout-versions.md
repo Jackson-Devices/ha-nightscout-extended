@@ -132,3 +132,27 @@ Read from the 14.1.0, 14.2.6 and 15.0.9 images and checked against the rendered 
 - Home Assistant must show exactly what the connected release serves and shows. Each release is held to its own behaviour, not to 15.0.9's: where Home Assistant recomputes what the page shows it uses that release's rules (`custom_components/nightscout_extended/release.py`), and a mismatch on any release is a defect in the integration (`docs/parity/compatibility.md`).
 - D-1 and D-3 change what a person sees, and the integration follows the connected release's `status.version` for both. D-4 is applied by the server in what it serves, so the integration follows it as served.
 - D-2 changes the thresholds the server sends. The integration uses the served thresholds as served, so it follows each server automatically.
+
+## Device plugins
+
+Read from the 14.1.0, 14.2.6 and 15.0.9 images and checked against the server and its rendered page
+(`tests_parity/test_device_plugins.py`). The same in all three.
+
+- The server computes a plugin's property only if `ENABLE` names it; the page draws its pill only if `SHOW_PLUGINS`
+  names it (`lib/settings.js`: the default `dbsize` is not empty, so enabled plugins are not added to it).
+- `cage`, `iage`, `bage`: the newest change at or before the server's time; a future-dated change is ignored. `age`
+  is moment's whole hours. `display` is `<age>h`, or `<days>d<hours>h` with `CAGE_DISPLAY=days` (`bage`'s default
+  is days); `cage` and `bage` not found show `n/a ` (with a space). `iage` always shows days and hours, serves no
+  text when not found (the page then hides the pill's value), and compares its urgent limit with an undefined
+  field, so it never reaches urgent.
+- `sage`: Sensor Start and Sensor Change separately; a Sensor Change at or after the Sensor Start clears the
+  start, and `min` names the newer one. Each change type is loaded into a list of its own over a window of its own
+  (`lib/data/dataloader.js`), so older changes may not reach the plugin at all.
+- `upbat`: device statuses of the last 30 minutes; per device the lowest of its last 10 minutes, then the lowest
+  device. `display` is `45%`, or volts (`3.950v`, from millivolts above 1000) with a `⚡` while charging.
+- `pump`: the newest status by pump clock among statuses at most twice the urgent clock limit old. Reservoir
+  `toPrecision(3)` + `U` (`7.50U`, `0.00U`), `50+ U` for an Insulet pump without one; battery `%` or `v`; status
+  `bolusing` or `suspended` over the pump's own status; the pill shows `PUMP_FIELDS` (default `reservoir`) in the
+  order reservoir, battery, clock, status, device.
+- `openaps` and `loop`: a status code with a symbol and label (openaps: enacted, notenacted, looping, waiting,
+  warning; loop: error, enacted, recommendation, looping, warning). With no loop data both serve `warning`.

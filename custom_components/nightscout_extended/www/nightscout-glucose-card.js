@@ -116,6 +116,9 @@ const DEFAULT_CONFIG = {
   fill_screen: false,
   text_size: 100,
   colour_mode: "site",
+  // Nightscout's page prints LOW from 39 up to 40 mg/dL and HIGH above 400; by default the card shows the
+  // number there (owner decision E-1d). The sensor's own state is always the number.
+  limit_text: false,
 };
 
 const CHART_LO = 40;   // mg/dL at the bottom of the chart
@@ -124,6 +127,13 @@ const FORECAST_AHEAD_MIN = 30;
 
 /** Exposed for tests; pure functions with no DOM or hass access. */
 export const logic = {
+  /** The page's fixed text at the meter limits (lib/client/index.js updateCurrentSGV), else null. */
+  limitText(mgdl) {
+    if (!Number.isFinite(mgdl)) return null;
+    if (mgdl >= 39 && mgdl < 40) return "LOW";
+    if (mgdl > 400) return "HIGH";
+    return null;
+  },
   classify(value, ageMin, staleMin, t, thresholdDivisor = 1) {
     if (!Number.isFinite(value) || !Number.isFinite(ageMin) || ageMin > staleMin) return "stale";
     if (value < t.urgent_low / thresholdDivisor) return "urgent_low";
@@ -327,6 +337,7 @@ class NightscoutGlucoseCard extends HTMLElement {
             { name: "show_chart", selector: { boolean: {} } },
             { name: "show_footer", selector: { boolean: {} } },
             { name: "show_clock", selector: { boolean: {} } },
+            { name: "limit_text", selector: { boolean: {} } },
             { name: "night_mode", selector: { boolean: {} } },
             { name: "night_start", selector: { number: { min: 0, max: 23, mode: "box", unit_of_measurement: "h" } } },
             { name: "night_end", selector: { number: { min: 0, max: 23, mode: "box", unit_of_measurement: "h" } } },
@@ -351,6 +362,7 @@ class NightscoutGlucoseCard extends HTMLElement {
         show_chart: "Chart",
         show_footer: "IOB / COB / forecast line",
         show_clock: "Clock",
+        limit_text: "LOW / HIGH at the meter limits, as Nightscout shows",
         night_mode: "Dim at night",
         night_start: "Night starts",
         night_end: "Night ends",
@@ -367,6 +379,7 @@ class NightscoutGlucoseCard extends HTMLElement {
       cfg[key] = Number(cfg[key]);
       if (!Number.isFinite(cfg[key])) throw new Error(`${key} must be a number`);
     }
+    if (typeof cfg.limit_text !== "boolean") throw new Error("limit_text must be true or false");
     cfg.hours_to_show = Math.min(48, Math.max(1, cfg.hours_to_show));
     cfg.text_size = Math.min(400, Math.max(25, cfg.text_size));
     if (!COLOUR_MODES.includes(cfg.colour_mode)) {
@@ -607,9 +620,11 @@ class NightscoutGlucoseCard extends HTMLElement {
     el.name.textContent = cfg.name || "";
     el.age.textContent = logic.formatAge(ageMin);
 
+    const limit = cfg.limit_text && !hasError && Number.isFinite(g.attributes?.native_mgdl)
+      ? logic.limitText(g.attributes.native_mgdl) : null;
     el.value.textContent = hasError
       ? (errorCode === 9 ? "" : CGM_ERROR_TEXT[errorCode] || `${errorCode}??`)
-      : readingText(g, mmol);
+      : limit || readingText(g, mmol);
 
     const alarmUntil = Date.parse(g.attributes?.site_alarm_until);
     const alarm = !stale && alarmUntil > now ? ALARM_LABELS.get(g.attributes?.site_alarm) : undefined;
@@ -645,7 +660,7 @@ class NightscoutGlucoseCard extends HTMLElement {
       el.footer.replaceChildren(...parts.map((p) => Object.assign(document.createElement("span"), { textContent: p })));
     }
 
-    const readingLabel = `${el.value.textContent} ${mmol ? "mmol/L" : "mg/dL"}`;
+    const readingLabel = limit ? limit : `${el.value.textContent} ${mmol ? "mmol/L" : "mg/dL"}`;
     const alarmLabel = alarm ? `, ${alarm}` : "";
     el.wrap.setAttribute(
       "aria-label",

@@ -11,6 +11,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
+from custom_components.nightscout_extended.api import PROPERTIES
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
 URL = "https://ns.example.com"
@@ -24,7 +25,7 @@ def _mock(aioclient_mock: AiohttpClientMocker, status=STATUS, ok=True, propertie
     aioclient_mock.get(f"{URL}/api/v1/status.json", json=status if ok else {}, status=code)
     aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json=properties if ok else {}, status=code)
     aioclient_mock.get(
-        f"{URL}/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal", json=properties if ok else {}, status=code
+        f"{URL}/api/v2/properties/{PROPERTIES}", json=properties if ok else {}, status=code
     )
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=TREATMENTS if ok else [], status=code)
 
@@ -87,6 +88,75 @@ async def test_diagnostics_have_no_credentials_url_or_health_values(hass: HomeAs
     diag = json.dumps(await async_get_config_entry_diagnostics(hass, entry))
     for leaked in ("readable-abc", "ns.example.com", "155", "1.35", "28.9", "Example NS"):
         assert leaked not in diag, leaked
+
+
+DEVICE_PROPS = {
+    **PROPS,
+    "cage": {"found": True, "age": 50, "treatmentDate": 1767096000000, "level": 1, "display": "50h",
+             "notes": "left arm"},
+    "pump": {"data": {"level": 1, "title": "Warning, Pump Reservoir Low",
+                      "clock": {"value": "2026-01-01T12:58:00.000Z", "display": "2m ago", "level": -3},
+                      "reservoir": {"value": 7.5, "display": "7.50U", "level": 1},
+                      "battery": {"value": 25, "unit": "percent", "display": "25%", "level": 1},
+                      "status": {"value": "normal", "display": "normal"}}},
+    "loop": {"display": {"symbol": "⚠", "code": "warning", "label": "Warning"}, "lastLoop": None},
+}
+DEVICE_ENTITIES = ("cannula_age", "sensor_age", "insulin_age", "pump_battery_age", "uploader_battery",
+                   "pump_reservoir", "pump_battery", "pump_status", "openaps_status", "loop_status")
+
+
+async def test_device_entities_exist_only_for_plugins_the_site_runs(hass: HomeAssistant, aioclient_mock):
+    status = {"version": "15.0.9", "settings": {"units": "mg/dl", "enable": ["careportal", "cage", "pump", "loop"]}}
+    _mock(aioclient_mock, status=status, properties=DEVICE_PROPS)
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=URL, title="NS",
+                            data={CONF_URL: URL, CONF_API_KEY: "readable-abc", CONF_USE_API_SECRET: False})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    present = {key for key in DEVICE_ENTITIES if hass.states.get(f"sensor.ns_{key}") is not None}
+    assert present == {"cannula_age", "pump_reservoir", "pump_battery", "pump_status", "loop_status"}
+    cage = hass.states.get("sensor.ns_cannula_age")
+    assert cage.state == "50"
+    assert cage.attributes["unit_of_measurement"] == "h"
+    assert cage.attributes["site_display"] == "50h"
+    assert cage.attributes["level"] == "warning"
+    assert cage.attributes["changed_at"] == "2025-12-30T12:00:00+00:00"
+    assert hass.states.get("sensor.ns_pump_reservoir").state == "7.5"
+    assert hass.states.get("sensor.ns_pump_battery").state == "25"
+    assert hass.states.get("sensor.ns_pump_battery").attributes["unit_of_measurement"] == "%"
+    assert hass.states.get("sensor.ns_pump_status").state == "normal"
+    assert hass.states.get("sensor.ns_loop_status").state == "warning"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("enable", [None, "cage pump", {"cage": True}])
+async def test_no_device_entities_without_a_readable_enable_list(hass: HomeAssistant, aioclient_mock, enable):
+    settings = {"units": "mg/dl", **({} if enable is None else {"enable": enable})}
+    _mock(aioclient_mock, status={"version": "15.0.9", "settings": settings}, properties=DEVICE_PROPS)
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=URL, title="NS",
+                            data={CONF_URL: URL, CONF_API_KEY: "readable-abc", CONF_USE_API_SECRET: False})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert all(hass.states.get(f"sensor.ns_{key}") is None for key in DEVICE_ENTITIES)
+    assert hass.states.get("sensor.ns_glucose").state == "155"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_device_entity_without_served_value_is_unknown(hass: HomeAssistant, aioclient_mock):
+    status = {"version": "15.0.9", "settings": {"units": "mg/dl", "enable": ["sage", "upbat"]}}
+    _mock(aioclient_mock, status=status, properties=PROPS)
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=URL, title="NS",
+                            data={CONF_URL: URL, CONF_API_KEY: "readable-abc", CONF_USE_API_SECRET: False})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    for key in ("sensor_age", "uploader_battery"):
+        state = hass.states.get(f"sensor.ns_{key}")
+        assert state.state == "unknown"
+        assert "site_display" not in state.attributes
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def _setup(hass, aioclient_mock):

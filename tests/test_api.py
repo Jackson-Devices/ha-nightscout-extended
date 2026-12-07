@@ -238,3 +238,77 @@ def test_treatments_query_and_auth():
     assert seen["find[created_at][$gte]"] == "2026-01-01T00:00:00.000Z"
     assert seen["find[created_at][$lte]"] == "2026-01-02T00:00:00.000Z"
     assert seen["token"] == "readable-abc123"
+
+
+# Device plugins: served values pass through unchanged; a value of the wrong type is no value (U-2).
+SERVED_DEVICES = {
+    "cage": {"found": True, "age": 50, "treatmentDate": 1796456067149, "days": 2, "hours": 2, "notes": "left arm",
+             "level": 1, "display": "50h"},
+    "sage": {"Sensor Start": {"found": False, "treatmentDate": 1796096067149, "age": 150, "display": "6d6h"},
+             "Sensor Change": {"found": True, "treatmentDate": 1796625267149, "age": 3, "display": "3h",
+                               "level": -3},
+             "min": "Sensor Change"},
+    "iage": {"found": False, "age": 0, "treatmentDate": None, "level": -3, "display": "n/a "},
+    "upbat": {"level": 50, "display": "45%", "status": "current", "min": {"battery": 45, "value": 45}},
+    "pump": {"data": {"level": 1, "title": "Warning, Pump Reservoir Low", "manufacturer": None,
+                      "clock": {"value": "2026-12-07T10:02:27.149Z", "display": "2m ago", "level": -3},
+                      "reservoir": {"value": 7.5, "display": "7.50U", "level": 1},
+                      "battery": {"value": 1.38, "unit": "volts", "display": "1.38v", "level": -3},
+                      "status": {"value": "suspended", "display": "suspended"}}},
+    "openaps": {"status": {"symbol": "⌁", "code": "enacted", "label": "Enacted"},
+                "lastLoopMoment": "2026-12-07T10:02:27.149Z"},
+    "loop": {"display": {"symbol": "⚠", "code": "warning", "label": "Warning"}, "lastLoop": None},
+}
+
+
+def test_device_pills_pass_served_values_through():
+    pills = api.parse_device_pills(SERVED_DEVICES)
+    assert pills["cannula_age"] == api.Pill(50, {
+        "changed_at": "2026-12-05T07:34:27.149000+00:00", "site_display": "50h", "level": "warning",
+        "notes": "left arm"})
+    assert pills["sensor_age"].value == 3
+    assert pills["sensor_age"].attrs["event"] == "Sensor Change"
+    assert pills["sensor_age"].attrs["level"] == "none"
+    # Not found: no age, the plugin's own text kept ("n/a " with its trailing space).
+    assert pills["insulin_age"] == api.Pill(None, {"changed_at": None, "site_display": "n/a ", "level": "none",
+                                                   "notes": None})
+    assert "pump_battery_age" not in pills  # bage not served
+    assert pills["uploader_battery"] == api.Pill(45, {"site_display": "45%", "voltage": None, "level": 50,
+                                                      "status": "current"})
+    assert pills["pump_reservoir"] == api.Pill(7.5, {"site_display": "7.50U", "level": "warning"})
+    # A pump battery in volts has no percentage; the volts stay in their own attribute.
+    assert pills["pump_battery"] == api.Pill(None, {"site_display": "1.38v", "voltage": 1.38, "level": "none"})
+    assert pills["pump_status"].value == "suspended"
+    assert pills["pump_status"].attrs["pump_clock"] == "2026-12-07T10:02:27.149000+00:00"
+    assert pills["openaps_status"] == api.Pill("enacted", {"symbol": "⌁", "label": "Enacted",
+                                                           "last_loop": "2026-12-07T10:02:27.149000+00:00"})
+    assert pills["loop_status"] == api.Pill("warning", {"symbol": "⚠", "label": "Warning", "last_loop": None})
+
+
+def test_device_pills_fail_closed_on_wrong_types():
+    bad = {
+        "cage": {"found": "yes", "age": 5},
+        "iage": {"found": True, "age": "5", "level": "1", "display": 5, "treatmentDate": "yesterday"},
+        "bage": {"found": True, "age": True, "level": True},
+        "sage": {"min": "Sensor Restart", "Sensor Restart": {"found": True, "age": 1}},
+        "upbat": {"min": {"battery": "45"}, "display": None},
+        "pump": {"data": {"reservoir": {"value": float("nan")}, "battery": {"value": 30, "unit": "amps"},
+                          "status": "normal", "level": 1.0}},
+        "openaps": {"status": {"code": 1}},
+        "loop": {"display": "warning"},
+    }
+    pills = api.parse_device_pills(bad)
+    assert "cannula_age" not in pills and "sensor_age" not in pills
+    assert pills["insulin_age"] == api.Pill(None, {"changed_at": None, "site_display": None, "level": None,
+                                                   "notes": None})
+    assert pills["pump_battery_age"].value is None and pills["pump_battery_age"].attrs["level"] is None
+    assert pills["uploader_battery"].value is None
+    assert pills["pump_reservoir"].value is None
+    assert pills["pump_battery"].value is None and pills["pump_battery"].attrs["voltage"] is None
+    assert pills["pump_status"].value is None and pills["pump_status"].attrs["level"] is None
+    assert "openaps_status" not in pills and "loop_status" not in pills
+
+
+def test_device_pills_absent_when_not_served():
+    assert api.parse_device_pills({}) == {}
+    assert api.parse_properties({}).pills == {}

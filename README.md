@@ -25,6 +25,32 @@ integration only provides glucose. This one can run alongside it.
 | Last carbs | g | Most recent treatment with carbs; attributes `time`, `event_type`, `notes` |
 | Last insulin | U | Most recent treatment with insulin; same attributes |
 | Current basal | U/h | Disabled by default; enable it if you use a pump |
+| Glucose alarm | – | The alarm your Nightscout page raises for the newest reading: `urgent_high`, `high`, `low`, `urgent_low`, `urgent` or `warning` (an AR2 forecast alarm that names no side), or `none`; attribute `until`. The same as the glucose sensor's `site_alarm`, as a state of its own for automations and history, so the glucose sensor stays a plain number for graphs and statistics |
+
+The glucose sensor's state is always the number, also at Nightscout's meter limits, where the page prints `LOW`
+(below 40 mg/dL) or `HIGH` (above 400). The card can show that text: see `limit_text` below.
+
+### Device sensors
+
+These exist only if your Nightscout's `ENABLE` setting names the plugin. Each passes through exactly what the
+connected Nightscout release computes, including its limits and display options (`CAGE_DISPLAY`, `PUMP_FIELDS`
+and the like), so Home Assistant agrees with the pill on your Nightscout page. `site_display` is the pill's text
+and `level` is the plugin's level (`none`, `info`, `warning`, `urgent`).
+
+| Sensor | Plugin | Unit | Notes |
+|---|---|---|---|
+| Cannula age | `cage` | h | Whole hours since the newest Site Change; attributes `changed_at`, `site_display`, `level`, `notes` |
+| Sensor age | `sage` | h | Since the newest Sensor Start or Sensor Change, as the plugin picks it; also `event` |
+| Insulin age | `iage` | h | Since the newest Insulin Change |
+| Pump battery age | `bage` | h | Since the newest Pump Battery Change |
+| Uploader battery | `upbat` | % | The lowest recent uploader battery; attributes `site_display`, `voltage`, `level`, `status` |
+| Pump reservoir | `pump` | U | `site_display` is e.g. `7.50U`, or `50+ U` for a patch pump that reports no amount |
+| Pump battery | `pump` | % | No value for a pump reporting volts; `voltage` and `site_display` (`1.38v`) then hold it |
+| Pump status | `pump` | – | `normal`, `bolusing`, `suspended` or the pump's own status; attributes `pump_clock`, `clock_display`, `level`, `title` |
+| OpenAPS status | `openaps` | – | `enacted`, `notenacted`, `looping`, `waiting` or `warning`; attributes `symbol`, `label`, `last_loop` |
+| Loop status | `loop` | – | `enacted`, `recommendation`, `looping`, `error` or `warning`; same attributes |
+
+The OpenAPS and Loop pills' colour (how long since the last loop) is not mirrored: use `last_loop`.
 
 ## Treatments calendar
 
@@ -115,6 +141,7 @@ appear at the wrong scale until they leave the chart window.
 | `night_start`, `night_end` | `21`, `7` | Night hours (0–23) |
 | `stale_minutes` | site's Time Ago limit | Minutes without a reading before the card shows it as stale. Unset, the card follows your Nightscout site's Time Ago warning/urgent limits (15 if the integration can't read them) |
 | `colour_mode` | `site` | How readings are coloured; see [Colour modes](#colour-modes) |
+| `limit_text` | `false` | Show Nightscout's `LOW` (below 40 mg/dL) and `HIGH` (above 400) at the meter limits, exactly as its page does. Off, the card shows the number there |
 | `colour_urgent`, `colour_warning`, `colour_inrange` | none | Colours for `custom_three`, e.g. `"#d32f2f"` |
 | `colour_urgent_low`, `colour_low`, `colour_in_range`, `colour_high`, `colour_urgent_high` | none | Colours for `custom_five` |
 

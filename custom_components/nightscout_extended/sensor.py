@@ -14,7 +14,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfBloodGlucoseConcentration
+from homeassistant.const import PERCENTAGE, UnitOfBloodGlucoseConcentration, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_point_in_utc_time
@@ -22,7 +22,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from homeassistant.util import dt as dt_util
 
-from .alarm import evaluate_page_alarm, evaluate_simple_alarm
+from .alarm import PAGE_ALARMS, evaluate_page_alarm, evaluate_simple_alarm
 from .api import NightscoutData
 from .const import UNIT_MMOL
 from .coordinator import NightscoutConfigEntry, NightscoutCoordinator
@@ -53,6 +53,7 @@ class NightscoutSensorDescription(SensorEntityDescription):
     value_fn: Callable[[NightscoutData], Any]
     attrs_fn: Callable[[NightscoutData], dict[str, Any]] | None = None
     glucose: bool = False  # follows the site's mg/dL or mmol/L setting
+    plugin: str | None = None  # created only where the site's enable list names this Nightscout plugin
 
 
 def _forecast_attrs(data: NightscoutData) -> dict[str, Any]:
@@ -86,6 +87,67 @@ def _forecast(minutes: int) -> Callable[[NightscoutData], float | None]:
         return point.mgdl if point else None
     return fn
 
+
+def _pill(key: str) -> Callable[[NightscoutData], Any]:
+    def fn(data: NightscoutData) -> Any:
+        pill = data.pills.get(key)
+        return pill.value if pill else None
+    return fn
+
+
+def _pill_attrs(key: str) -> Callable[[NightscoutData], dict[str, Any] | None]:
+    def fn(data: NightscoutData) -> dict[str, Any] | None:
+        pill = data.pills.get(key)
+        return dict(pill.attrs) if pill else None
+    return fn
+
+
+def _age(key: str, plugin: str) -> NightscoutSensorDescription:
+    """A device age in whole hours, as the site's plugin computed it."""
+    return NightscoutSensorDescription(
+        key=key, translation_key=key, plugin=plugin,
+        device_class=SensorDeviceClass.DURATION, native_unit_of_measurement=UnitOfTime.HOURS,
+        suggested_unit_of_measurement=UnitOfTime.HOURS, suggested_display_precision=0,
+        value_fn=_pill(key), attrs_fn=_pill_attrs(key),
+    )
+
+
+def _loop(key: str, plugin: str) -> NightscoutSensorDescription:
+    return NightscoutSensorDescription(
+        key=key, translation_key=key, plugin=plugin, value_fn=_pill(key), attrs_fn=_pill_attrs(key),
+    )
+
+
+# Device values from Nightscout's plugins (api.parse_device_pills), passed through as the server computed them.
+DEVICE_SENSORS: tuple[NightscoutSensorDescription, ...] = (
+    _age("cannula_age", "cage"),
+    _age("sensor_age", "sage"),
+    _age("insulin_age", "iage"),
+    _age("pump_battery_age", "bage"),
+    NightscoutSensorDescription(
+        key="uploader_battery", translation_key="uploader_battery", plugin="upbat",
+        device_class=SensorDeviceClass.BATTERY, native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_pill("uploader_battery"), attrs_fn=_pill_attrs("uploader_battery"),
+    ),
+    NightscoutSensorDescription(
+        key="pump_reservoir", translation_key="pump_reservoir", plugin="pump",
+        native_unit_of_measurement="U", state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_pill("pump_reservoir"), attrs_fn=_pill_attrs("pump_reservoir"),
+    ),
+    NightscoutSensorDescription(
+        key="pump_battery", translation_key="pump_battery", plugin="pump",
+        device_class=SensorDeviceClass.BATTERY, native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_pill("pump_battery"), attrs_fn=_pill_attrs("pump_battery"),
+    ),
+    NightscoutSensorDescription(
+        key="pump_status", translation_key="pump_status", plugin="pump",
+        value_fn=_pill("pump_status"), attrs_fn=_pill_attrs("pump_status"),
+    ),
+    _loop("openaps_status", "openaps"),
+    _loop("loop_status", "loop"),
+)
 
 SENSORS: tuple[NightscoutSensorDescription, ...] = (
     NightscoutSensorDescription(
@@ -177,6 +239,15 @@ SENSORS: tuple[NightscoutSensorDescription, ...] = (
         value_fn=_forecast(30),
         attrs_fn=_forecast_attrs,
     ),
+    # The alarm the site's own page raises for the newest reading (alarm.evaluate_page_alarm), as a state of its
+    # own so that the glucose sensor stays numeric for graphs and statistics.
+    NightscoutSensorDescription(
+        key="glucose_alarm",
+        translation_key="glucose_alarm",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(PAGE_ALARMS),
+        value_fn=lambda d: None,  # computed by the entity: it needs the site's alarm settings and the clock
+    ),
 )
 
 
@@ -186,7 +257,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(NightscoutSensor(coordinator, description) for description in SENSORS)
+    # The server runs a plugin only when its enable list names it (lib/plugins/index.js isEnabled).
+    enable = (coordinator.status.get("settings") or {}).get("enable")
+    enabled = set(enable) if isinstance(enable, list) else set()
+    devices = [d for d in DEVICE_SENSORS if d.plugin in enabled]
+    async_add_entities(NightscoutSensor(coordinator, description) for description in (*SENSORS, *devices))
 
 
 class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
@@ -210,15 +285,20 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        if self.entity_description.key == "glucose":
+        if self._tracks_alarm:
             self.async_on_remove(self._async_cancel_alarm_expiry)
             self._async_schedule_alarm_expiry()
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        if self.entity_description.key == "glucose":
+        if self._tracks_alarm:
             self._async_schedule_alarm_expiry()
         super()._handle_coordinator_update()
+
+    @property
+    def _tracks_alarm(self) -> bool:
+        """Whether this entity shows an alarm that ends on its own and must be rewritten when it does."""
+        return self.entity_description.key in ("glucose", "glucose_alarm")
 
     def _simple_alarm(self, settings: dict[str, Any] | None) -> tuple[str | None, datetime | None]:
         if not self.available:
@@ -270,6 +350,8 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
 
     @property
     def native_value(self) -> float | int | str | datetime | None:
+        if self.entity_description.key == "glucose_alarm":
+            return self._page_alarm(self.coordinator.alarm_settings)[0]
         value = self.entity_description.value_fn(self.coordinator.data)
         if isinstance(value, float) and value.is_integer():
             return int(value)  # Nightscout's mg/dL values are whole numbers; avoid "155.0"
@@ -326,6 +408,9 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
             if (timeago := self.coordinator.timeago_minutes) is not None:
                 attrs["timeago_warn_minutes"] = timeago["warn"]
                 attrs["timeago_urgent_minutes"] = timeago["urgent"]
+        if self.entity_description.key == "glucose_alarm":
+            alarm, until = self._page_alarm(self.coordinator.alarm_settings)
+            attrs = {"until": until.isoformat() if until is not None and alarm != "none" else None}
         if self.entity_description.key == "glucose_delta":
             # Nightscout's own change text and the means it is computed from (bgnow.js calcDelta).
             attrs = {

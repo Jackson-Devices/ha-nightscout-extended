@@ -97,6 +97,48 @@
       },
       "last_insulin": {
         "name": "Last insulin"
+      },
+      "glucose_alarm": {
+        "name": "Glucose alarm",
+        "state": {
+          "urgent_high": "Urgent high alarm",
+          "high": "High alarm",
+          "warning": "Alarm: check BG",
+          "urgent": "Urgent alarm: check BG",
+          "low": "Low alarm",
+          "urgent_low": "Urgent low alarm",
+          "none": "None"
+        }
+      },
+      "cannula_age": {
+        "name": "Cannula age"
+      },
+      "sensor_age": {
+        "name": "Sensor age"
+      },
+      "insulin_age": {
+        "name": "Insulin age"
+      },
+      "pump_battery_age": {
+        "name": "Pump battery age"
+      },
+      "uploader_battery": {
+        "name": "Uploader battery"
+      },
+      "pump_reservoir": {
+        "name": "Pump reservoir"
+      },
+      "pump_battery": {
+        "name": "Pump battery"
+      },
+      "pump_status": {
+        "name": "Pump status"
+      },
+      "openaps_status": {
+        "name": "OpenAPS status"
+      },
+      "loop_status": {
+        "name": "Loop status"
       }
     },
     "calendar": {

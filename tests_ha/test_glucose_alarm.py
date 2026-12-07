@@ -15,6 +15,7 @@ from custom_components.nightscout_extended import sensor
 
 URL = "https://ns.example.com"
 GLUCOSE = "sensor.ns_glucose"
+ALARM = "sensor.ns_glucose_alarm"
 BASE = datetime(2026, 1, 1, 12, tzinfo=UTC)
 SITE_THRESHOLDS = {"bgLow": 55, "bgTargetBottom": 80, "bgTargetTop": 180, "bgHigh": 250}
 SITE_ALARMS = {"alarmUrgentLow": True, "alarmLow": True, "alarmHigh": True, "alarmUrgentHigh": True}
@@ -169,6 +170,11 @@ async def test_site_alarm_is_the_alarm_the_page_raises(
     state = hass.states.get(GLUCOSE)
     assert state.attributes["simple_alarm"] == simple
     assert state.attributes["site_alarm"] == site
+    # The glucose alarm entity carries the same alarm as its state; the glucose sensor stays numeric.
+    assert state.state == str(reading)
+    alarm = hass.states.get(ALARM)
+    assert alarm.state == site
+    assert alarm.attributes["until"] == (state.attributes["site_alarm_until"] if site != "none" else None)
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -194,6 +200,9 @@ async def test_unreadable_enable_list_suppresses_the_threshold_alarm(hass, aiocl
     assert state.attributes["simple_alarm_until"] is None
     assert state.attributes["site_alarm"] is None
     assert state.attributes["site_alarm_until"] is None
+    alarm = hass.states.get(ALARM)
+    assert alarm.state == "unknown"
+    assert alarm.attributes["until"] is None
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -282,6 +291,7 @@ async def test_simple_alarm_expires_without_polling(hass, aioclient_mock, freeze
     attrs = hass.states.get(GLUCOSE).attributes
     assert attrs["simple_alarm"] == expected
     assert attrs["simple_alarm_until"] == (BASE + timedelta(minutes=10)).isoformat()
+    assert hass.states.get(ALARM).state == expected
 
     expiry = BASE + timedelta(minutes=10)
     freezer.move_to(expiry)
@@ -291,6 +301,9 @@ async def test_simple_alarm_expires_without_polling(hass, aioclient_mock, freeze
     assert state.state == str(reading)
     assert state.attributes["simple_alarm"] is None
     assert state.attributes["simple_alarm_until"] is None
+    alarm = hass.states.get(ALARM)
+    assert alarm.state == "none"
+    assert alarm.attributes["until"] is None
     assert len(aioclient_mock.mock_calls) == before_calls
     assert await hass.config_entries.async_unload(entry.entry_id)
 
@@ -306,21 +319,25 @@ async def test_alarm_expiry_ignores_replaced_and_unloaded_callbacks(hass, aiocli
     monkeypatch.setattr(sensor, "async_track_point_in_utc_time", track)
     freezer.move_to(BASE)
     entry = await _setup(hass, aioclient_mock, _properties(401))
-    assert len(handlers) == 1
+    # One expiry each for the glucose sensor's alarm attributes and the glucose alarm entity.
+    assert len(handlers) == 2
 
     newer = BASE + timedelta(minutes=4)
     freezer.move_to(newer)
     entry.runtime_data.async_set_updated_data(parse_properties(_properties(60, seconds=240), now=newer))
     await hass.async_block_till_done()
-    assert len(handlers) == 2
+    assert len(handlers) == 4
     assert hass.states.get(GLUCOSE).attributes["simple_alarm"] == "low"
+    assert hass.states.get(ALARM).state == "low"
 
     old_expiry = BASE + timedelta(minutes=10)
     freezer.move_to(old_expiry)
     with patch.object(sensor.NightscoutSensor, "async_write_ha_state") as write:
         handlers[0](old_expiry)
+        handlers[1](old_expiry)
         write.assert_not_called()
     assert hass.states.get(GLUCOSE).attributes["simple_alarm"] == "low"
+    assert hass.states.get(ALARM).state == "low"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     unloaded_state = hass.states.get(GLUCOSE)
@@ -330,6 +347,23 @@ async def test_alarm_expiry_ignores_replaced_and_unloaded_callbacks(hass, aiocli
     new_expiry = newer + timedelta(minutes=10)
     freezer.move_to(new_expiry)
     with patch.object(sensor.NightscoutSensor, "async_write_ha_state") as write:
-        handlers[1](new_expiry)
+        handlers[2](new_expiry)
+        handlers[3](new_expiry)
         write.assert_not_called()
     assert hass.states.get(GLUCOSE) is unloaded_state
+
+
+async def test_glucose_alarm_entity_is_an_enum_of_the_page_alarms(hass, aioclient_mock, freezer):
+    freezer.move_to(BASE)
+    entry = await _setup(hass, aioclient_mock, _properties(250))
+    alarm = hass.states.get(ALARM)
+    assert alarm.state == "high"
+    assert alarm.attributes["device_class"] == "enum"
+    assert alarm.attributes["options"] == ["urgent_high", "high", "warning", "urgent", "low", "urgent_low", "none"]
+    assert "unit_of_measurement" not in alarm.attributes
+    assert "state_class" not in alarm.attributes
+    # The glucose sensor stays a plain number for graphs and long-term statistics.
+    glucose = hass.states.get(GLUCOSE)
+    assert glucose.state == "250"
+    assert glucose.attributes["state_class"] == "measurement"
+    assert await hass.config_entries.async_unload(entry.entry_id)

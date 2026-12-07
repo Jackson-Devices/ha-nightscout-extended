@@ -10,7 +10,11 @@
 //   { op: "observe", text }                 wait until both pages received a data update after the mark and
 //                                           show `text` (null: any), then report what each page displays
 //   { op: "cleared" }                       wait until the alarms page no longer shows an alarm
+//   { op: "cardpage", card, timezone }       open only the blank page holding the card (no stock page)
 //   { op: "card", states, config? }         render the card with these Home Assistant states and report it
+//   { op: "pills", base, expect }           open a fresh stock page (its own browser context, alarms off) once the
+//                                           server holds the data under test, wait for the pills of the plugins in
+//                                           `expect`, and report every pill: classes, label and value text
 //   { op: "close" }
 // Colours are what the browser computed (getComputedStyle), behind the reading and of its text.
 import { createRequire } from "node:module";
@@ -104,17 +108,26 @@ async function readPage(page) {
   }, effectiveColours.toString());
 }
 
+async function openCard(cardPath, timezone) {
+  const cardContext = await browser.newContext({ timezoneId: timezone });
+  card = await cardContext.newPage();
+  await card.setContent("<!doctype html><html><body></body></html>");
+  await card.addScriptTag({ content: readFileSync(cardPath, "utf8"), type: "module" });
+  await card.waitForFunction(() => customElements.get("nightscout-glucose-card"));
+}
+
 const commands = {
   async open({ base, card: cardPath, timezone }) {
     browser = await chromium.launch(process.env.PARITY_CHROMIUM ? { executablePath: process.env.PARITY_CHROMIUM } : {});
     pages.alarms = await stockPage(await browser.newContext(), base, false);
     pages.paint = await stockPage(await browser.newContext(), base, true);
-    const cardContext = await browser.newContext({ timezoneId: timezone });
-    card = await cardContext.newPage();
-    await card.setContent("<!doctype html><html><body></body></html>");
-    await card.addScriptTag({ content: readFileSync(cardPath, "utf8"), type: "module" });
-    await card.waitForFunction(() => customElements.get("nightscout-glucose-card"));
+    await openCard(cardPath, timezone);
     return { alarms: await readPage(pages.alarms), paint: await readPage(pages.paint) };
+  },
+  async cardpage({ card: cardPath, timezone }) {
+    browser ??= await chromium.launch(process.env.PARITY_CHROMIUM ? { executablePath: process.env.PARITY_CHROMIUM } : {});
+    await openCard(cardPath, timezone);
+    return {};
   },
   async mark() {
     marks = {};
@@ -162,9 +175,39 @@ const commands = {
         text: value.textContent,
         paint: colours(value),
         alarm: alarm && !alarm.hidden ? alarm.textContent : null,
+        footer: [...root.querySelectorAll(".footer span")].map((span) => span.textContent),
         hour: new Date().getHours(),
       };
     }, { states, config: config ?? {}, effective: effectiveColours.toString() });
+  },
+  async pills({ base, expect }) {
+    browser ??= await chromium.launch(process.env.PARITY_CHROMIUM ? { executablePath: process.env.PARITY_CHROMIUM } : {});
+    const context = await browser.newContext();
+    try {
+      const page = await stockPage(context, base, true);
+      try {
+        await page.waitForFunction((names) => names.every((name) => document.querySelector(`span.pill.${name}`)),
+          expect, { timeout: 30000 });
+      } catch (error) {
+        const present = await page.evaluate(() => [...document.querySelectorAll("span.pill")].map((p) => p.className));
+        throw new Error(`the page did not show the pills ${expect.join(", ")} (it shows ${present.join("; ")}): `
+          + error.message);
+      }
+      // Plugins redraw once a second at most (lib/client/index.js updatePlugins); let the last redraw land.
+      await page.waitForTimeout(1500);
+      return {
+        pills: await page.evaluate(() => [...document.querySelectorAll("span.pill")].map((pill) => ({
+          classes: pill.className.split(/\s+/).filter(Boolean),
+          label: pill.querySelector("label") ? pill.querySelector("label").textContent : null,
+          // pluginbase.js updatePillText hides the value (jQuery toggle) when the plugin gives none.
+          value: pill.querySelector("em") && pill.querySelector("em").style.display !== "none"
+            ? pill.querySelector("em").textContent : null,
+          text: pill.textContent,
+        }))),
+      };
+    } finally {
+      await context.close();
+    }
   },
   async close() {
     await browser?.close();

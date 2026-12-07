@@ -29,7 +29,7 @@ STOCK_IMAGE = release(STOCK_VERSION).image
 SUBJECTS = "/api/v2/authorization/subjects"
 AUTH_REQUEST = "/api/v2/authorization/request"
 DEBUG_PERMISSION = "/api/v2/authorization/debug/check"
-PROPERTIES = "/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal"
+PROPERTIES = "/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal,cage,sage,iage,bage,upbat,pump,openaps,loop"
 READABLE = ("devicestatus", "entries", "food", "profile", "settings", "treatments")
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 

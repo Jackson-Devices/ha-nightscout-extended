@@ -8,6 +8,7 @@ from homeassistant.const import CONF_URL
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.nightscout_extended.api import PROPERTIES
 from custom_components.nightscout_extended import coordinator as coordinator_module
 from custom_components.nightscout_extended.api import NightscoutAuthError, NightscoutConnectionError
 from custom_components.nightscout_extended.const import CONF_SCAN_INTERVAL, DOMAIN
@@ -37,7 +38,7 @@ async def _setup(hass, aioclient_mock, status=STATUS, options=None):
     aioclient_mock.get(f"{URL}/api/v1/status.json", json=status)
     aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json={})
     aioclient_mock.get(
-        f"{URL}/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal", json={}
+        f"{URL}/api/v2/properties/{PROPERTIES}", json={}
     )
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_URL: URL}, options=options or {})
