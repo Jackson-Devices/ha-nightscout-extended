@@ -59,7 +59,8 @@ Add a section here before tagging a release.
   temp basal, an OpenAPS correction bolus, an announcement (alone and after a bolus), a BG check, a meter BG with
   an older treatment and alone, and a treatment after the alarm is already showing. The glucose alarm entity must
   be the alarm the page raises, with `snoozed_until` when the treatment is 10 minutes old; without the bolus
-  setting it must never show less alarm than the page. Passes on 14.1.0 (which has no bolus setting) and 15.0.9.
+  setting it must never show less alarm than the page. Passes on 14.1.0 (which has no bolus setting), 14.2.6 and
+  15.0.9.
 - **Device plugins against stock** (`tests_parity/test_device_plugins.py`): a stock server with the device plugins
   enabled, at their defaults and with every limit and display option changed. In four scenarios (nothing recorded;
   ages, pump, uploader and both loops; a restarted sensor, empty reservoir, volts, a suspended pump and failed
