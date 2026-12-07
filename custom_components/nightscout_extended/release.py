@@ -21,6 +21,9 @@ _LATEST_FACTOR = 18.01559         # 15.0.4 onwards
 # lib/sandbox.js roundInsulinForDisplayFormat: Math.floor(x / 0.01) * 0.01 before 15.0.7, then
 # Math.floor(x * 100 + 1e-9) / 100 (D-3).
 _INSULIN_ALLOWANCE_FROM = (15, 0, 7)
+# lib/plugins/treatmentnotify.js filterTreatments: includeBolusesOver (TREATMENTNOTIFY_INCLUDE_BOLUSES_OVER) from
+# 14.2.0; 14.1.0 counts every bolus.
+_BOLUS_FLOOR_FROM = (14, 2, 0)
 # The oldest release whose behaviour was read from an image; older versions follow it unverified.
 OLDEST_VERIFIED = (14, 1, 0)
 # The official releases the parity suite runs the integration against (tests_parity/versions.py, every official image
@@ -37,6 +40,7 @@ class ReleaseBehaviour:
     mgdl_per_mmol: float
     insulin_display: str  # "floor" (before 15.0.7) or "floor_with_allowance"
     reported: str | None = None  # status.json `version` exactly as served
+    treatment_bolus_floor: bool = True  # treatmentnotify applies includeBolusesOver (from 14.2.0)
 
     @property
     def tested(self) -> bool:
@@ -71,4 +75,5 @@ def behaviour_for(version: object) -> ReleaseBehaviour:
                 break
     allowance = parsed is None or parsed >= _INSULIN_ALLOWANCE_FROM
     return ReleaseBehaviour(parsed, factor, "floor_with_allowance" if allowance else "floor",
-                            version if isinstance(version, str) else None)
+                            version if isinstance(version, str) else None,
+                            parsed is None or parsed >= _BOLUS_FLOOR_FROM)

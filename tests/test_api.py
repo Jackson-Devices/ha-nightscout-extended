@@ -67,13 +67,14 @@ async def _serve(handler_check):
             return web.json_response({"status": 401}, status=401)
         if request.path == "/api/v1/status.json":
             return web.json_response({"version": "15.0.9", "settings": {"units": "mg/dl"}})
-        if request.path == "/api/v1/treatments.json":
+        if request.path in ("/api/v1/treatments.json", "/api/v1/entries.json"):
             return web.json_response([])
         return web.json_response(PROPS)
 
     app.router.add_get("/api/v1/status.json", guarded)
     app.router.add_get("/api/v2/properties/{names}", guarded)
     app.router.add_get("/api/v1/treatments.json", guarded)
+    app.router.add_get("/api/v1/entries.json", guarded)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -312,3 +313,41 @@ def test_device_pills_fail_closed_on_wrong_types():
 def test_device_pills_absent_when_not_served():
     assert api.parse_device_pills({}) == {}
     assert api.parse_properties({}).pills == {}
+
+
+def test_meter_bg_query_reads_every_entry_type_of_the_last_ten_minutes():
+    seen = []
+
+    async def go():
+        app = web.Application()
+
+        async def entries(request):
+            seen.append(dict(request.query))
+            now_ms = int(request.query["find[date][$lte]"])
+            return web.json_response([{"type": "mbg", "mbg": 104, "date": now_ms - 60000},
+                                      {"type": "sgv", "sgv": 99, "date": now_ms - 1000}])
+
+        async def other(request):
+            return web.json_response([] if request.path.endswith("treatments.json") else PROPS)
+
+        app.router.add_get("/api/v1/entries.json", entries)
+        app.router.add_get("/api/v1/treatments.json", other)
+        app.router.add_get("/api/v2/properties/{names}", other)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+        try:
+            async with aiohttp.ClientSession() as session:
+                return await api.NightscoutClient(session, url, "readable-abc123").async_get_data()
+        finally:
+            await runner.cleanup()
+
+    data = asyncio.run(go())
+    (query,) = seen
+    now_ms = int(query["find[date][$lte]"])
+    # No find[type]: /api/v1/entries.json then filters no type, as the server's own load does not.
+    assert query == {"find[date][$gte]": str(now_ms - 600000), "find[date][$lte]": str(now_ms),
+                     "count": "1000", "token": "readable-abc123"}
+    assert data.mbg_time == datetime.fromtimestamp((now_ms - 60000) / 1000, timezone.utc)

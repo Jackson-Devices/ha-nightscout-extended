@@ -10,7 +10,7 @@ from homeassistant.helpers.entity_platform import async_get_platforms
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.nightscout_extended.api import PROPERTIES, parse_properties
-from custom_components.nightscout_extended.const import CONF_SCAN_INTERVAL, DOMAIN
+from custom_components.nightscout_extended.const import CONF_SCAN_INTERVAL, CONF_TREATMENT_BOLUS_FLOOR, DOMAIN
 from custom_components.nightscout_extended import sensor
 
 URL = "https://ns.example.com"
@@ -43,9 +43,10 @@ def _properties(mgdl, seconds=0, *, raw=None):
 
 async def _setup(
     hass: HomeAssistant, aioclient_mock, props, *, units="mg/dl", site_alarms=None, enable=None,
+    treatments=(), entries=(), options=None, version="15.0.6",
 ):
     status = {
-        "version": "15.0.6",
+        "version": version,
         "settings": {
             "units": units,
             "thresholds": SITE_THRESHOLDS,
@@ -56,11 +57,12 @@ async def _setup(
     aioclient_mock.get(f"{URL}/api/v1/status.json", json=status)
     aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json=props)
     aioclient_mock.get(f"{URL}/api/v2/properties/{PROPERTIES}", json=props)
-    aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
+    aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=list(treatments))
+    aioclient_mock.get(f"{URL}/api/v1/entries.json", json=entries if isinstance(entries, dict) else list(entries))
 
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=URL, title="NS",
-        data={CONF_URL: URL}, options={CONF_SCAN_INTERVAL: 3600},
+        data={CONF_URL: URL}, options={CONF_SCAN_INTERVAL: 3600, **(options or {})},
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -188,6 +190,7 @@ async def test_unreadable_enable_list_suppresses_the_threshold_alarm(hass, aiocl
     aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json=props)
     aioclient_mock.get(f"{URL}/api/v2/properties/{PROPERTIES}", json=props)
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
+    aioclient_mock.get(f"{URL}/api/v1/entries.json", json=[])
     entry = MockConfigEntry(domain=DOMAIN, unique_id=URL, title="NS", data={CONF_URL: URL},
                             options={CONF_SCAN_INTERVAL: 3600})
     entry.add_to_hass(hass)
@@ -366,4 +369,117 @@ async def test_glucose_alarm_entity_is_an_enum_of_the_page_alarms(hass, aioclien
     glucose = hass.states.get(GLUCOSE)
     assert glucose.state == "250"
     assert glucose.attributes["state_class"] == "measurement"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+# lib/settings.js enables treatmentnotify wherever careportal runs; the served enable list names it.
+NOTIFY_ENABLE = [*SITE_ENABLE, "treatmentnotify"]
+
+
+def _treatment(minutes_ago, event_type="BG Check", **fields):
+    when = BASE - timedelta(minutes=minutes_ago)
+    return {"_id": f"{event_type}-{minutes_ago}", "eventType": event_type,
+            "created_at": when.isoformat().replace("+00:00", "Z"), **fields}
+
+
+@pytest.mark.parametrize(("treatments", "mbg_minutes_ago", "options", "snoozed_until"), [
+    ([], None, None, None),
+    ([_treatment(1)], None, None, BASE + timedelta(minutes=9)),
+    ([_treatment(11)], None, None, None),
+    ([_treatment(1, "Temp Basal", enteredBy="loop://iPhone")], None, None, None),
+    ([_treatment(1, "Correction Bolus", enteredBy="openaps://rig", insulin=1)], None,
+     {CONF_TREATMENT_BOLUS_FLOOR: 0}, BASE + timedelta(minutes=9)),
+    # Nightscout does not serve includeBolusesOver: unset, a bolus alone may not snooze on the server.
+    ([_treatment(1, "Meal Bolus", insulin=1)], None, None, None),
+    ([_treatment(1, "Meal Bolus", insulin=1)], None, {CONF_TREATMENT_BOLUS_FLOOR: 1}, BASE + timedelta(minutes=9)),
+    ([_treatment(1, "Meal Bolus", insulin=1)], None, {CONF_TREATMENT_BOLUS_FLOOR: 1.5}, None),
+    ([_treatment(1, "Announcement", isAnnouncement=True)], None, None, None),
+    ([_treatment(300, "Site Change")], 2, None, BASE + timedelta(minutes=8)),
+    ([], 2, None, None),
+])
+async def test_recent_treatment_snoozes_the_page_alarm(
+    hass, aioclient_mock, freezer, treatments, mbg_minutes_ago, options, snoozed_until,
+):
+    freezer.move_to(BASE)
+    entries = [] if mbg_minutes_ago is None else [
+        {"type": "mbg", "mbg": 70, "date": int((BASE - timedelta(minutes=mbg_minutes_ago)).timestamp() * 1000)}]
+    entry = await _setup(hass, aioclient_mock, _properties(40), enable=NOTIFY_ENABLE,
+                         treatments=treatments, entries=entries, options=options)
+    glucose = hass.states.get(GLUCOSE)
+    alarm = hass.states.get(ALARM)
+    # The simplealarms request stands; the page shows no alarm while the server snoozes it.
+    assert glucose.attributes["simple_alarm"] == "urgent_low"
+    assert glucose.state == "40"
+    if snoozed_until is None:
+        assert alarm.state == "urgent_low"
+        assert alarm.attributes["snoozed_until"] is None
+        assert glucose.attributes["site_alarm"] == "urgent_low"
+        assert glucose.attributes["site_alarm_snoozed_until"] is None
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        return
+    assert alarm.state == "none"
+    assert alarm.attributes["until"] is None
+    assert alarm.attributes["snoozed_until"] == snoozed_until.isoformat()
+    assert glucose.attributes["site_alarm"] == "none"
+    assert glucose.attributes["site_alarm_until"] == snoozed_until.isoformat()
+    assert glucose.attributes["site_alarm_snoozed_until"] == snoozed_until.isoformat()
+
+    # The alarm comes back when the treatment is no longer recent, without polling.
+    before_calls = len(aioclient_mock.mock_calls)
+    just_before = snoozed_until - timedelta(seconds=1)
+    freezer.move_to(just_before)
+    async_fire_time_changed(hass, just_before)
+    await hass.async_block_till_done()
+    assert hass.states.get(ALARM).state == "none"
+    freezer.move_to(snoozed_until)
+    async_fire_time_changed(hass, snoozed_until)
+    await hass.async_block_till_done()
+    assert hass.states.get(ALARM).state == "urgent_low"
+    assert hass.states.get(ALARM).attributes["snoozed_until"] is None
+    assert hass.states.get(GLUCOSE).attributes["site_alarm"] == "urgent_low"
+    assert len(aioclient_mock.mock_calls) == before_calls
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(("version", "options", "snoozed"), [
+    ("14.1.0", None, True),
+    ("14.1.0", {CONF_TREATMENT_BOLUS_FLOOR: 5}, True),
+    ("14.2.0", {CONF_TREATMENT_BOLUS_FLOOR: 5}, False),
+    ("14.2.0", None, False),
+])
+async def test_14_1_0_counts_every_bolus(hass, aioclient_mock, freezer, version, options, snoozed):
+    # 14.1.0's treatmentnotify has no includeBolusesOver: a bolus of any size snoozes, whatever is configured.
+    freezer.move_to(BASE)
+    entry = await _setup(hass, aioclient_mock, _properties(40), enable=NOTIFY_ENABLE, version=version,
+                         treatments=[_treatment(1, "Meal Bolus", insulin=1)], options=options)
+    alarm = hass.states.get(ALARM)
+    assert alarm.state == ("none" if snoozed else "urgent_low")
+    assert alarm.attributes["snoozed_until"] == ((BASE + timedelta(minutes=9)).isoformat() if snoozed else None)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_no_snooze_where_the_site_does_not_run_treatmentnotify(hass, aioclient_mock, freezer):
+    freezer.move_to(BASE)
+    entry = await _setup(hass, aioclient_mock, _properties(40), treatments=[_treatment(1)])
+    assert hass.states.get(ALARM).state == "urgent_low"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_unreadable_meter_bg_response_fails_closed(hass, aioclient_mock, freezer):
+    freezer.move_to(BASE)
+    entry = await _setup(hass, aioclient_mock, _properties(40), enable=NOTIFY_ENABLE)
+    assert hass.states.get(ALARM).state == "urgent_low"
+    # An entries response that is not a list fails the whole read: no alarm state is shown from partial data.
+    props = _properties(40)
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{URL}/api/v1/status.json", json={"version": "15.0.6", "settings": {
+        "units": "mg/dl", "thresholds": SITE_THRESHOLDS, "enable": NOTIFY_ENABLE, **SITE_ALARMS}})
+    aioclient_mock.get(f"{URL}/api/v2/properties/{PROPERTIES}", json=props)
+    aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
+    aioclient_mock.get(f"{URL}/api/v1/entries.json", json={"status": 500})
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert entry.runtime_data.last_update_success is False
+    assert hass.states.get(ALARM).state == STATE_UNAVAILABLE
+    assert hass.states.get(GLUCOSE).state == STATE_UNAVAILABLE
     assert await hass.config_entries.async_unload(entry.entry_id)

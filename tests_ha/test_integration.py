@@ -28,6 +28,7 @@ def _mock(aioclient_mock: AiohttpClientMocker, status=STATUS, ok=True, propertie
         f"{URL}/api/v2/properties/{PROPERTIES}", json=properties if ok else {}, status=code
     )
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=TREATMENTS if ok else [], status=code)
+    aioclient_mock.get(f"{URL}/api/v1/entries.json", json=[] if ok else {}, status=code)
 
 
 async def test_config_flow_creates_entry(hass: HomeAssistant, aioclient_mock):

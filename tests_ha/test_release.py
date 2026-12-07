@@ -38,3 +38,11 @@ def test_only_exact_official_releases_are_tested():
     assert all(behaviour_for(version).tested for version in TESTED_RELEASES)
     for version in ("15.0.10", "15.1.0", "16.0.0", "13.0.1", "14.0.0", "15.0.9-dev", " 15.0.9", "dev", None, 15):
         assert behaviour_for(version).tested is False, version
+
+
+@pytest.mark.parametrize(("version", "floor"), [
+    ("13.0.1", False), ("14.1.0", False), ("14.2.0", True), ("15.0.9", True), ("16.0.0", True), (None, True),
+])
+def test_treatment_bolus_floor_from_14_2_0(version, floor):
+    # lib/plugins/treatmentnotify.js filterTreatments: 14.1.0 has no includeBolusesOver and counts every bolus.
+    assert behaviour_for(version).treatment_bolus_floor is floor

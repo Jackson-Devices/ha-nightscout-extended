@@ -17,6 +17,8 @@ MMOL_PER_MGDL = 1 / 18.0182
 # Device plugins: their entities exist only where the site's enable list names the plugin (sensor.py).
 DEVICE_PLUGINS = ("cage", "sage", "iage", "bage", "upbat", "pump", "openaps", "loop")
 PROPERTIES = ",".join(("bgnow", "delta", "direction", "iob", "cob", "ar2", "basal", *DEVICE_PLUGINS))
+# treatmentnotify.js isCurrent: a meter BG or treatment snoozes alarms while it is under 10 minutes old.
+MBG_WINDOW_MS = 10 * 60 * 1000
 
 # lib/levels.js level2Display, lower-cased: the levels plugins serve (lib/constants.json).
 LEVELS = {2: "urgent", 1: "warning", 0: "info", -1: "low", -2: "lowest", -3: "none"}
@@ -56,6 +58,10 @@ class Treatment:
     notes: str | None = None
     entered_by: str | None = None
     duration_min: float | None = None
+    # As stored, for treatmentnotify's filters (lib/plugins/treatmentnotify.js): the insulin if it is a JSON number
+    # (lodash isNumber, 0 included), and whether it is an announcement (isAnnouncement, JavaScript truthiness).
+    insulin_number: float | None = None
+    announcement: bool = False
 
     @property
     def summary(self) -> str:
@@ -99,6 +105,8 @@ class NightscoutData:
     delta_display: str | None = None
     delta_recent_mean: float | None = None
     delta_previous_mean: float | None = None
+    # The newest meter BG of the 10 minutes before the read (/api/v1/entries), for treatmentnotify's alarm snooze.
+    mbg_time: datetime | None = None
     # Device plugins' values by entity key (parse_device_pills); a key is absent where the server served nothing.
     pills: dict[str, Pill] = field(default_factory=dict)
 
@@ -352,6 +360,30 @@ def parse_device_pills(props: dict[str, Any]) -> dict[str, Pill]:
     return pills
 
 
+def _js_truthy(value: Any) -> bool:
+    """JavaScript truthiness of a JSON value: false, 0, NaN, "" and null are falsy, everything else truthy."""
+    if value is None or value is False or value == "":
+        return False
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value == value and value != 0
+    return True
+
+
+def parse_mbg_time(rows: Any, now: datetime) -> datetime | None:
+    """The time of the newest meter BG at or before `now` in an /api/v1/entries response, else None.
+
+    The server counts every entry whose `mbg` is truthy as a meter BG, whatever its type, at its `date`
+    (lib/data/dataloader.js loadEntries), and takes the newest not in the future (sandbox.js lastEntry).
+    """
+    if not isinstance(rows, list):
+        raise NightscoutConnectionError("Unexpected entries response")
+    times = [when for row in rows
+             if isinstance(row, dict) and _js_truthy(row.get("mbg"))
+             and isinstance(row.get("date"), (int, float)) and not isinstance(row.get("date"), bool)
+             and (when := _ms_to_dt(row["date"])) is not None and when <= now]
+    return max(times, default=None)
+
+
 def _parse_time(item: dict[str, Any]) -> datetime | None:
     created = item.get("created_at")
     if isinstance(created, str) and created:
@@ -385,6 +417,8 @@ def parse_treatments(items: Any) -> list[Treatment]:
                 notes=notes if isinstance(notes, str) and notes.strip() else None,
                 entered_by=item.get("enteredBy") if isinstance(item.get("enteredBy"), str) else None,
                 duration_min=_num(item.get("duration")) or None,
+                insulin_number=_number(item.get("insulin")),
+                announcement=_js_truthy(item.get("isAnnouncement")),
             )
         )
     out.sort(key=lambda t: t.time)
@@ -480,6 +514,11 @@ class NightscoutClient:
         now = datetime.now(timezone.utc)
         data = parse_properties(props, now=now)
         data.treatments = await self.async_get_treatments(now - past, now + ahead)
+        # Only a meter BG under 10 minutes old snoozes alarms (treatmentnotify.js isCurrent), so read the entries of
+        # those 10 minutes, every type: the server counts any entry with an mbg.
+        now_ms = int(now.timestamp() * 1000)
+        data.mbg_time = parse_mbg_time(await self._get("/api/v1/entries.json", {
+            "find[date][$gte]": str(now_ms - MBG_WINDOW_MS), "find[date][$lte]": str(now_ms), "count": "1000"}), now)
         return data
 
     @property

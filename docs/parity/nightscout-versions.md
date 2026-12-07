@@ -126,6 +126,18 @@ Read from the 14.1.0, 14.2.6 and 15.0.9 images and checked against the rendered 
 - **The page's `urgent` and `warning` classes are not the alarm on their own.** The same classes carry the range
   colour (`sgvToColoredRange`) and the Time Ago state; only `alarming` marks a raised alarm (`generateAlarm`).
 - 14.1.0 and 14.2.6 send alarms on the data socket; 15.0.9 on its `/alarm` socket.
+- **A recent treatment snoozes every alarm** (`lib/plugins/treatmentnotify.js`, enabled with `careportal`,
+  `pushover` or `maker` by `lib/settings.js`). Treatments entered by `openaps://` or `loop://` count only for BG
+  Check, Meal Bolus, Carb Correction and Correction Bolus; from 14.2.0, a Meal or Correction Bolus whose `insulin`
+  is a number counts only if it is at least `includeBolusesOver` (`TREATMENTNOTIFY_INCLUDE_BOLUSES_OVER`, default 0;
+  14.1.0 has no such filter). If the newest remaining treatment not in the future, or the newest meter BG (any
+  entry with a truthy `mbg`, `lib/data/dataloader.js`), is under 10 minutes old (`isCurrent`), and that treatment
+  exists and is not an announcement (`isAnnouncement`, truthy), the server requests an urgent snooze of
+  `snoozeMins` (default 10) for the default group. `lib/notifications.js` then acknowledges the raised alarm instead
+  of sending it and sends `clear_alarm`; the acknowledgement silences both levels until `snoozeMins` after it.
+  15.0.8 replaced lodash in both files with the same logic. The plugin is server-only, so `/api/v1/status` does not
+  serve its extended settings (`lib/plugins/index.js` `extendedClientSettings`). Checked against the rendered page
+  by `tests_parity/test_treatment_snooze.py`.
 
 ## What this means for the integration
 

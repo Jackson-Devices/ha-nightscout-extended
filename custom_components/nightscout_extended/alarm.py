@@ -1,7 +1,7 @@
 """Read-only threshold indication following Nightscout simple alarms."""
 
 from datetime import UTC, datetime, timedelta
-from math import floor, isfinite
+from math import floor, inf, isfinite
 from typing import Any
 
 _FRESHNESS = timedelta(minutes=10)
@@ -63,6 +63,62 @@ _SIMPLE_REQUESTS = {"urgent_high": (_URGENT, "high"), "high": (_WARN, "high"),
 _AR2_FRESHNESS_MS = 600_000  # lib/plugins/ar2.js checkNotifications: no alarm once the last SGV is older
 
 
+_MANUAL_TREATMENTS = ("BG Check", "Meal Bolus", "Carb Correction", "Correction Bolus")
+_FLOORED_BOLUSES = ("Meal Bolus", "Correction Bolus")
+_TREATMENT_CURRENT = timedelta(minutes=10)  # lib/plugins/treatmentnotify.js isCurrent
+
+
+def _snooze_until_for_floor(
+    treatments: list[Any], mbg_time: datetime | None, floor: float, now: datetime,
+) -> datetime | None:
+    """treatmentnotify.js checkNotifications with this includeBolusesOver: until when it snoozes, else None."""
+    kept = []
+    for treatment in treatments:
+        entered = treatment.entered_by
+        ok = True
+        if entered and (entered.startswith("openaps://") or entered.startswith("loop://")):
+            ok = treatment.event_type in _MANUAL_TREATMENTS
+        if ok and treatment.insulin_number is not None and treatment.event_type in _FLOORED_BOLUSES:
+            ok = treatment.insulin_number >= floor
+        if ok:
+            kept.append(treatment)
+    # sandbox.js lastEntry: the newest not in the future; announcements do not snooze (autoSnoozeAlarms).
+    last = next((t for t in reversed(kept) if t.time <= now), None)
+    if last is None or last.announcement:
+        return None
+    current = [when for when in (last.time, mbg_time)
+               if when is not None and when <= now and now - when < _TREATMENT_CURRENT]
+    return max(current) + _TREATMENT_CURRENT if current else None
+
+
+def treatment_snooze_until(
+    treatments: list[Any], mbg_time: datetime | None, snooze: dict[str, Any] | None, now: datetime,
+) -> datetime | None:
+    """Until when the server snoozes alarms for a recent treatment (lib/plugins/treatmentnotify.js), else None.
+
+    Treatments automated by OpenAPS or Loop count only if they are of a manual type, and Meal or Correction Boluses
+    whose insulin is a number count only from includeBolusesOver up. While the newest remaining treatment, or the
+    newest meter BG, is less than 10 minutes old, and that newest treatment is not an announcement, the server snoozes
+    every alarm (an urgent snooze, autoSnoozeAlarms) and its page clears it. The server's silence can outlast those
+    10 minutes by up to its snooze length, from the moment it acknowledged the alarm; Home Assistant cannot see that
+    moment and shows the alarm again once the treatment is no longer recent.
+
+    Nightscout does not serve includeBolusesOver (treatmentnotify is a server-only plugin, so /api/v1/status leaves
+    out its settings). With no floor configured in Home Assistant this snoozes only when every floor would: the
+    alarm is never hidden where the server may still raise it.
+    """
+    if not snooze or not snooze["enabled"]:
+        return None
+    floor = snooze["include_boluses_over"]
+    if floor is not None:
+        return _snooze_until_for_floor(treatments, mbg_time, floor, now)
+    # Each bolus is kept from -inf up to its insulin; these floors give every set of kept treatments there can be.
+    floors = {-inf, inf} | {t.insulin_number for t in treatments
+                            if t.insulin_number is not None and t.event_type in _FLOORED_BOLUSES}
+    until = [_snooze_until_for_floor(treatments, mbg_time, f, now) for f in floors]
+    return None if None in until else min(until)
+
+
 def evaluate_page_alarm(
     simple: tuple[str | None, datetime | None],
     forecast_level: int | None,
@@ -71,6 +127,7 @@ def evaluate_page_alarm(
     latest_time: datetime | None,
     settings: dict[str, Any] | None,
     now: datetime,
+    snooze_until: datetime | None = None,
 ) -> tuple[str | None, datetime | None]:
     """The alarm Nightscout's page raises for this reading, and until when.
 
@@ -98,6 +155,9 @@ def evaluate_page_alarm(
     if winner is None:
         return "none", simple_until
     level, side, until = winner
+    if snooze_until is not None and now < snooze_until:
+        # Snoozed for a recent treatment (treatment_snooze_until): no alarm until the snooze ends.
+        return "none", min(until, snooze_until)
 
     flags, thresholds = settings["site_flags"], settings["site_thresholds_mgdl"]
     for_high = latest_mgdl >= thresholds["low"]

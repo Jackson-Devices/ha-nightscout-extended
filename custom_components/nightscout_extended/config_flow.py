@@ -25,6 +25,7 @@ from .api import NightscoutAuthError, NightscoutClient, NightscoutConnectionErro
 from .const import (
     ALARM_THRESHOLD_OPTIONS,
     CONF_SCAN_INTERVAL,
+    CONF_TREATMENT_BOLUS_FLOOR,
     CONF_USE_API_SECRET,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
@@ -37,6 +38,8 @@ PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 ALARM_THRESHOLD = NumberSelector(
     NumberSelectorConfig(mode=NumberSelectorMode.BOX, step="any", unit_of_measurement=UNIT_MGDL)
 )
+
+BOLUS_FLOOR = NumberSelector(NumberSelectorConfig(mode=NumberSelectorMode.BOX, step="any", unit_of_measurement="U"))
 
 
 def _normalize_url(url: str) -> str:
@@ -140,6 +143,14 @@ class NightscoutExtendedOptionsFlow(OptionsFlow):
                     continue
                 overrides[key] = options[option] = value
 
+            options.pop(CONF_TREATMENT_BOLUS_FLOOR, None)
+            if CONF_TREATMENT_BOLUS_FLOOR in user_input:
+                floor = finite_threshold_mgdl(user_input[CONF_TREATMENT_BOLUS_FLOOR])
+                if floor is None:
+                    errors[CONF_TREATMENT_BOLUS_FLOOR] = "invalid_bolus_floor"
+                else:
+                    options[CONF_TREATMENT_BOLUS_FLOOR] = floor
+
             coordinator = getattr(self.config_entry, "runtime_data", None)
             site_thresholds = coordinator.site_alarm_thresholds_mgdl if coordinator else {}
             if overrides and not thresholds_ordered(site_thresholds | overrides):
@@ -163,5 +174,8 @@ class NightscoutExtendedOptionsFlow(OptionsFlow):
             value = finite_threshold_mgdl(values.get(option))
             description = {"suggested_value": value} if value is not None else None
             fields[vol.Optional(option, description=description)] = ALARM_THRESHOLD
+        floor = finite_threshold_mgdl(values.get(CONF_TREATMENT_BOLUS_FLOOR))
+        fields[vol.Optional(CONF_TREATMENT_BOLUS_FLOOR,
+                            description={"suggested_value": floor} if floor is not None else None)] = BOLUS_FLOOR
 
         return self.async_show_form(step_id="init", data_schema=vol.Schema(fields), errors=errors)

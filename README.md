@@ -25,10 +25,20 @@ integration only provides glucose. This one can run alongside it.
 | Last carbs | g | Most recent treatment with carbs; attributes `time`, `event_type`, `notes` |
 | Last insulin | U | Most recent treatment with insulin; same attributes |
 | Current basal | U/h | Disabled by default; enable it if you use a pump |
-| Glucose alarm | – | The alarm your Nightscout page raises for the newest reading: `urgent_high`, `high`, `low`, `urgent_low`, `urgent` or `warning` (an AR2 forecast alarm that names no side), or `none`; attribute `until`. The same as the glucose sensor's `site_alarm`, as a state of its own for automations and history, so the glucose sensor stays a plain number for graphs and statistics |
+| Glucose alarm | – | The alarm your Nightscout page raises for the newest reading: `urgent_high`, `high`, `low`, `urgent_low`, `urgent` or `warning` (an AR2 forecast alarm that names no side), or `none`; attributes `until` and `snoozed_until`. The same as the glucose sensor's `site_alarm`, as a state of its own for automations and history, so the glucose sensor stays a plain number for graphs and statistics |
 
 The glucose sensor's state is always the number, also at Nightscout's meter limits, where the page prints `LOW`
 (below 40 mg/dL) or `HIGH` (above 400). The card can show that text: see `limit_text` below.
+
+**Alarms after a treatment.** Like Nightscout (its treatment notifications, on wherever Care Portal is), the glucose
+alarm is `none` while the newest treatment, or the newest meter BG, is less than 10 minutes old, unless that
+treatment is an announcement; `snoozed_until` says until when. Treatments uploaded by OpenAPS or Loop count only
+if they are BG checks, meal or correction boluses or carb corrections, and meal and correction boluses count only
+from the site's `TREATMENTNOTIFY_INCLUDE_BOLUSES_OVER` up. Nightscout does not report that setting: enter it under
+**Configure** (0 if you never set it). Left blank, Home Assistant silences an alarm only when it would be silenced
+whatever the setting is, so after a bolus alone it keeps alarming while your Nightscout page does not.
+Nightscout's own silence can last up to its snooze length (`TREATMENTNOTIFY_SNOOZE_MINS`, default 10) past those
+10 minutes; Home Assistant shows the alarm again as soon as the treatment is no longer recent.
 
 ### Device sensors
 
@@ -204,7 +214,8 @@ Restart Home Assistant, then go to **Settings → Devices & services → Add int
   **readable** role and paste it here. The API secret works too, but it gives full write access, so a read-only
   token is safer. Leave it empty if your site is publicly readable.
 
-The update interval (default 60 s) can be changed under the integration's **Configure** button.
+The update interval (default 60 s) can be changed under the integration's **Configure** button, which also holds
+the local alarm thresholds and the treatment notifications' bolus setting (see **Alarms after a treatment**).
 
 ## Example: forecast chart
 

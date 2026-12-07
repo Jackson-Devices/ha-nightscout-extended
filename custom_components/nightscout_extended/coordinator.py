@@ -6,10 +6,10 @@ import logging
 from collections.abc import Mapping
 from datetime import timedelta
 from itertools import pairwise
-from math import isfinite
+from math import inf, isfinite
 import re
 from time import monotonic
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -22,6 +22,7 @@ from .api import NightscoutAuthError, NightscoutClient, NightscoutConnectionErro
 from .const import (
     ALARM_THRESHOLD_OPTIONS,
     CONF_SCAN_INTERVAL,
+    CONF_TREATMENT_BOLUS_FLOOR,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_THRESHOLDS_MGDL,
     DOMAIN,
@@ -56,6 +57,8 @@ class AlarmSettings(TypedDict):
     # starts from these (lib/client/browser-settings.js) and checks a raised alarm against them.
     site_flags: dict[str, bool]
     site_thresholds_mgdl: dict[str, float]
+    # treatmentnotify's alarm snooze (alarm.treatment_snooze_until): whether the server runs it, and its bolus floor.
+    treatment_snooze: dict[str, Any]
 
 
 def finite_threshold_mgdl(value: object) -> float | None:
@@ -202,9 +205,16 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
 
         if len(thresholds) != len(ALARM_THRESHOLD_OPTIONS) or not thresholds_ordered(thresholds):
             return None
+        # treatmentnotify runs where enable names it (lib/settings.js enables it with careportal, pushover or
+        # maker). Its includeBolusesOver is not served, so it comes from the options; None when not set. Releases
+        # before it (14.1.0) count every bolus, as a floor of -inf does.
+        floor = finite_threshold_mgdl(self.config_entry.options.get(CONF_TREATMENT_BOLUS_FLOOR))
+        if not self.release.treatment_bolus_floor:
+            floor = -inf
         return {"units": units, "thresholds_mgdl": thresholds, "enabled": enabled,
                 "mgdl_per_mmol": self.release.mgdl_per_mmol, "site_flags": site_flags,
-                "site_thresholds_mgdl": site_thresholds}
+                "site_thresholds_mgdl": site_thresholds,
+                "treatment_snooze": {"enabled": "treatmentnotify" in enable, "include_boluses_over": floor}}
 
     @property
     def site_units(self) -> str | None:

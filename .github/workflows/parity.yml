@@ -85,7 +85,7 @@ jobs:
           cd .parity-legacy
           PARITY_SUBJECT=legacy PARITY_REPORT="$RUNNER_TEMP/parity-report/legacy.json" \
             "$RUNNER_TEMP/parity-venv/bin/python" -m pytest tests_parity --ignore=tests_parity/test_stock_contract.py \
-            --ignore=tests_parity/test_rendered_page.py \
+            --ignore=tests_parity/test_rendered_page.py --ignore=tests_parity/test_treatment_snooze.py \
             -c tests_parity/pytest.ini -p no:cacheprovider --show-capture=no --tb=line -q \
             || echo "Legacy differs from native; see the three-way report."
 

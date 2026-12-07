@@ -22,7 +22,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from homeassistant.util import dt as dt_util
 
-from .alarm import PAGE_ALARMS, evaluate_page_alarm, evaluate_simple_alarm
+from .alarm import PAGE_ALARMS, evaluate_page_alarm, evaluate_simple_alarm, treatment_snooze_until
 from .api import NightscoutData
 from .const import UNIT_MMOL
 from .coordinator import NightscoutConfigEntry, NightscoutCoordinator
@@ -312,13 +312,22 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
 
     def _page_alarm(self, settings: dict[str, Any] | None) -> tuple[str | None, datetime | None]:
         """The alarm the site's own page raises for the newest reading (alarm.evaluate_page_alarm)."""
+        return self._page_alarm_snoozed(settings)[:2]
+
+    def _page_alarm_snoozed(
+        self, settings: dict[str, Any] | None,
+    ) -> tuple[str | None, datetime | None, datetime | None]:
+        """The page's alarm, until when, and until when a recent treatment snoozes an alarm (else None)."""
         if not self.available:
-            return None, None
+            return None, None, None
         data = self.coordinator.data
-        return evaluate_page_alarm(
-            self._simple_alarm(settings), data.forecast_alarm_level, data.forecast_alarm_event,
-            data.alarm_glucose, data.alarm_glucose_time, settings, dt_util.utcnow(),
-        )
+        now = dt_util.utcnow()
+        snooze = treatment_snooze_until(data.treatments, data.mbg_time, settings and settings["treatment_snooze"], now)
+        args = (self._simple_alarm(settings), data.forecast_alarm_level, data.forecast_alarm_event,
+                data.alarm_glucose, data.alarm_glucose_time, settings, now)
+        alarm, until = evaluate_page_alarm(*args, snooze)
+        snoozed = snooze if snooze is not None and evaluate_page_alarm(*args)[0] not in (None, "none") else None
+        return alarm, until, snoozed
 
     @callback
     def _async_cancel_alarm_expiry(self) -> None:
@@ -383,9 +392,11 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
             attrs["simple_alarm"] = alarm
             attrs["simple_alarm_until"] = expiry.isoformat() if expiry is not None else None
             # What the site's page raises: simplealarms and AR2 together, as the card's badge shows it.
-            page_alarm, page_until = self._page_alarm(settings)
+            page_alarm, page_until, snoozed = self._page_alarm_snoozed(settings)
             attrs["site_alarm"] = page_alarm
             attrs["site_alarm_until"] = page_until.isoformat() if page_until is not None else None
+            # A recent treatment snoozes the alarm (treatmentnotify.js): until when, else None.
+            attrs["site_alarm_snoozed_until"] = snoozed.isoformat() if snoozed is not None else None
             attrs["alarm_thresholds_mgdl"] = settings["thresholds_mgdl"] if settings is not None else None
             # For the card's default colour mode: Nightscout's display theme, passed through unchanged.
             site_settings = self.coordinator.status.get("settings")
@@ -409,8 +420,9 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
                 attrs["timeago_warn_minutes"] = timeago["warn"]
                 attrs["timeago_urgent_minutes"] = timeago["urgent"]
         if self.entity_description.key == "glucose_alarm":
-            alarm, until = self._page_alarm(self.coordinator.alarm_settings)
-            attrs = {"until": until.isoformat() if until is not None and alarm != "none" else None}
+            alarm, until, snoozed = self._page_alarm_snoozed(self.coordinator.alarm_settings)
+            attrs = {"until": until.isoformat() if until is not None and alarm != "none" else None,
+                     "snoozed_until": snoozed.isoformat() if snoozed is not None else None}
         if self.entity_description.key == "glucose_delta":
             # Nightscout's own change text and the means it is computed from (bgnow.js calcDelta).
             attrs = {

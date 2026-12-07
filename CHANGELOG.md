@@ -16,6 +16,12 @@ Add a section here before tagging a release.
   stays numeric, so graphs and long-term statistics are unaffected.
 - **Card option `limit_text`.** Shows Nightscout's `LOW` and `HIGH` at the meter limits, as its page does (below
   40 and above 400 mg/dL). Off by default: the card shows the number there.
+- **Alarms are silenced after a treatment, as on your Nightscout page.** Nightscout's treatment notifications
+  silence alarms while a treatment or meter BG is under 10 minutes old; the glucose alarm is now `none` then, with
+  `snoozed_until`, and the card's badge follows. Automated OpenAPS and Loop treatments and announcements do not
+  silence it. Nightscout does not report its `TREATMENTNOTIFY_INCLUDE_BOLUSES_OVER`, so it is a new option; left
+  blank, a bolus alone does not silence the alarm in Home Assistant. Home Assistant shows the alarm again once the
+  treatment is 10 minutes old, even where Nightscout's longer snooze keeps it silent.
 - **Device sensors** for the cannula, sensor, insulin and pump battery ages, the uploader battery, the pump
   (reservoir, battery, status) and the OpenAPS and Loop status. Each exists only where the site enables the plugin,
   and carries the value, pill text and level the connected release computes.
@@ -48,6 +54,12 @@ Add a section here before tagging a release.
   `-0.00`), COB in tenths of a gram (`12.5 g`, not `13 g`). The COB sensor suggests one decimal place.
 
 ### Tested
+- **Alarm silencing after treatments against the rendered page** (`tests_parity/test_treatment_snooze.py`): a fresh
+  stock server per case, an urgent low reading after: no treatment, a meal bolus 1 and 11 minutes before, a Loop
+  temp basal, an OpenAPS correction bolus, an announcement (alone and after a bolus), a BG check, a meter BG with
+  an older treatment and alone, and a treatment after the alarm is already showing. The glucose alarm entity must
+  be the alarm the page raises, with `snoozed_until` when the treatment is 10 minutes old; without the bolus
+  setting it must never show less alarm than the page. Passes on 14.1.0 (which has no bolus setting) and 15.0.9.
 - **Device plugins against stock** (`tests_parity/test_device_plugins.py`): a stock server with the device plugins
   enabled, at their defaults and with every limit and display option changed. In four scenarios (nothing recorded;
   ages, pump, uploader and both loops; a restarted sensor, empty reservoir, volts, a suspended pump and failed

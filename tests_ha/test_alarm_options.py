@@ -11,7 +11,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.nightscout_extended.api import PROPERTIES
 from custom_components.nightscout_extended import coordinator as coordinator_module
 from custom_components.nightscout_extended.api import NightscoutAuthError, NightscoutConnectionError
-from custom_components.nightscout_extended.const import CONF_SCAN_INTERVAL, DOMAIN
+from custom_components.nightscout_extended.const import CONF_SCAN_INTERVAL, CONF_TREATMENT_BOLUS_FLOOR, DOMAIN
 
 URL = "https://ns.example.com"
 OVERRIDES = {
@@ -41,6 +41,7 @@ async def _setup(hass, aioclient_mock, status=STATUS, options=None):
         f"{URL}/api/v2/properties/{PROPERTIES}", json={}
     )
     aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
+    aioclient_mock.get(f"{URL}/api/v1/entries.json", json=[])
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_URL: URL}, options=options or {})
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -69,6 +70,8 @@ async def test_options_override_independently_and_clear(hass, aioclient_mock):
         # The page's own switches and thresholds, as served: local overrides never reach them.
         "site_flags": {"urgent_low": True, "low": False, "high": True, "urgent_high": True},
         "site_thresholds_mgdl": SITE_THRESHOLDS,
+        # STATUS enables no treatmentnotify; no bolus floor is set (Nightscout does not serve it).
+        "treatment_snooze": {"enabled": False, "include_boluses_over": None},
     }
 
     result = await _form(hass, entry)
@@ -121,6 +124,37 @@ async def test_options_validate_effective_order(hass, aioclient_mock):
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert entry.runtime_data.alarm_settings["thresholds_mgdl"]["urgent_high"] == 190.1
+
+
+async def test_treatment_bolus_floor_option_sets_validates_and_clears(hass, aioclient_mock):
+    status = deepcopy(STATUS)
+    status["settings"]["enable"].append("treatmentnotify")
+    # Even if a status carried the plugin's settings, they are not read: stock never serves them.
+    status["extendedSettings"] = {"treatmentnotify": {"includeBolusesOver": 3}}
+    entry = await _setup(hass, aioclient_mock, status=status)
+    assert entry.runtime_data.alarm_settings["treatment_snooze"] == {"enabled": True, "include_boluses_over": None}
+
+    form = await _form(hass, entry)
+    assert not _field(form, CONF_TREATMENT_BOLUS_FLOOR).description
+    for bad in (float("nan"), float("inf")):
+        result = await hass.config_entries.options.async_configure(
+            form["flow_id"], {CONF_SCAN_INTERVAL: 60, CONF_TREATMENT_BOLUS_FLOOR: bad})
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {CONF_TREATMENT_BOLUS_FLOOR: "invalid_bolus_floor"}
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {CONF_SCAN_INTERVAL: 60, CONF_TREATMENT_BOLUS_FLOOR: 0})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.options[CONF_TREATMENT_BOLUS_FLOOR] == 0
+    assert entry.runtime_data.alarm_settings["treatment_snooze"] == {"enabled": True, "include_boluses_over": 0}
+
+    form = await _form(hass, entry)
+    assert _field(form, CONF_TREATMENT_BOLUS_FLOOR).description["suggested_value"] == 0
+    result = await hass.config_entries.options.async_configure(form["flow_id"], {CONF_SCAN_INTERVAL: 60})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert CONF_TREATMENT_BOLUS_FLOOR not in entry.options
+    assert entry.runtime_data.alarm_settings["treatment_snooze"]["include_boluses_over"] is None
 
 
 @pytest.mark.parametrize(

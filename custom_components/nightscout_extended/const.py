@@ -4,6 +4,8 @@ DOMAIN = "nightscout_extended"
 
 CONF_USE_API_SECRET = "use_api_secret"
 CONF_SCAN_INTERVAL = "scan_interval"
+# The site's TREATMENTNOTIFY_INCLUDE_BOLUSES_OVER (insulin units). Nightscout does not serve it; unset means unknown.
+CONF_TREATMENT_BOLUS_FLOOR = "treatment_notify_boluses_over"
 
 # The order is also the order in which Nightscout validates raw mg/dL thresholds.
 ALARM_THRESHOLD_OPTIONS = {

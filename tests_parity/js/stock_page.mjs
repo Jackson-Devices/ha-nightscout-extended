@@ -15,6 +15,9 @@
 //   { op: "pills", base, expect }           open a fresh stock page (its own browser context, alarms off) once the
 //                                           server holds the data under test, wait for the pills of the plugins in
 //                                           `expect`, and report every pill: classes, label and value text
+//   { op: "holds", treatments, mbgs }      wait until the alarms page's own data (sent by its server, from the data the
+//                                           server holds in memory) has a treatment of each { eventType, mills } and a
+//                                           meter BG at each of the `mbgs` times
 //   { op: "close" }
 // Colours are what the browser computed (getComputedStyle), behind the reading and of its text.
 import { createRequire } from "node:module";
@@ -41,7 +44,7 @@ const INSTRUMENT = `(() => {
     const alarms = client.alarmSocket || client.socket;
     for (const name of ["alarm", "urgent_alarm", "clear_alarm"]) {
       alarms.on(name, (notify) => window.__parity.alarms.push(
-        { event: name, level: notify && notify.level, title: notify && notify.title }));
+        { event: name, level: notify && notify.level, title: notify && notify.title, group: notify && notify.group }));
     }
   }, 5);
 })();`;
@@ -208,6 +211,24 @@ const commands = {
     } finally {
       await context.close();
     }
+  },
+  async holds({ treatments, mbgs }) {
+    try {
+      await pages.alarms.waitForFunction(({ treatments, mbgs }) => {
+        const ddata = window.Nightscout.client.ddata;
+        return treatments.every((want) => (ddata.treatments || []).some((row) => row.eventType === want.eventType
+          && row.mills === want.mills))
+          && mbgs.every((mills) => (ddata.mbgs || []).some((row) => row.mills === mills));
+      }, { treatments, mbgs }, { timeout: 30000 });
+    } catch (error) {
+      const held = await pages.alarms.evaluate(() => ({
+        treatments: (window.Nightscout.client.ddata.treatments || []).map((row) => [row.eventType, row.mills]),
+        mbgs: (window.Nightscout.client.ddata.mbgs || []).map((row) => row.mills),
+      }));
+      throw new Error(`the page's data never held ${JSON.stringify({ treatments, mbgs })}: it holds `
+        + `${JSON.stringify(held)}: ${error.message}`);
+    }
+    return {};
   },
   async close() {
     await browser?.close();

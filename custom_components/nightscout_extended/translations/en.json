@@ -40,13 +40,18 @@
           "alarm_urgent_low_mgdl": "Urgent low threshold (mg/dL)",
           "alarm_low_mgdl": "Low threshold (mg/dL)",
           "alarm_high_mgdl": "High threshold (mg/dL)",
-          "alarm_urgent_high_mgdl": "Urgent high threshold (mg/dL)"
+          "alarm_urgent_high_mgdl": "Urgent high threshold (mg/dL)",
+          "treatment_notify_boluses_over": "Treatment notifications: boluses from (U)"
+        },
+        "data_description": {
+          "treatment_notify_boluses_over": "Your site's TREATMENTNOTIFY_INCLUDE_BOLUSES_OVER (0 if you never set it). Nightscout does not report it. Left blank, Home Assistant silences an alarm for a recent treatment only when that holds whatever the setting is."
         }
       }
     },
     "error": {
       "invalid_alarm_threshold": "Enter a positive, finite number or leave this field blank.",
-      "alarm_threshold_order": "The combined Nightscout and Home Assistant thresholds must increase from urgent low to low, high, and urgent high. Change or clear the conflicting overrides."
+      "alarm_threshold_order": "The combined Nightscout and Home Assistant thresholds must increase from urgent low to low, high, and urgent high. Change or clear the conflicting overrides.",
+      "invalid_bolus_floor": "Enter a finite number or leave this field blank."
     }
   },
   "entity": {
