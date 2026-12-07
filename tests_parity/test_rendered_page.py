@@ -9,8 +9,10 @@ Every reading either side of each threshold the server serves is then written to
 * Home Assistant refreshes from the same server, and the card renders those states in the same browser.
 
 The card's text, the colour behind it and its text colour must equal the page's, and the card's alarm badge and the
-glucose alarm entity must show the alarm the page raises. The card is rendered twice: by default (numeric at the
-meter limits, owner decision E-1d) and with `limit_text`, whose text must equal the page's for every reading.
+glucose alarm entity must show the alarm the page raises. The card is rendered twice: by default (numeric wherever
+the page prints LOW or HIGH, owner decision E-1d) and with `limit_text`, whose text must equal the page's for every
+reading. The glucose sensor must be the reading written, and the glucose alarm sensor's `page_text` the page's LOW
+or HIGH (None where the page prints the number).
 Expected values come only from the stock page and server: nothing here knows a
 threshold, a colour or an alarm rule. Thresholds are given to the server as a site owner would configure them,
 including values it adjusts itself (a target bottom at or above the target top) and, on mmol sites, values it
@@ -30,6 +32,7 @@ import math
 import pytest
 from homeassistant.const import CONF_API_KEY, CONF_URL
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
@@ -149,6 +152,9 @@ async def test_card_matches_the_rendered_stock_page_across_thresholds(
     entry = MockConfigEntry(domain=DOMAIN, unique_id=SWEEP_URL, title="Parity",
                             data={CONF_URL: SWEEP_URL, CONF_API_KEY: sweep.secret, CONF_USE_API_SECRET: True})
     entry.add_to_hass(hass)
+    # The glucose alarm sensor starts disabled; enable it as a user would, before setup.
+    er.async_get(hass).async_get_or_create("sensor", DOMAIN, f"{SWEEP_URL}_glucose_alarm", config_entry=entry,
+                                           suggested_object_id="parity_glucose_alarm")
     assert await hass.config_entries.async_setup(entry.entry_id), "integration failed to set up against stock"
     await hass.async_block_till_done()
     coordinator = entry.runtime_data
@@ -190,11 +196,10 @@ async def test_card_matches_the_rendered_stock_page_across_thresholds(
                              config={"limit_text": True})
 
             shown = page["paint"]
-            if 39 < mgdl < 40 and card["text"] == numeric[mgdl] and shown["text"] == "LOW":
-                # The page shows LOW for every reading below 40 (updateCurrentSGV); E-1d's decision names 39.
-                mismatches.append({"mgdl": mgdl, "what": "E-1d scope", "page": shown["text"], "card": card["text"],
-                                   "needs_owner_approval": "E-1d for readings between 39 and 40"})
-            elif mgdl == 39 or mgdl > 400:
+            # The page prints LOW from 39 up to 40 and HIGH above 400 (updateCurrentSGV). The numeric outputs (the
+            # glucose sensor, the card by default) carry the number there (E-1d, at every such reading); the page's
+            # text is the glucose alarm sensor's page_text.
+            if 39 <= mgdl < 40 or mgdl > 400:
                 label = "LOW" if mgdl < 40 else "HIGH"
                 if shown["text"] != label:
                     mismatches.append({"mgdl": mgdl, "what": "stock label", "page": shown["text"], "expected": label})
@@ -204,18 +209,26 @@ async def test_card_matches_the_rendered_stock_page_across_thresholds(
                     note_exception("E-1d", {"mgdl": mgdl, "nightscout": shown["text"], "current": card["text"]})
                 else:
                     mismatches.append({"mgdl": mgdl, "what": "text", "nightscout": numeric[mgdl], "card": card["text"]})
-            elif card["text"] != shown["text"]:
-                mismatches.append({"mgdl": mgdl, "what": "text", "page": shown["text"], "card": card["text"]})
+                expected_page_text = shown["text"]
+            else:
+                if card["text"] != shown["text"]:
+                    mismatches.append({"mgdl": mgdl, "what": "text", "page": shown["text"], "card": card["text"]})
+                expected_page_text = None
+            alarm_entity = hass.states.get("sensor.parity_glucose_alarm")
+            if alarm_entity is None or alarm_entity.attributes.get("page_text") != expected_page_text:
+                mismatches.append({"mgdl": mgdl, "what": "alarm page_text", "page": shown["text"],
+                                   "entity": alarm_entity and alarm_entity.attributes.get("page_text")})
 
             if limits["text"] != shown["text"]:
                 mismatches.append({"mgdl": mgdl, "what": "limit_text text", "page": shown["text"],
                                    "card": limits["text"]})
-            # The glucose sensor's own state is a number in every case (in the site's unit), for graphs and statistics.
+            # The glucose sensor's own state is the served number in every case (in the site's unit), for graphs and
+            # statistics: on mg/dL sites exactly the reading written, 39.9 included.
             try:
                 numeric_state = math.isfinite(float(glucose.state))
             except ValueError:
                 numeric_state = False
-            if not numeric_state:
+            if not numeric_state or (settings["units"] != "mmol" and float(glucose.state) != mgdl):
                 mismatches.append({"mgdl": mgdl, "what": "glucose state", "state": glucose.state})
 
             for mode, rendered in (("default", card), ("limit_text", limits)):

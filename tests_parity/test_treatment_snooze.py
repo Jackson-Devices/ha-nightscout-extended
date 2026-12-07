@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from homeassistant.const import CONF_API_KEY, CONF_URL
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.nightscout_extended.const import CONF_TREATMENT_BOLUS_FLOOR, CONF_USE_API_SECRET, DOMAIN
@@ -101,6 +102,12 @@ def _page_alarm(observed: dict):
 ENTITY = {None: "none", ("urgent", "LOW"): "urgent_low"}
 
 
+def _enable_alarm(hass: HomeAssistant, entry) -> None:
+    """The glucose alarm sensor starts disabled; enable it as a user would, before setup."""
+    er.async_get(hass).async_get_or_create("sensor", DOMAIN, f"{SNOOZE_URL}_glucose_alarm", config_entry=entry,
+                                           suggested_object_id="parity_glucose_alarm")
+
+
 async def _entity(hass: HomeAssistant, entry) -> tuple[str | None, str | None]:
     await entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
@@ -120,6 +127,7 @@ async def test_glucose_alarm_entity_follows_the_treatment_snooze(hass: HomeAssis
                                 data={CONF_URL: SNOOZE_URL, CONF_API_KEY: site.secret, CONF_USE_API_SECRET: True},
                                 options={CONF_TREATMENT_BOLUS_FLOOR: 0})
         entry.add_to_hass(hass)
+        _enable_alarm(hass, entry)
         assert await hass.config_entries.async_setup(entry.entry_id), "integration failed to set up against stock"
         await hass.async_block_till_done()
         browser = Browser()
@@ -186,6 +194,7 @@ async def test_a_treatment_after_the_alarm_clears_page_and_entity(hass: HomeAssi
                                 data={CONF_URL: SNOOZE_URL, CONF_API_KEY: site.secret, CONF_USE_API_SECRET: True},
                                 options={CONF_TREATMENT_BOLUS_FLOOR: 0})
         entry.add_to_hass(hass)
+        _enable_alarm(hass, entry)
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         browser = Browser()

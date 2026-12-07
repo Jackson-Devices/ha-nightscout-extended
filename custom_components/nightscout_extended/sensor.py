@@ -22,7 +22,15 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from homeassistant.util import dt as dt_util
 
-from .alarm import PAGE_ALARMS, evaluate_page_alarm, evaluate_simple_alarm, treatment_snooze_until
+from .alarm import (
+    FRESHNESS_STATES,
+    PAGE_ALARMS,
+    evaluate_page_alarm,
+    evaluate_simple_alarm,
+    page_text,
+    timeago_status,
+    treatment_snooze_until,
+)
 from .api import NightscoutData
 from .const import UNIT_MMOL
 from .coordinator import NightscoutConfigEntry, NightscoutCoordinator
@@ -239,14 +247,26 @@ SENSORS: tuple[NightscoutSensorDescription, ...] = (
         value_fn=_forecast(30),
         attrs_fn=_forecast_attrs,
     ),
-    # The alarm the site's own page raises for the newest reading (alarm.evaluate_page_alarm), as a state of its
-    # own so that the glucose sensor stays numeric for graphs and statistics.
+    # The alarm the site's own page raises for the newest reading (alarm.evaluate_page_alarm), and what the page
+    # prints instead of the number (LOW, HIGH, a CGM error code), as an entity of its own: the glucose sensor is
+    # always the served number. Disabled until the user enables it, as Home Assistant does for optional entities.
     NightscoutSensorDescription(
         key="glucose_alarm",
         translation_key="glucose_alarm",
         device_class=SensorDeviceClass.ENUM,
         options=list(PAGE_ALARMS),
+        entity_registry_enabled_default=False,
         value_fn=lambda d: None,  # computed by the entity: it needs the site's alarm settings and the clock
+    ),
+    # Nightscout's Time Ago status for the newest entry (alarm.timeago_status): current, or the stale-data alarm
+    # the page raises. Disabled until the user enables it.
+    NightscoutSensorDescription(
+        key="glucose_freshness",
+        translation_key="glucose_freshness",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(FRESHNESS_STATES),
+        entity_registry_enabled_default=False,
+        value_fn=lambda d: None,  # computed by the entity: it needs the site's Time Ago limits and the clock
     ),
 )
 
@@ -298,7 +318,7 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
     @property
     def _tracks_alarm(self) -> bool:
         """Whether this entity shows an alarm that ends on its own and must be rewritten when it does."""
-        return self.entity_description.key in ("glucose", "glucose_alarm")
+        return self.entity_description.key in ("glucose", "glucose_alarm", "glucose_freshness")
 
     def _simple_alarm(self, settings: dict[str, Any] | None) -> tuple[str | None, datetime | None]:
         if not self.available:
@@ -329,6 +349,13 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
         snoozed = snooze if snooze is not None and evaluate_page_alarm(*args)[0] not in (None, "none") else None
         return alarm, until, snoozed
 
+    def _freshness(self) -> tuple[str | None, datetime | None]:
+        """Nightscout's Time Ago status for the newest entry and when it next changes (alarm.timeago_status)."""
+        if not self.available:
+            return None, None
+        return timeago_status(self.coordinator.data.alarm_glucose_time, self.coordinator.timeago_minutes,
+                              dt_util.utcnow())
+
     @callback
     def _async_cancel_alarm_expiry(self) -> None:
         cancel = self._cancel_alarm_expiry
@@ -341,8 +368,9 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
         self._async_cancel_alarm_expiry()
         settings = self.coordinator.alarm_settings
         now = dt_util.utcnow()
-        expiries = [when for _, when in (self._simple_alarm(settings), self._page_alarm(settings))
-                    if when is not None and when > now]
+        changes = ((self._freshness(),) if self.entity_description.key == "glucose_freshness"
+                   else (self._simple_alarm(settings), self._page_alarm(settings)))
+        expiries = [when for _, when in changes if when is not None and when > now]
         if not expiries:
             return
         expiry = min(expiries)
@@ -353,6 +381,8 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
                 return
             self._cancel_alarm_expiry = None
             self.async_write_ha_state()
+            # The next change: freshness goes from warn to urgent, a snooze ends before its alarm does.
+            self._async_schedule_alarm_expiry()
 
         cancel = async_track_point_in_utc_time(self.hass, expire, expiry)
         self._cancel_alarm_expiry = cancel
@@ -361,6 +391,8 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
     def native_value(self) -> float | int | str | datetime | None:
         if self.entity_description.key == "glucose_alarm":
             return self._page_alarm(self.coordinator.alarm_settings)[0]
+        if self.entity_description.key == "glucose_freshness":
+            return self._freshness()[0]
         value = self.entity_description.value_fn(self.coordinator.data)
         if isinstance(value, float) and value.is_integer():
             return int(value)  # Nightscout's mg/dL values are whole numbers; avoid "155.0"
@@ -422,7 +454,16 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
         if self.entity_description.key == "glucose_alarm":
             alarm, until, snoozed = self._page_alarm_snoozed(self.coordinator.alarm_settings)
             attrs = {"until": until.isoformat() if until is not None and alarm != "none" else None,
-                     "snoozed_until": snoozed.isoformat() if snoozed is not None else None}
+                     "snoozed_until": snoozed.isoformat() if snoozed is not None else None,
+                     # What the page prints instead of the number: LOW, HIGH, a CGM error code ("" for 9).
+                     "page_text": page_text(data.alarm_glucose) if self.available else None}
+        if self.entity_description.key == "glucose_freshness":
+            status, change = self._freshness()
+            timeago = self.coordinator.timeago_minutes or {}
+            reading = data.alarm_glucose_time if self.available else None
+            attrs = {"warn_minutes": timeago.get("warn"), "urgent_minutes": timeago.get("urgent"),
+                     "source_time": reading.isoformat() if reading is not None else None,
+                     "next_change": change.isoformat() if change is not None else None}
         if self.entity_description.key == "glucose_delta":
             # Nightscout's own change text and the means it is computed from (bgnow.js calcDelta).
             attrs = {

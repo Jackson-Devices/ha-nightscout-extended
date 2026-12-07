@@ -57,7 +57,69 @@ def evaluate_simple_alarm(
 # Every alarm evaluate_page_alarm names: the glucose alarm sensor's states.
 PAGE_ALARMS = ("urgent_high", "high", "warning", "urgent", "low", "urgent_low", "none")
 
+# lib/plugins/timeago.js checkStatus: the glucose freshness sensor's states.
+FRESHNESS_STATES = ("current", "warn", "urgent")
+
+# lib/plugins/errorcodes.js code2Display (the same in every release from 14.1.0 to 15.0.9).
+_ERROR_CODE_TEXT = {1: "?SN", 2: "?MD", 3: "?NA", 5: "?NC", 6: "?CD", 9: "?AD", 10: "???", 12: "?RF"}
+
 _URGENT, _WARN = 2, 1  # lib/constants.json LEVEL_URGENT, LEVEL_WARN
+
+
+def _js_number_text(value: float) -> str:
+    """JavaScript's String(number) for the values an entry can hold: whole numbers without a decimal point."""
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
+
+
+def page_text(mgdl: float | None) -> str | None:
+    """What Nightscout's page prints instead of the number for the newest entry, else None (it prints the number).
+
+    lib/client/index.js updateCurrentSGV, the same in every release from 14.1.0 to 15.0.9: 9 prints nothing,
+    other values below 39 their CGM error code (errorcodes.toDisplay), 39 up to 40 "LOW", above 400 "HIGH".
+    """
+    if mgdl is None or not isfinite(mgdl):
+        return None
+    if mgdl == 9:
+        return ""
+    if mgdl < 39:
+        return _ERROR_CODE_TEXT.get(int(mgdl)) if float(mgdl).is_integer() and int(mgdl) in _ERROR_CODE_TEXT \
+            else f"{_js_number_text(mgdl)}??"
+    if mgdl < 40:
+        return "LOW"
+    if mgdl > 400:
+        return "HIGH"
+    return None
+
+
+def timeago_status(
+    reading_time: datetime | None, limits: dict[str, float | None] | None, now: datetime,
+) -> tuple[str | None, datetime | None]:
+    """lib/plugins/timeago.js checkStatus for the newest entry, and when it next changes (else None).
+
+    Stale once the entry is more than the limit old, in whole milliseconds as the page counts (`sbx.time -
+    mills > mins`), urgent before warn; a disabled limit never applies. With no entry the page says current. The
+    page alarms for every status but current (lib/client/index.js checkTimeAgoAlarm). None when the site's
+    Time Ago settings cannot be read.
+    """
+    if limits is None:
+        return None, None
+    if reading_time is None:
+        return "current", None
+    age_ms = floor((now - reading_time) / timedelta(milliseconds=1))
+    changes = []
+    status = "current"
+    for name in ("urgent", "warn"):
+        minutes = limits[name]
+        if minutes is None:
+            continue
+        limit_ms = minutes * 60000
+        if age_ms > limit_ms:
+            if status == "current":
+                status = name
+        else:
+            # The first whole millisecond past the limit.
+            changes.append(reading_time + timedelta(milliseconds=floor(limit_ms) + 1))
+    return status, (min(changes) if changes else None)
 _SIMPLE_REQUESTS = {"urgent_high": (_URGENT, "high"), "high": (_WARN, "high"),
                     "low": (_WARN, "low"), "urgent_low": (_URGENT, "low")}
 _AR2_FRESHNESS_MS = 600_000  # lib/plugins/ar2.js checkNotifications: no alarm once the last SGV is older

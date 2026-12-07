@@ -63,6 +63,14 @@
       },
       "loop_status": {
         "default": "mdi:sync"
+      },
+      "glucose_freshness": {
+        "default": "mdi:clock-check-outline",
+        "state": {
+          "current": "mdi:clock-check-outline",
+          "warn": "mdi:clock-alert-outline",
+          "urgent": "mdi:clock-alert"
+        }
       }
     },
     "calendar": {

@@ -144,6 +144,14 @@
       },
       "loop_status": {
         "name": "Loop status"
+      },
+      "glucose_freshness": {
+        "name": "Glucose freshness",
+        "state": {
+          "current": "Current",
+          "warn": "Stale (warning)",
+          "urgent": "Stale (urgent)"
+        }
       }
     },
     "calendar": {

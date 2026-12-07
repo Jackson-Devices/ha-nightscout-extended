@@ -11,11 +11,16 @@ Add a section here before tagging a release.
   or an unreadable version, Home Assistant raises a repair notice saying so and the glucose sensor's
   `site_release_tested` is `false` (`site_release` is the version reported). The notice clears itself once the site
   reports a tested release. Before, such a site silently got the nearest release's rules.
-- **Glucose alarm sensor.** The alarm your Nightscout page raises (`site_alarm`) as an entity of its own:
-  `urgent_high`, `high`, `low`, `urgent_low`, `urgent`, `warning` or `none`, with `until`. The glucose sensor
-  stays numeric, so graphs and long-term statistics are unaffected.
+- **Glucose alarm sensor** (disabled by default). The alarm your Nightscout page raises (`site_alarm`) as an
+  entity of its own: `urgent_high`, `high`, `low`, `urgent_low`, `urgent`, `warning` or `none`, with `until`. The
+  glucose sensor stays numeric, so graphs and long-term statistics are unaffected.
 - **Card option `limit_text`.** Shows Nightscout's `LOW` and `HIGH` at the meter limits, as its page does (below
   40 and above 400 mg/dL). Off by default: the card shows the number there.
+- **Glucose freshness sensor** (disabled by default): Nightscout's Time Ago status, `current`, `warn` or
+  `urgent`, as the page computes it; the page raises its stale-data alarm for the last two. It changes at the exact
+  millisecond without waiting for a refresh.
+- **`page_text` on the glucose alarm sensor**: what Nightscout's page prints instead of the number (`LOW`, `HIGH`,
+  a CGM error code). The glucose sensor stays the served number at every value, 39 to 40 mg/dL included.
 - **Alarms are silenced after a treatment, as on your Nightscout page.** Nightscout's treatment notifications
   silence alarms while a treatment or meter BG is under 10 minutes old; the glucose alarm is now `none` then, with
   `snoozed_until`, and the card's badge follows. Automated OpenAPS and Loop treatments and announcements do not
@@ -27,6 +32,8 @@ Add a section here before tagging a release.
   and carries the value, pill text and level the connected release computes.
 
 ### Fixed
+- **Timed alarm changes chain.** When an alarm or snooze ended on its own, the next scheduled change was not set
+  up until the next refresh, so a snooze ending before its alarm left the alarm showing past its end.
 - **Alarm badge shows the alarm your Nightscout page raises.** Before, the badge applied Nightscout's threshold
   alarm rule (simplealarms) on every site and never showed AR2 forecast alarms. A stock site that sets no
   thresholds and no `ALARM_TYPES` runs AR2 alone. On such a site the badge showed threshold alarms the page never

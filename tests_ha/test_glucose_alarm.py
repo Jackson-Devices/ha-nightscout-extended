@@ -13,6 +13,10 @@ from custom_components.nightscout_extended.api import PROPERTIES, parse_properti
 from custom_components.nightscout_extended.const import CONF_SCAN_INTERVAL, CONF_TREATMENT_BOLUS_FLOOR, DOMAIN
 from custom_components.nightscout_extended import sensor
 
+# The glucose alarm and freshness sensors start disabled (entity_registry_enabled_default=False); these tests
+# exercise them, so every entity is enabled here as a user would enable them.
+pytestmark = pytest.mark.usefixtures("entity_registry_enabled_by_default")
+
 URL = "https://ns.example.com"
 GLUCOSE = "sensor.ns_glucose"
 ALARM = "sensor.ns_glucose_alarm"
@@ -437,6 +441,12 @@ async def test_recent_treatment_snoozes_the_page_alarm(
     assert hass.states.get(ALARM).state == "urgent_low"
     assert hass.states.get(ALARM).attributes["snoozed_until"] is None
     assert hass.states.get(GLUCOSE).attributes["site_alarm"] == "urgent_low"
+    # And the alarm itself still ends when the reading is 10 minutes old (simplealarms), also without polling.
+    alarm_end = BASE + timedelta(minutes=10)
+    freezer.move_to(alarm_end)
+    async_fire_time_changed(hass, alarm_end)
+    await hass.async_block_till_done()
+    assert hass.states.get(ALARM).state == "none"
     assert len(aioclient_mock.mock_calls) == before_calls
     assert await hass.config_entries.async_unload(entry.entry_id)
 
@@ -482,4 +492,106 @@ async def test_unreadable_meter_bg_response_fails_closed(hass, aioclient_mock, f
     assert entry.runtime_data.last_update_success is False
     assert hass.states.get(ALARM).state == STATE_UNAVAILABLE
     assert hass.states.get(GLUCOSE).state == STATE_UNAVAILABLE
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+FRESHNESS = "sensor.ns_glucose_freshness"
+
+
+@pytest.mark.parametrize(("mgdl", "state", "text"), [
+    (120, "120", None),
+    (40, "40", None),
+    (400, "400", None),
+    (39.9, "39.9", "LOW"),
+    (39.6, "39.6", "LOW"),
+    (39, "39", "LOW"),
+    (401, "401", "HIGH"),
+    (450.5, "450.5", "HIGH"),
+])
+async def test_glucose_is_the_served_number_and_the_page_text_is_on_the_alarm(
+    hass, aioclient_mock, freezer, mgdl, state, text,
+):
+    # The glucose sensor is the number Nightscout serves, at every value; what the page prints instead of it
+    # (lib/client/index.js updateCurrentSGV) is the glucose alarm sensor's page_text.
+    freezer.move_to(BASE + timedelta(seconds=1))
+    entry = await _setup(hass, aioclient_mock, _properties(mgdl))
+    assert hass.states.get(GLUCOSE).state == state
+    assert hass.states.get(ALARM).attributes["page_text"] == text
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(("code", "text"), [
+    (9, ""), (10, "???"), (1, "?SN"), (2, "?MD"), (3, "?NA"), (5, "?NC"), (6, "?CD"), (12, "?RF"), (4, "4??"),
+    (38, "38??"),
+])
+async def test_cgm_error_code_page_text(hass, aioclient_mock, freezer, code, text):
+    freezer.move_to(BASE + timedelta(seconds=1))
+    properties = _properties(120, raw=[{**_row(code), "direction": "Flat"}, _row(120, -300)])
+    entry = await _setup(hass, aioclient_mock, properties)
+    assert hass.states.get(GLUCOSE).attributes["cgm_error_code"] == code
+    assert hass.states.get(ALARM).attributes["page_text"] == text
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def _timeago(warn=True, warn_mins=None, urgent=True, urgent_mins=None):
+    settings = {"alarmTimeagoWarn": warn, "alarmTimeagoUrgent": urgent}
+    if warn_mins is not None:
+        settings["alarmTimeagoWarnMins"] = warn_mins
+    if urgent_mins is not None:
+        settings["alarmTimeagoUrgentMins"] = urgent_mins
+    return settings
+
+
+@pytest.mark.parametrize(("site", "age_ms", "expected"), [
+    # lib/plugins/timeago.js checkStatus: stale once more than the limit old, urgent before warn.
+    (_timeago(), 15 * 60000, "current"),
+    (_timeago(), 15 * 60000 + 1, "warn"),
+    (_timeago(), 30 * 60000, "warn"),
+    (_timeago(), 30 * 60000 + 1, "urgent"),
+    (_timeago(warn=False), 20 * 60000, "current"),
+    (_timeago(warn=False), 30 * 60000 + 1, "urgent"),
+    (_timeago(urgent=False), 90 * 60000, "warn"),
+    (_timeago(warn=False, urgent=False), 600 * 60000, "current"),
+    # Environment overrides are served as strings; JavaScript arithmetic applies.
+    (_timeago(warn_mins="20", urgent_mins="45"), 20 * 60000 + 1, "warn"),
+    (_timeago(warn_mins="20", urgent_mins="45"), 20 * 60000, "current"),
+    (_timeago(warn_mins=0, urgent_mins=0), 15 * 60000 + 1, "warn"),  # 0 || default
+    (_timeago(warn_mins="x"), 600 * 60000, "urgent"),  # NaN never fires
+])
+async def test_freshness_is_nightscout_timeago(hass, aioclient_mock, freezer, site, age_ms, expected):
+    freezer.move_to(BASE + timedelta(milliseconds=age_ms))
+    entry = await _setup(hass, aioclient_mock, _properties(120), site_alarms={**SITE_ALARMS, **site})
+    state = hass.states.get(FRESHNESS)
+    assert state.state == expected
+    assert state.attributes["device_class"] == "enum"
+    assert state.attributes["options"] == ["current", "warn", "urgent"]
+    assert state.attributes["source_time"] == BASE.isoformat()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_freshness_changes_without_polling(hass, aioclient_mock, freezer):
+    freezer.move_to(BASE)
+    entry = await _setup(hass, aioclient_mock, _properties(120), site_alarms={**SITE_ALARMS, **_timeago()})
+    calls = len(aioclient_mock.mock_calls)
+    state = hass.states.get(FRESHNESS)
+    assert state.state == "current"
+    warn_at = BASE + timedelta(minutes=15, milliseconds=1)
+    assert state.attributes["next_change"] == warn_at.isoformat()
+    assert (state.attributes["warn_minutes"], state.attributes["urgent_minutes"]) == (15, 30)
+    for when, expected in ((warn_at - timedelta(milliseconds=1), "current"), (warn_at, "warn"),
+                           (BASE + timedelta(minutes=30, milliseconds=1), "urgent")):
+        freezer.move_to(when)
+        async_fire_time_changed(hass, when)
+        await hass.async_block_till_done()
+        assert hass.states.get(FRESHNESS).state == expected, when
+    assert hass.states.get(FRESHNESS).attributes["next_change"] is None
+    assert len(aioclient_mock.mock_calls) == calls
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_freshness_is_unknown_without_readable_time_ago_settings(hass, aioclient_mock, freezer):
+    freezer.move_to(BASE)
+    entry = await _setup(hass, aioclient_mock, _properties(120),
+                         site_alarms={**SITE_ALARMS, "alarmTimeagoWarn": "true", "alarmTimeagoUrgent": True})
+    assert hass.states.get(FRESHNESS).state == "unknown"
     assert await hass.config_entries.async_unload(entry.entry_id)

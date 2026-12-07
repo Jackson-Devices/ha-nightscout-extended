@@ -352,3 +352,20 @@ async def test_release_issue_clears_when_the_site_reports_a_tested_release(
     coordinator.update_release_issue()
     assert issues.async_get_issue(DOMAIN, f"untested_release_{entry.entry_id}") is None
     assert await hass.config_entries.async_remove(entry.entry_id)
+
+
+async def test_alarm_and_freshness_sensors_start_disabled(hass: HomeAssistant, aioclient_mock):
+    # Optional entities are registered disabled by the integration, as Home Assistant's own integrations do; the
+    # user enables them in the entity settings.
+    from homeassistant.helpers import entity_registry as er
+
+    entry = await _setup(hass, aioclient_mock)
+    registry = er.async_get(hass)
+    for key in ("glucose_alarm", "glucose_freshness"):
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{URL}_{key}")
+        assert entity_id is not None, key
+        assert registry.async_get(entity_id).disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        assert hass.states.get(entity_id) is None
+    # The glucose sensor itself is enabled and numeric.
+    assert hass.states.get("sensor.ns_glucose") is not None
+    assert await hass.config_entries.async_unload(entry.entry_id)

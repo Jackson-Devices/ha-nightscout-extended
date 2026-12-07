@@ -25,10 +25,13 @@ integration only provides glucose. This one can run alongside it.
 | Last carbs | g | Most recent treatment with carbs; attributes `time`, `event_type`, `notes` |
 | Last insulin | U | Most recent treatment with insulin; same attributes |
 | Current basal | U/h | Disabled by default; enable it if you use a pump |
-| Glucose alarm | – | The alarm your Nightscout page raises for the newest reading: `urgent_high`, `high`, `low`, `urgent_low`, `urgent` or `warning` (an AR2 forecast alarm that names no side), or `none`; attributes `until` and `snoozed_until`. The same as the glucose sensor's `site_alarm`, as a state of its own for automations and history, so the glucose sensor stays a plain number for graphs and statistics |
+| Glucose alarm | – | *Disabled by default.* The alarm your Nightscout page raises for the newest reading: `urgent_high`, `high`, `low`, `urgent_low`, `urgent` or `warning` (an AR2 forecast alarm that names no side), or `none`; attributes `until`, `snoozed_until` and `page_text`, what the page prints instead of the number: `LOW` (39 up to 40 mg/dL), `HIGH` (above 400), a CGM error code such as `???`, or empty for code 9; `null` where the page prints the number |
+| Glucose freshness | – | *Disabled by default.* Nightscout's Time Ago status for the newest entry: `current`, `warn` or `urgent`, exactly as the page computes it from the site's Time Ago settings (more than the limit old, in whole milliseconds; a disabled limit never applies). The page raises its stale-data alarm for `warn` and `urgent`. Attributes `warn_minutes`, `urgent_minutes`, `source_time`, `next_change` |
 
-The glucose sensor's state is always the number, also at Nightscout's meter limits, where the page prints `LOW`
-(below 40 mg/dL) or `HIGH` (above 400). The card can show that text: see `limit_text` below.
+The glucose sensor's state is always the number Nightscout serves: 39.9 is 39.9 and 450 is 450, on every release,
+also where the page prints `LOW` (39 up to 40 mg/dL) or `HIGH` (above 400). That text is the glucose alarm
+sensor's `page_text`; the card can show it too (see `limit_text` below). The glucose alarm and freshness sensors
+start disabled: enable them under **Settings → Devices & services → Entities**.
 
 **Alarms after a treatment.** Like Nightscout (its treatment notifications, on wherever Care Portal is), the glucose
 alarm is `none` while the newest treatment, or the newest meter BG, is less than 10 minutes old, unless that

@@ -418,7 +418,7 @@ def _css_colour(value):
 
 def _compare_current_text(mgdl, card, ns, approved):
     """Keep the stock label and HA numeric requirement as independent assertions."""
-    if mgdl == 39 or mgdl > 400:
+    if 39 <= mgdl < 40 or mgdl > 400:
         stock_label = "LOW" if mgdl < 40 else "HIGH"
         if ns["text"] != stock_label:
             return {"mgdl": mgdl, "what": "native presentation label", "expected": stock_label,
@@ -781,7 +781,8 @@ async def test_newest_entry_labelled_mmol_is_not_a_reading(hass: HomeAssistant, 
 
 
 async def test_card_freshness_matches_nightscout_timeago(hass: HomeAssistant, stock, seeded, native_lib):
-    """Either side of the site's Time Ago limits, the card is current exactly when Nightscout's timeago says so.
+    """Either side of the site's Time Ago limits, the card is current, and the glucose freshness sensor has the
+    status, exactly when Nightscout's timeago says so.
 
     Nightscout drops the range colour once timeago.checkStatus is not "current" (adjustCurrentSGVClasses), so the
     stale state and the rendered colours are both compared, 1 ms before, at and 1 ms after each enabled limit.
@@ -798,12 +799,22 @@ async def test_card_freshness_matches_nightscout_timeago(hass: HomeAssistant, st
     shown = await _render_card_cases(hass, stock, seeded, readings, ages_ms=ages)
     native = _native_display(stock, native_lib, [{"mgdl": 120, "ageMs": age} for age in ages], paint=True,
                              now=_render_now(seeded))
+    # The glucose freshness sensor's state for the same ages, from the Time Ago limits the integration read from
+    # this server (alarm.timeago_status, as the entity computes it).
+    from custom_components.nightscout_extended.alarm import timeago_status
+
+    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
+    now = _render_now(seeded)
     mismatches = []
     for age, card, ns in zip(ages, shown, native, strict=True):
         card_current = not str(card["ariaLabel"] or "").startswith("No recent")
         if card_current != (ns["status"] == "current"):
             mismatches.append({"what": "freshness", "age_ms": age, "nightscout": ns["status"],
                                "card": "current" if card_current else "stale"})
+        entity, _ = timeago_status(now - timedelta(milliseconds=age), coordinator.timeago_minutes, now)
+        if entity != ns["status"]:
+            mismatches.append({"what": "freshness sensor", "age_ms": age, "nightscout": ns["status"],
+                               "entity": entity})
         expected = {name: _css_colour(colour) for name, colour in ns["paint"].items()}
         actual = {name: _css_colour(colour) for name, colour in card["paint"].items()}
         if actual != expected:

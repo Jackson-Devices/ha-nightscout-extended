@@ -52,9 +52,13 @@ alarm the site's own page raises, simplealarms and AR2 together, as the rendered
 (`tests_parity/test_rendered_page.py`) compares it (a stock site that sets no threshold and no `ALARM_TYPES` runs
 AR2 alone, so a simplealarms-only badge was wrong there in both directions); keep the glucose sensor numeric; add
 the opt-in card option `limit_text`, which prints the page's own `LOW`/`HIGH` and must equal the page for every
-reading, and a separate glucose alarm entity. Still open for an owner-linked record: whether E-1d's numeric default
-also covers readings between 39 and 40 mg/dL, where the page prints `LOW` (the sweep reports it as
-`needs_owner_approval`). The E-1d record above and `tests_parity/exceptions.json` are unchanged until then.
+reading, and a separate glucose alarm entity. *Owner said in the working session (2026-12-07), not yet recorded with an owner link:* the numeric outputs carry
+the served number wherever the page prints `LOW` or `HIGH` ("39.9 is 39.9 in the numerical output, 39.6 is
+39.6"), so E-1d covers every reading from 39 up to 40 mg/dL as well as 39 and above 400; what the page prints
+there belongs to the glucose alarm sensor (`page_text`). The glucose alarm and glucose freshness sensors start
+disabled. The parity suite applies E-1d to that whole range (`tests_parity/test_rendered_page.py`,
+`test_stock_parity.py`); the E-1d record in `tests_parity/exceptions.json` keeps its linked wording until the
+owner links this decision.
 [Stock display](https://github.com/nightscout/cgm-remote-monitor/blob/9cd304f78a5c12401c9711cbd56d2a12eaca0632/lib/client/index.js#L518) ·
 [Stock alarms](https://github.com/nightscout/cgm-remote-monitor/blob/9cd304f78a5c12401c9711cbd56d2a12eaca0632/lib/plugins/simplealarms.js#L39)
 
