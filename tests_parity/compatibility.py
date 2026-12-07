@@ -89,6 +89,9 @@ MARKERS = {
     "D-24": Marker("lib/server/food.js", r"docs\.map", "v1 food sets created_at on every document (food.js:49-51)"),
 }
 
+# The site profiles tests_parity/stock.sh starts; every release is run with each.
+PROFILES = ("mgdl-default", "mgdl-custom", "mmol-custom")
+
 # Which documented difference can explain a failing test (pytest node id relative to tests_parity, regex).
 EXPLAINS = [
     # Server-only tests (API v3, published schemas): Home Assistant does not use these APIs, so they record how
@@ -337,6 +340,8 @@ def main(argv: list[str] | None = None) -> int:
     table.add_argument("--reports", required=True, type=Path)
     table.add_argument("--markers", type=Path)
     table.add_argument("--out", required=True, type=Path)
+    table.add_argument("--require-complete", action="store_true",
+                       help="fail unless every pinned release has a report for every site profile")
     args = parser.parse_args(argv)
     if args.command == "markers":
         args.out.write_text(json.dumps(collect_markers(), indent=2, sort_keys=True) + "\n")
@@ -347,6 +352,11 @@ def main(argv: list[str] | None = None) -> int:
         data = json.loads(path.read_text())
         if isinstance(data, dict) and "tests" in data and data.get("subject") == "current":
             reports.append(data)
+    if args.require_complete:
+        have = {(report["nightscout"], report["profile"]) for report in reports}
+        missing = sorted(f"{v} {p}" for v in RELEASES for p in PROFILES if (v, p) not in have)
+        if missing:
+            raise SystemExit("reports missing for: " + ", ".join(missing))
     text = build_table(reports, markers)
     args.out.write_text(text)
     # The legend names **MISMATCH** and **UNEXPLAINED** too, so judge by the count build_table states.

@@ -18,6 +18,8 @@ class WorkflowGateTests(unittest.TestCase):
         self.root = Path(scratch.name)
         self.workflows = self.root / ".github/workflows"
         shutil.copytree(self.source / ".github/workflows", self.workflows)
+        (self.root / "tests_parity").mkdir()
+        shutil.copy(self.source / "tests_parity/versions.py", self.root / "tests_parity/versions.py")
 
     def change(self, filename, mutation):
         path = self.workflows / filename
@@ -101,6 +103,72 @@ class WorkflowGateTests(unittest.TestCase):
             target.write("\njobs: {}\n")
         self.assert_rejected("release.yml: invalid YAML or duplicate key")
 
+
+    def test_compatibility_runs_only_on_push(self):
+        self.change("compatibility.yml", lambda document: document["on"].update(workflow_dispatch=None))
+        self.assert_rejected("compatibility.yml: unapproved event configuration")
+
+    def test_compatibility_cannot_gain_a_schedule(self):
+        self.change("compatibility.yml", lambda document: document["on"].update(schedule=[{"cron": "0 4 * * *"}]))
+        self.assert_rejected("compatibility.yml: unapproved event configuration")
+
+    def test_compatibility_push_cannot_be_narrowed(self):
+        self.change("compatibility.yml", lambda document: document["on"]["push"].update(branches=["main"]))
+        self.assert_rejected("compatibility.yml: unapproved event configuration")
+
+    def test_compatibility_cannot_gain_write_permission(self):
+        self.change("compatibility.yml", lambda document: document["permissions"].update(contents="write"))
+        self.assert_rejected("compatibility.yml: unapproved workflow permissions")
+
+    def test_compatibility_release_job_needs_preflight(self):
+        self.change("compatibility.yml", lambda document: document["jobs"]["releases"].pop("needs"))
+        self.assert_rejected("releases must need preflight directly")
+
+    def test_compatibility_official_releases_needs_preflight(self):
+        self.change("compatibility.yml", lambda document: document["jobs"]["official-releases"].update(
+            needs="table"))
+        self.assert_rejected("official-releases must need preflight directly")
+
+    def test_compatibility_jobs_cannot_override_failed_preflight(self):
+        self.change("compatibility.yml", lambda document: document["jobs"]["releases"].update({"if": "always()"}))
+        self.assert_rejected("releases has an unapproved gate condition")
+
+    def test_compatibility_table_needs_every_release(self):
+        self.change("compatibility.yml", lambda document: document["jobs"]["table"].update(needs=["preflight"]))
+        self.assert_rejected("table must need preflight and releases")
+
+    def test_compatibility_preflight_cannot_skip(self):
+        self.change("compatibility.yml", lambda document: document["jobs"]["preflight"].update({"if": False}))
+        self.assert_rejected("preflight must be an unconditional same-commit call")
+
+    def test_compatibility_cannot_drop_a_pinned_release(self):
+        self.change("compatibility.yml", lambda document: document["jobs"]["releases"]["strategy"]["matrix"][
+            "nightscout"].remove("14.2.6"))
+        self.assert_rejected("releases must run exactly the releases tests_parity/versions.py pins")
+
+    def test_compatibility_cannot_add_an_unpinned_release(self):
+        self.change("compatibility.yml", lambda document: document["jobs"]["releases"]["strategy"]["matrix"][
+            "nightscout"].append("15.0.10"))
+        self.assert_rejected("releases must run exactly the releases tests_parity/versions.py pins")
+
+    def test_compatibility_cannot_drop_a_site_profile(self):
+        self.change("compatibility.yml", lambda document: document["jobs"]["releases"]["strategy"]["matrix"][
+            "site"].remove("mmol-custom"))
+        self.assert_rejected("releases must run every site profile")
+
+    def test_compatibility_matrix_cannot_exclude_combinations(self):
+        self.change("compatibility.yml", lambda document: document["jobs"]["releases"]["strategy"]["matrix"].update(
+            exclude=[{"nightscout": "14.1.0", "site": "mmol-custom"}]))
+        self.assert_rejected("releases matrix must have only nightscout and site")
+
+    def test_compatibility_cannot_gain_a_job(self):
+        self.change("compatibility.yml", lambda document: document["jobs"].update(
+            extra={"needs": "preflight", "if": "${{ needs.preflight.result == 'success' }}"}))
+        self.assert_rejected("compatibility must contain exactly")
+
+    def test_compatibility_job_cannot_take_secrets(self):
+        self.change("compatibility.yml", lambda document: document["jobs"]["table"].update(secrets="inherit"))
+        self.assert_rejected("table has unapproved permissions, inputs, secrets or another workflow edge")
 
 if __name__ == "__main__":
     unittest.main()

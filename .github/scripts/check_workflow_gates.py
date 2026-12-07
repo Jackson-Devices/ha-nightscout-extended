@@ -1,5 +1,6 @@
 """Check the repository's Actions entry points and mandatory preflight edges."""
 
+import importlib.util
 import re
 import sys
 from pathlib import Path
@@ -142,6 +143,53 @@ def check_entry_jobs(name, jobs, has_parity, error):
             error(f"{job_id} changes its approved permissions")
 
 
+COMPATIBILITY_JOBS = {"preflight", "releases", "official-releases", "table"}
+COMPATIBILITY_PROFILES = ["mgdl-default", "mgdl-custom", "mmol-custom"]
+
+
+def pinned_releases(root):
+    """The releases tests_parity/versions.py pins, read without importing the test package."""
+    path = root / "tests_parity/versions.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("pinned_versions", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses resolve annotations through sys.modules
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return list(module.RELEASES)
+
+
+def check_compatibility_jobs(jobs, releases, error):
+    """compatibility.yml: preflight first, then every pinned release with every site profile, and a table job
+    that needs both. No job widens permissions, takes secrets or calls another workflow."""
+    if jobs.keys() != COMPATIBILITY_JOBS:
+        error("compatibility must contain exactly preflight, releases, official-releases and table")
+        return
+    if jobs["preflight"] != {"uses": LINT}:
+        error("preflight must be an unconditional same-commit call to workflow-lint.yml")
+    for job_id in COMPATIBILITY_JOBS - {"preflight"}:
+        job = jobs[job_id]
+        if job_id == "table":
+            if job.get("needs") != ["preflight", "releases"]:
+                error("table must need preflight and releases")
+        elif job.get("needs") not in ("preflight", ["preflight"]):
+            error(f"{job_id} must need preflight directly")
+        if not checked_condition(job.get("if"), SUCCESS):
+            error(f"{job_id} has an unapproved gate condition")
+        if any(key in job for key in ("permissions", "uses", "with", "secrets")):
+            error(f"{job_id} has unapproved permissions, inputs, secrets or another workflow edge")
+    matrix = (jobs["releases"].get("strategy") or {}).get("matrix") or {}
+    if releases is None or sorted(matrix.get("nightscout") or [], key=str) != sorted(releases, key=str):
+        error("releases must run exactly the releases tests_parity/versions.py pins")
+    if matrix.get("site") != COMPATIBILITY_PROFILES:
+        error(f"releases must run every site profile: {COMPATIBILITY_PROFILES}")
+    if set(matrix) != {"nightscout", "site"}:
+        error("releases matrix must have only nightscout and site")
+
+
 def validate(root):
     workflow_dir = root / ".github/workflows"
     if workflow_dir.is_symlink() or not workflow_dir.is_dir():
@@ -169,6 +217,9 @@ def validate(root):
     has_parity = "parity.yml" in paths
     if has_parity:
         triggers["parity.yml"] = {"workflow_call": None}
+    if "compatibility.yml" in paths:
+        # Every push to a branch rebuilds the full compatibility table (owner decision); no schedule or manual run.
+        triggers["compatibility.yml"] = {"push": {"branches": ["**"]}}
     errors.extend(f"{name}: missing required workflow" for name in sorted(triggers.keys() - paths.keys()))
 
     for name, path in sorted(paths.items()):
@@ -209,6 +260,9 @@ def validate(root):
                 error(f"{job_id} cannot use continue-on-error")
         if name in {"validate.yml", "release.yml", "codeql.yml", "pr-policy.yml"}:
             check_entry_jobs(name, jobs, has_parity, error)
+            continue
+        if name == "compatibility.yml":
+            check_compatibility_jobs(jobs, pinned_releases(root), error)
             continue
         if name == "workflow-lint.yml":
             if jobs.keys() != {"workflow-lint"}:

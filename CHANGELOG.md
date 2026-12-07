@@ -35,6 +35,10 @@ Add a section here before tagging a release.
 - **Each release against its own published API schemas**: the served documents equal the image's files, and every
   response read matches them apart from seven defects of Nightscout's own documents, each traced to its cause
   (`P-1` to `P-7` in [docs/parity/nightscout-versions.md](docs/parity/nightscout-versions.md)).
+- **On every push**, the Compatibility workflow reruns the whole parity suite on all 18 releases with all three
+  site profiles and rebuilds the compatibility table; it fails on any Home Assistant mismatch, unexplained server
+  difference or missing report, and when Docker Hub has an official release the suite does not pin or a pinned tag
+  has moved. The workflow gate requires it to run after preflight, read-only, on every pinned release and profile.
 
 ## [0.3.3] - 2026-11-22
 

@@ -542,3 +542,57 @@ def test_integration_counts_exactly_the_pinned_releases_as_tested():
     finally:
         del sys.modules[spec.name]
     assert module.TESTED_RELEASES == frozenset(RELEASES)
+
+
+# ---- Official releases on Docker Hub against the pins (official_releases.py) -----------------------------------
+
+def _pinned_tags():
+    from tests_parity.versions import RELEASES
+
+    return {version: release.image.rpartition("@")[2] for version, release in RELEASES.items()}
+
+
+def test_pinned_releases_match_their_tags():
+    from tests_parity.official_releases import problems
+
+    assert problems(_pinned_tags()) == []
+
+
+def test_an_unpinned_official_release_is_reported():
+    from tests_parity.official_releases import problems
+
+    assert problems(_pinned_tags() | {"15.0.10": "sha256:" + "a" * 64}) == [
+        "15.0.10: official release on Docker Hub that versions.py does not pin"]
+
+
+def test_a_repointed_tag_is_reported():
+    from tests_parity.official_releases import problems
+
+    tags = _pinned_tags() | {"14.2.6": "sha256:" + "b" * 64}
+    assert len(problems(tags)) == 1 and problems(tags)[0].startswith("14.2.6: Docker Hub tag now points at sha256:bbb")
+
+
+def test_a_pinned_release_no_longer_tagged_is_reported():
+    from tests_parity.official_releases import problems
+
+    tags = _pinned_tags()
+    del tags["15.0.0"]
+    assert problems(tags) == ["15.0.0: pinned but no longer tagged on Docker Hub"]
+
+
+def test_older_releases_are_out_of_scope():
+    from tests_parity.official_releases import problems
+
+    assert problems(_pinned_tags() | {"13.0.1": "sha256:" + "c" * 64, "0.10.2": ""}) == []
+
+
+@pytest.mark.parametrize(("row", "digest"), [
+    ({"digest": "sha256:index"}, "sha256:index"),
+    ({"digest": None, "images": [{"digest": "sha256:single"}]}, "sha256:single"),
+    ({"digest": None, "images": [{"digest": "sha256:a"}, {"digest": "sha256:b"}]}, ""),
+    ({}, ""),
+])
+def test_tag_digest_is_what_docker_pull_resolves(row, digest):
+    from tests_parity.official_releases import _digest
+
+    assert _digest(row) == digest
