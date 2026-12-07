@@ -516,7 +516,10 @@ async def test_latest_unusable_stock_row_suppresses_older_alarm(hass: HomeAssist
             "cases": [{"settings": settings, "entry": row, "now": int(now.timestamp() * 1000)}
                       for row in raw_cases[-2:]],
         })
-        assert expected == ["high", "none"]
+        # Only a site that runs simplealarms raises the older reading's alarm (lib/plugins/index.js isEnabled):
+        # mgdl-default sets no threshold, so it runs AR2 alone and the suppression has nothing to suppress.
+        runs_simplealarms = "simplealarms" in settings["enable"]
+        assert expected == (["high", "none"] if runs_simplealarms else ["none", "none"])
         assert before.attributes["simple_alarm"] == expected[0]
 
         [native_display] = _native_display(stock, native_lib, [39])

@@ -93,11 +93,15 @@ const CUSTOM_KEYS = {
 // lib/client/index.js updateCurrentSGV shows code 9 as an empty reading with an hourglass.
 const CGM_ERROR_TEXT = { 1: "?SN", 2: "?MD", 3: "?NA", 5: "?NC", 6: "?CD", 9: "?AD", 10: "???", 12: "?RF" };
 
+// The alarm the site's own page raises (glucose sensor site_alarm): simplealarms and AR2 together. "urgent" and
+// "warning" are AR2 alarms whose forecast stays within the targets (the page titles them "Check BG").
 const ALARM_LABELS = new Map([
   ["urgent_low", "Urgent low alarm"],
   ["low", "Low alarm"],
   ["high", "High alarm"],
   ["urgent_high", "Urgent high alarm"],
+  ["urgent", "Urgent alarm: check BG"],
+  ["warning", "Alarm: check BG"],
 ]);
 
 const DEFAULT_CONFIG = {
@@ -607,8 +611,8 @@ class NightscoutGlucoseCard extends HTMLElement {
       ? (errorCode === 9 ? "" : CGM_ERROR_TEXT[errorCode] || `${errorCode}??`)
       : readingText(g, mmol);
 
-    const alarmUntil = Date.parse(g.attributes?.simple_alarm_until);
-    const alarm = !stale && alarmUntil > now ? ALARM_LABELS.get(g.attributes?.simple_alarm) : undefined;
+    const alarmUntil = Date.parse(g.attributes?.site_alarm_until);
+    const alarm = !stale && alarmUntil > now ? ALARM_LABELS.get(g.attributes?.site_alarm) : undefined;
     el.alarm.hidden = !alarm;
     el.alarm.textContent = alarm || "";
     if (alarm && this.isConnected) {

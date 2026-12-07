@@ -1,4 +1,5 @@
-// Observe the running stock version's threshold plugin's requested alarm without a notifier.
+// Observe the running stock version's threshold plugin's requested alarm without a notifier, run only where
+// the site's enable list runs it.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -31,7 +32,21 @@ const installScaling = new Function("sbx", "units", [
   sandboxFunction("scaleEntry"), sandboxFunction("scaleMgdl"),
 ].join("\n"));
 
+// lib/plugins/index.js: the server runs a plugin's checkNotifications only when its enable list (the one
+// /api/v1/status serves as settings.enable) names the plugin. Extract isEnabled verbatim; it reads `enable`.
+const pluginsSource = readFileSync(native("plugins", "index.js"), "utf8");
+const enabledStart = pluginsSource.indexOf("function isEnabled (plugin) {");
+if (enabledStart < 0) throw new Error("Nightscout lib/plugins/index.js has no isEnabled");
+let enabledEnd = pluginsSource.indexOf("{", enabledStart);
+for (let depth = 0; enabledEnd < pluginsSource.length; enabledEnd++) {
+  if (pluginsSource[enabledEnd] === "{") depth++;
+  else if (pluginsSource[enabledEnd] === "}" && --depth === 0) { enabledEnd++; break; }
+}
+const pluginEnabled = (enable) => new Function("enable",
+  `${pluginsSource.slice(enabledStart, enabledEnd)}\nreturn isEnabled;`)(enable)(plugin);
+
 const out = cases.map(({ settings, entry, now }) => {
+  if (!pluginEnabled(settings.enable)) return "none";
   const requested = [];
   const sbx = {
     settings, time: now,

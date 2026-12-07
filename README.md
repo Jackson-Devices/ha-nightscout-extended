@@ -14,7 +14,7 @@ integration only provides glucose. This one can run alongside it.
 
 | Sensor | Unit | Notes |
 |---|---|---|
-| Glucose | mg/dL or mmol/L | Follows your Nightscout's unit setting; attributes `direction`, `delta`, `thresholds_mgdl` (the site's glucose range thresholds), canonical `native_mgdl`, paired `source_time`, plus `simple_alarm` and its expiry `simple_alarm_until` when applicable |
+| Glucose | mg/dL or mmol/L | Follows your Nightscout's unit setting; attributes `direction`, `delta`, `thresholds_mgdl` (the site's glucose range thresholds), canonical `native_mgdl`, paired `source_time`, plus `site_alarm` (the alarm your Nightscout page raises) and `simple_alarm` (its threshold part), each with an expiry (`site_alarm_until`, `simple_alarm_until`), when applicable |
 | Glucose change | mg/dL or mmol/L | Change since the previous reading; attribute `native_mgdl` holds the canonical integration value |
 | Glucose trend | – | Rising quickly … Falling quickly |
 | Last reading | timestamp | When the latest CGM value was taken |
@@ -84,9 +84,12 @@ name: Sam
 - **Colours follow your Nightscout glucose ranges** (`BG_LOW`, `BG_TARGET_BOTTOM`, `BG_TARGET_TOP`, `BG_HIGH`).
   By default they also follow your site's Nightscout theme, exactly as Nightscout's own display does; see
   [Colour modes](#colour-modes). The card shows a warning once there's been no reading for 15 minutes.
-- **A separate alarm badge** shows an active Low, Urgent low, High or Urgent high threshold alarm. It disappears
-  when the reading is no longer fresh or the alarm clears. The badge and its accessible text stay separate from
-  the reading and its colour.
+- **A separate alarm badge** shows the alarm your Nightscout page raises for the reading: Low, Urgent low, High
+  or Urgent high, or "check BG" for a forecast alarm that names no side. That is the threshold alarm where your
+  site runs it, and the AR2 forecast alarm where it runs that. A site that sets no `BG_*` thresholds and no
+  `ALARM_TYPES` runs AR2 alone. The badge disappears when the reading is no longer fresh or the alarm clears. It
+  and its accessible text stay separate from the reading and its colour. Silencing an alarm on the Nightscout page
+  does not reach Home Assistant.
 - **Chart behind the number** with recent readings, the target range, and the AR2 forecast as a dotted line. The
   vertical scale expands to show out-of-range points such as 401 mg/dL at their own height.
 - **Night mode** from 21:00 to 07:00 by default.

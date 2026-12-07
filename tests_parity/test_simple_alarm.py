@@ -152,16 +152,26 @@ def _compare_alarm(hass, expected, reading, *, eligible=True):
     return card_case
 
 
+def _runs_simplealarms(site):
+    """Serve the site as one that runs simplealarms: a site that sets any threshold does unless ALARM_TYPES says
+    otherwise (lib/settings.js prepareAlarmTypes), and lists it in its enable list."""
+    enable = site["settings"]["enable"]
+    if "simplealarms" not in enable:
+        site["settings"]["enable"] = [*enable, "simplealarms"]
+
+
 def _synthetic_thresholds(site):
     # 180/181 and 250/251 are distinct raw readings that collapse to equal
     # tenths on a mmol site. The stock JavaScript derives the expected outcomes.
     site["settings"]["thresholds"] = {"bgLow": 52, "bgTargetBottom": 72, "bgTargetTop": 180, "bgHigh": 250}
     site["settings"].update(dict.fromkeys(FLAGS, True))
+    _runs_simplealarms(site)
 
 
 async def test_default_site_alarms_and_options_round_trip(hass, freezer, alarm_site, native_lib):
     """Read the profile's actual thresholds, then change and independently clear local overrides."""
     site = alarm_site
+    _runs_simplealarms(site)
     reading = _reading(305)
     entry = await _entry(hass, site, reading, freezer)
     stocked = site["settings"]
@@ -288,3 +298,29 @@ async def test_alarm_enable_flags_and_missing_metadata(hass, freezer, alarm_site
         "card": str(CARD), "now": NOW.isoformat(), "cases": [card_case],
     })
     assert card["hasAlarmElement"] and card["alarm"] is None
+
+
+async def test_site_without_simplealarms_raises_no_threshold_alarm(hass, freezer, alarm_site, stock, native_lib):
+    """Stock runs simplealarms only when the site's enable list names it (lib/plugins/index.js isEnabled). A site
+    that sets no threshold and no ALARM_TYPES gets AR2 alone (lib/settings.js prepareAlarmTypes), as the
+    mgdl-default profile shows; there the page raises no threshold alarm and neither may Home Assistant."""
+    site = alarm_site
+    served = site["settings"]["enable"]
+    assert ("simplealarms" in served) == (stock.profile != "mgdl-default"), (
+        f"stock's enable list on the {stock.profile} profile: {served}")
+    _synthetic_thresholds(site)
+    site["settings"]["enable"] = [name for name in served if name != "simplealarms"]
+    readings = [_reading(mgdl) for mgdl in [40, 51, 52, 71, 72, 180, 181, 250, 251, 401]]
+    expected = await hass.async_add_executor_job(_oracle, native_lib, [
+        _case(site["settings"], reading) for reading in readings
+    ])
+    assert expected == ["none"] * len(readings), "stock ran simplealarms although its enable list omits it"
+    entry = await _entry(hass, site, readings[0], freezer)
+    cases = []
+    for reading in readings:
+        await _poll(hass, entry, site, reading)
+        cases.append(_compare_alarm(hass, "none", reading))
+    cards = await hass.async_add_executor_job(node, HERE / "js/card_render.mjs", {
+        "card": str(CARD), "now": NOW.isoformat(), "cases": cases,
+    })
+    assert all(card["hasAlarmElement"] and card["alarm"] is None for card in cards)

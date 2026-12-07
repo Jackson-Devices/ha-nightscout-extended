@@ -4,7 +4,8 @@
 #   tests_parity/stock.sh start <profile> [version]
 #   tests_parity/stock.sh stop
 #
-# Profiles set the site settings the parity tests compare against. Versions (docs/parity/nightscout-versions.md):
+# Profiles set the site settings the parity tests compare against; site:<units>:<high>:<top>:<bottom>:<low>:
+# <theme>:<alarm types> sets them directly (the threshold sweep). Versions (docs/parity/nightscout-versions.md):
 #   15.0.9  latest stable, the gate (default)
 #   14.2.6  a much earlier release, to trace behaviour that changed between versions
 #   others  every official image from 14.1.0, for the compatibility table only (tests_parity/versions.py)
@@ -70,6 +71,19 @@ start() {
     mmol-custom)
       site=(-e DISPLAY_UNITS=mmol -e BG_HIGH=14 -e BG_TARGET_TOP=10 -e BG_TARGET_BOTTOM=4 -e BG_LOW=3.5
             -e THEME=colorblindfriendly) ;;
+    site:*)
+      # site:<units>:<BG_HIGH>:<BG_TARGET_TOP>:<BG_TARGET_BOTTOM>:<BG_LOW>:<THEME>:<simple|predict|both>, for the
+      # threshold sweep (tests_parity/test_rendered_page.py). Values go to the server as configured; it adjusts
+      # them itself. The last field is ALARM_TYPES: simplealarms, AR2 or both (lib/settings.js); ENABLE then
+      # names neither, so the alarm types alone decide which alarm plugins run.
+      local number='[0-9]+(\.[0-9]+)?'
+      if [[ ! "$profile" =~ ^site:(mg/dl|mmol):($number):($number):($number):($number):(default|colors|colorblindfriendly):(simple|predict|both)$ ]]; then
+        echo "bad site profile: $profile" >&2; exit 2
+      fi
+      IFS=: read -r _ units high top bottom low theme alarms <<< "$profile"
+      local types="$alarms"; [[ "$alarms" == both ]] && types="simple predict"
+      site=(-e "DISPLAY_UNITS=$units" -e "BG_HIGH=$high" -e "BG_TARGET_TOP=$top" -e "BG_TARGET_BOTTOM=$bottom"
+            -e "BG_LOW=$low" -e "THEME=$theme" -e "ALARM_TYPES=$types" -e "ENABLE=careportal iob cob basal") ;;
     *)
       echo "unknown profile: $profile" >&2; exit 2 ;;
   esac

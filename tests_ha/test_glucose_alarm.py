@@ -18,6 +18,8 @@ GLUCOSE = "sensor.ns_glucose"
 BASE = datetime(2026, 1, 1, 12, tzinfo=UTC)
 SITE_THRESHOLDS = {"bgLow": 55, "bgTargetBottom": 80, "bgTargetTop": 180, "bgHigh": 250}
 SITE_ALARMS = {"alarmUrgentLow": True, "alarmLow": True, "alarmHigh": True, "alarmUrgentHigh": True}
+# A site with thresholds set runs simplealarms (lib/settings.js prepareAlarmTypes); its status lists it in enable.
+SITE_ENABLE = ["careportal", "simplealarms", "bgnow", "delta", "direction", "timeago"]
 
 
 def _row(mgdl, seconds=0):
@@ -39,13 +41,14 @@ def _properties(mgdl, seconds=0, *, raw=None):
 
 
 async def _setup(
-    hass: HomeAssistant, aioclient_mock, props, *, units="mg/dl", site_alarms=None,
+    hass: HomeAssistant, aioclient_mock, props, *, units="mg/dl", site_alarms=None, enable=None,
 ):
     status = {
         "version": "15.0.6",
         "settings": {
             "units": units,
             "thresholds": SITE_THRESHOLDS,
+            "enable": SITE_ENABLE if enable is None else enable,
             **(SITE_ALARMS if site_alarms is None else site_alarms),
         },
     }
@@ -96,6 +99,101 @@ async def test_simple_alarm_uses_stock_rules(hass, aioclient_mock, freezer, unit
     }
     if units == "mg/dl":
         assert state.state == str(reading)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("reading", [40, 54, 55, 79, 181, 250, 251, 401])
+@pytest.mark.parametrize("enable", [
+    # A stock site with no threshold and no ALARM_TYPES set: AR2 only (lib/settings.js prepareAlarmTypes).
+    ["careportal", "iob", "cob", "ar2", "basal", "treatmentnotify", "bgnow", "delta", "direction", "timeago"],
+    [],
+    ["simplealarm", "simple", "simplealarms "],
+])
+async def test_no_threshold_alarm_where_the_site_does_not_run_simplealarms(
+    hass, aioclient_mock, freezer, reading, enable,
+):
+    """Stock runs a server plugin only when the enable list names it exactly (lib/plugins/index.js isEnabled)."""
+    freezer.move_to(BASE)
+    entry = await _setup(hass, aioclient_mock, _properties(reading), enable=enable)
+
+    state = hass.states.get(GLUCOSE)
+    assert state.attributes["simple_alarm"] == "none"
+    assert state.attributes["simple_alarm_until"] == "2026-01-01T12:10:00+00:00"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+AR2_SITE = [*SITE_ENABLE, "ar2"]
+
+
+@pytest.mark.parametrize(
+    ("reading", "ar2", "enable", "flags", "elapsed_ms", "simple", "site"),
+    [
+        # AR2's urgent request beats simplealarms' warning (lib/notifications.js findHighestAlarm).
+        (56, {"level": 2, "eventName": "low"}, AR2_SITE, None, 0, "low", "urgent_low"),
+        (249, {"level": 2, "eventName": "high"}, AR2_SITE, None, 0, "high", "urgent_high"),
+        # Same level: AR2 comes first in the server's plugin order, so its side wins.
+        (60, {"level": 1, "eventName": ""}, AR2_SITE, None, 0, "low", "warning"),
+        (54, {"level": 2, "eventName": ""}, AR2_SITE, None, 0, "urgent_low", "urgent"),
+        # simplealarms' urgent request beats AR2's warning.
+        (54, {"level": 1, "eventName": "low"}, AR2_SITE, None, 0, "urgent_low", "urgent_low"),
+        # A site that runs AR2 alone (no thresholds set): only the forecast alarm.
+        (120, {"level": 1, "eventName": ""}, ["ar2", "bgnow", "delta"], None, 0, "none", "warning"),
+        (120, None, ["ar2", "bgnow", "delta"], None, 0, "none", "none"),
+        # The page shows an urgent alarm only if its switch covers the reading: from the target bottom up for a
+        # high, up to the target top for a low (lib/client/index.js isAlarmForHigh, isAlarmForLow).
+        (120, {"level": 2, "eventName": ""}, AR2_SITE,
+         {**SITE_ALARMS, "alarmUrgentHigh": False}, 0, "none", "urgent"),
+        (120, {"level": 2, "eventName": ""}, AR2_SITE,
+         {**SITE_ALARMS, "alarmUrgentHigh": False, "alarmUrgentLow": False}, 0, "none", "none"),
+        (70, {"level": 2, "eventName": "low"}, AR2_SITE,
+         {**SITE_ALARMS, "alarmUrgentLow": False}, 0, "low", "none"),
+        (200, {"level": 1, "eventName": "high"}, AR2_SITE, {**SITE_ALARMS, "alarmHigh": False}, 0, "none", "none"),
+        # AR2 raises nothing once the last SGV is more than 10 minutes old (lib/plugins/ar2.js checkNotifications).
+        (120, {"level": 1, "eventName": ""}, ["ar2"], None, 600_000, None, "warning"),
+        (120, {"level": 1, "eventName": ""}, ["ar2"], None, 600_001, None, "none"),
+        # Levels the plugin does not raise, and unreadable ones, are no request.
+        (120, {"level": 0}, ["ar2"], None, 0, "none", "none"),
+        (120, {"level": True}, ["ar2"], None, 0, "none", "none"),
+        (120, {"level": "2"}, ["ar2"], None, 0, "none", "none"),
+    ],
+)
+async def test_site_alarm_is_the_alarm_the_page_raises(
+    hass, aioclient_mock, freezer, reading, ar2, enable, flags, elapsed_ms, simple, site,
+):
+    freezer.move_to(BASE + timedelta(milliseconds=elapsed_ms))
+    props = _properties(reading)
+    if ar2 is not None:
+        props["ar2"] = ar2
+    entry = await _setup(hass, aioclient_mock, props, enable=enable, site_alarms=flags)
+
+    state = hass.states.get(GLUCOSE)
+    assert state.attributes["simple_alarm"] == simple
+    assert state.attributes["site_alarm"] == site
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("enable", [None, "simplealarms", {"simplealarms": True}])
+async def test_unreadable_enable_list_suppresses_the_threshold_alarm(hass, aioclient_mock, freezer, enable):
+    freezer.move_to(BASE)
+    props = _properties(401)
+    status = {"version": "15.0.6", "settings": {"units": "mg/dl", "thresholds": SITE_THRESHOLDS, **SITE_ALARMS,
+                                                **({} if enable is None else {"enable": enable})}}
+    aioclient_mock.get(f"{URL}/api/v1/status.json", json=status)
+    aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json=props)
+    aioclient_mock.get(f"{URL}/api/v2/properties/{PROPERTIES}", json=props)
+    aioclient_mock.get(f"{URL}/api/v1/treatments.json", json=[])
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=URL, title="NS", data={CONF_URL: URL},
+                            options={CONF_SCAN_INTERVAL: 3600})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(GLUCOSE)
+    assert state.state == "401"
+    assert state.attributes["simple_alarm"] is None
+    assert state.attributes["simple_alarm_until"] is None
+    assert state.attributes["site_alarm"] is None
+    assert state.attributes["site_alarm_until"] is None
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

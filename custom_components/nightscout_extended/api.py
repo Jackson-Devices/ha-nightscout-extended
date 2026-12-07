@@ -76,6 +76,10 @@ class NightscoutData:
     alarm_glucose: float | None = None
     alarm_glucose_time: datetime | None = None
     forecast_source_time: datetime | None = None
+    # The alarm the server's AR2 plugin raises (lib/plugins/ar2.js setProperties): its level (lib/constants.json
+    # LEVEL_WARN 1, LEVEL_URGENT 2) and side ("high", "low" or "" when the forecast stays within the targets).
+    forecast_alarm_level: int | None = None
+    forecast_alarm_event: str | None = None
     # Nightscout's current-reading display shows the newest raw entry, error codes included.
     cgm_error_code: int | None = None
     # Nightscout's own change inputs (lib/plugins/bgnow.js calcDelta), for the card's change text.
@@ -194,6 +198,13 @@ def parse_properties(
 
     basal = (props.get("basal") or {}).get("current") or {}
     data.basal = _num(basal.get("totalbasal"))
+
+    ar2 = props.get("ar2") or {}
+    level = ar2.get("level") if isinstance(ar2, dict) else None
+    if type(level) is int and level in (1, 2):
+        event = ar2.get("eventName")
+        data.forecast_alarm_level = level
+        data.forecast_alarm_event = event if event in ("high", "low") else ""
 
     predicted = ((props.get("ar2") or {}).get("forecast") or {}).get("predicted") or []
     for point in predicted:

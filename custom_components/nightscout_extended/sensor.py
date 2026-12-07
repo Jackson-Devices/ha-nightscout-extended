@@ -22,7 +22,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from homeassistant.util import dt as dt_util
 
-from .alarm import evaluate_simple_alarm
+from .alarm import evaluate_page_alarm, evaluate_simple_alarm
 from .api import NightscoutData
 from .const import UNIT_MMOL
 from .coordinator import NightscoutConfigEntry, NightscoutCoordinator
@@ -230,6 +230,16 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
             data.alarm_glucose, data.alarm_glucose_time, settings, dt_util.utcnow(),
         )
 
+    def _page_alarm(self, settings: dict[str, Any] | None) -> tuple[str | None, datetime | None]:
+        """The alarm the site's own page raises for the newest reading (alarm.evaluate_page_alarm)."""
+        if not self.available:
+            return None, None
+        data = self.coordinator.data
+        return evaluate_page_alarm(
+            self._simple_alarm(settings), data.forecast_alarm_level, data.forecast_alarm_event,
+            data.alarm_glucose, data.alarm_glucose_time, settings, dt_util.utcnow(),
+        )
+
     @callback
     def _async_cancel_alarm_expiry(self) -> None:
         cancel = self._cancel_alarm_expiry
@@ -240,9 +250,13 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
     @callback
     def _async_schedule_alarm_expiry(self) -> None:
         self._async_cancel_alarm_expiry()
-        _, expiry = self._simple_alarm(self.coordinator.alarm_settings)
-        if expiry is None:
+        settings = self.coordinator.alarm_settings
+        now = dt_util.utcnow()
+        expiries = [when for _, when in (self._simple_alarm(settings), self._page_alarm(settings))
+                    if when is not None and when > now]
+        if not expiries:
             return
+        expiry = min(expiries)
 
         @callback
         def expire(_when: datetime) -> None:
@@ -286,6 +300,10 @@ class NightscoutSensor(CoordinatorEntity[NightscoutCoordinator], SensorEntity):
             alarm, expiry = self._simple_alarm(settings)
             attrs["simple_alarm"] = alarm
             attrs["simple_alarm_until"] = expiry.isoformat() if expiry is not None else None
+            # What the site's page raises: simplealarms and AR2 together, as the card's badge shows it.
+            page_alarm, page_until = self._page_alarm(settings)
+            attrs["site_alarm"] = page_alarm
+            attrs["site_alarm_until"] = page_until.isoformat() if page_until is not None else None
             attrs["alarm_thresholds_mgdl"] = settings["thresholds_mgdl"] if settings is not None else None
             # For the card's default colour mode: Nightscout's display theme, passed through unchanged.
             site_settings = self.coordinator.status.get("settings")

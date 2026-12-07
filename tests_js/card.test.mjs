@@ -250,8 +250,9 @@ test("normal chart values retain the default scale; target and visible forecast 
 
 function withAlarm(value, unit, mgdl, alarm, until = ALARM_UNTIL) {
   const state = glucose(value, unit, mgdl);
-  state.attributes.simple_alarm = alarm;
-  state.attributes.simple_alarm_until = until;
+  // The badge shows site_alarm: what the site's own page raises (simplealarms and AR2 together).
+  state.attributes.site_alarm = alarm;
+  state.attributes.site_alarm_until = until;
   return state;
 }
 
@@ -286,6 +287,9 @@ test("configured card uses entity alarm state, independently of range colour and
     ["17.2", "mmol/L", 310, "high", "High alarm", "#ef7a78"],
     [40, "mg/dL", 40, "urgent_low", "Urgent low alarm", "#c62828"],
     ["3.3", "mmol/L", 60, "low", "Low alarm", "#e8615a"],
+    // AR2 alarms whose forecast stays within the targets name no side; the page titles them "Check BG".
+    [120, "mg/dL", 120, "urgent", "Urgent alarm: check BG", "#3d9a5b"],
+    [120, "mg/dL", 120, "warning", "Alarm: check BG", "#3d9a5b"],
     [401, "mg/dL", 401, "urgent_high", "Urgent high alarm", "#ef7a78"],
   ]) {
     card.hass = hassState({ glucose: withAlarm(value, unit, mgdl, alarm) });

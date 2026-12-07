@@ -101,6 +101,32 @@ Every release's responses are checked against that release's own `lib/server/swa
 
 The served `/swagger.json` and the schema embedded in the v3 docs page (`/api3-docs`, `lib/server/app.js`) are also checked against the image's files (`test_stock_get_published_v1_schema_is_served_unchanged`, `..._v3_...`).
 
+## Alarms on the page
+
+Read from the 14.1.0, 14.2.6 and 15.0.9 images and checked against the rendered page in Chromium
+(`tests_parity/test_rendered_page.py`). The rules are the same in all three.
+
+- **Which plugins alarm.** The server runs a plugin only when `settings.enable`, the list `/api/v1/status` serves,
+  names it (`lib/plugins/index.js` `isEnabled`). `lib/settings.js` `prepareAlarmTypes` decides which alarm
+  plugins are added:
+  - `ALARM_TYPES` unset and any `BG_*` threshold set: `simple`;
+  - `ALARM_TYPES` unset and no threshold set: `predict`, so a site with no thresholds runs **AR2 alone**;
+  - `ENABLE=ar2` adds AR2 whatever the alarm types.
+- **AR2's alarm ignores the thresholds for its level** (`lib/plugins/ar2.js` `checkForecast`). Its loss is the
+  mean of (log10(forecast / 120))² over six forecast points: above 0.10 is urgent, above 0.05 a warning. A steady
+  56 or 259 mg/dL is urgent and a steady 70 a warning, whatever the site's limits. The side is the 20-minute
+  forecast point against the target top and bottom, with no side ("Check BG") between them (`selectEventType`).
+  `/api/v2/properties/ar2` serves this `level` and `eventName`.
+- **One alarm is raised.** Of the plugins' requests, in the server's plugin order (AR2 before simplealarms), the
+  first urgent one is raised, else the first warning (`lib/notifications.js` `findHighestAlarm`).
+- **The page shows it only if its own switch allows.** An urgent alarm needs Urgent High with the newest reading at
+  or above the target bottom, or Urgent Low with it at or below the target top. A warning needs High or Low the
+  same way (`lib/client/index.js` `isAlarmForHigh`, `isAlarmForLow`). The switches start from the site's
+  `ALARM_*` settings.
+- **The page's `urgent` and `warning` classes are not the alarm on their own.** The same classes carry the range
+  colour (`sgvToColoredRange`) and the Time Ago state; only `alarming` marks a raised alarm (`generateAlarm`).
+- 14.1.0 and 14.2.6 send alarms on the data socket; 15.0.9 on its `/alarm` socket.
+
 ## What this means for the integration
 
 - Home Assistant must show exactly what the connected release serves and shows. Each release is held to its own behaviour, not to 15.0.9's: where Home Assistant recomputes what the page shows it uses that release's rules (`custom_components/nightscout_extended/release.py`), and a mismatch on any release is a defect in the integration (`docs/parity/compatibility.md`).

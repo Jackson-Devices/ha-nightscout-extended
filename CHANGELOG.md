@@ -13,6 +13,17 @@ Add a section here before tagging a release.
   reports a tested release. Before, such a site silently got the nearest release's rules.
 
 ### Fixed
+- **Alarm badge shows the alarm your Nightscout page raises.** Before, the badge applied Nightscout's threshold
+  alarm rule (simplealarms) on every site and never showed AR2 forecast alarms. A stock site that sets no
+  thresholds and no `ALARM_TYPES` runs AR2 alone. On such a site the badge showed threshold alarms the page never
+  raises, and missed the forecast alarms it does raise, e.g. an urgent alarm for a steady 56 mg/dL.
+  The new glucose attribute `site_alarm` is what the page raises, and the badge shows it:
+  - the threshold alarm, where the site runs simplealarms;
+  - the alarm the server's AR2 plugin reports, where the site runs AR2;
+  - the higher of the two where it runs both; at the same level, AR2's.
+  The page shows only what its own alarm switches allow, and so does the badge. AR2 alarms that name no side show
+  as "Urgent alarm: check BG" or "Alarm: check BG". `simple_alarm` now reports a threshold alarm only on sites
+  that run simplealarms. Silencing on the Nightscout page is not reflected.
 - **Follows your Nightscout release.** Where Home Assistant recomputes what Nightscout's page shows, it now uses
   the connected release's own rules: the mmol/L conversion (18 up to 14.2.4, 18.018018018 to 15.0.3, 18.01559
   from 15.0.4) for the card's readings, change text and the alarm badge, and the IOB rounding (from 15.0.7 the
@@ -35,6 +46,13 @@ Add a section here before tagging a release.
 - **Each release against its own published API schemas**: the served documents equal the image's files, and every
   response read matches them apart from seven defects of Nightscout's own documents, each traced to its cause
   (`P-1` to `P-7` in [docs/parity/nightscout-versions.md](docs/parity/nightscout-versions.md)).
+- **The card against Nightscout's own rendered page**, in a real browser. For each release and nine site
+  configurations, a second stock server runs with swept thresholds and is read in Chromium. The configurations
+  include thresholds the server adjusts or converts itself, and simplealarms, AR2 or both. Each reading on either
+  side of every served threshold must match the page in three ways:
+  - the same text;
+  - the same computed background and text colours;
+  - the same alarm in the badge.
 - **On every push**, the Compatibility workflow reruns the whole parity suite on all 18 releases with all three
   site profiles and rebuilds the compatibility table; it fails on any Home Assistant mismatch, unexplained server
   difference or missing report, and when Docker Hub has an official release the suite does not pin or a pinned tag

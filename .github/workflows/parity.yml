@@ -5,7 +5,8 @@ name: Parity
 # checked-out code. Its result on 15.0.9 gates the merge; its result on 14.2.6 is reported beside it so a
 # behaviour change between versions can be traced (docs/parity/nightscout-versions.md).
 # Legacy: the upstream integration at the fork point, run against the same stock site for the three-way report
-# only. Its differences from Nightscout are a record for the upstream developer and never fail this job.
+# only. Its differences from Nightscout are a record for the upstream developer and never fail this job. The
+# rendered-page sweep (up to 20 minutes on 14.x) runs for the current product only.
 on:
   workflow_call:
 
@@ -20,7 +21,7 @@ jobs:
         startsWith(github.workflow_ref, format('{0}/.github/workflows/validate.yml@', github.repository))
       }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +47,13 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           prune-cache: true
+
+      - name: Prepare Chromium for the rendered-page tests
+        run: |
+          npm install --prefix "$RUNNER_TEMP/playwright" --no-save --no-audit --no-fund --ignore-scripts \
+            playwright@1.63.0
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
+          echo "PLAYWRIGHT_MODULE_DIR=$RUNNER_TEMP/playwright/node_modules" >> "$GITHUB_ENV"
 
       - name: Prepare parity dependencies
         run: |
@@ -77,6 +85,7 @@ jobs:
           cd .parity-legacy
           PARITY_SUBJECT=legacy PARITY_REPORT="$RUNNER_TEMP/parity-report/legacy.json" \
             "$RUNNER_TEMP/parity-venv/bin/python" -m pytest tests_parity --ignore=tests_parity/test_stock_contract.py \
+            --ignore=tests_parity/test_rendered_page.py \
             -c tests_parity/pytest.ini -p no:cacheprovider --show-capture=no --tb=line -q \
             || echo "Legacy differs from native; see the three-way report."
 

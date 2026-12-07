@@ -27,6 +27,7 @@ STATUS = {
         "alarmLow": False,
         "alarmHigh": True,
         "alarmUrgentHigh": True,
+        "enable": ["careportal", "simplealarms", "bgnow", "delta", "direction", "timeago"],
     }
 }
 SITE_THRESHOLDS = {"urgent_low": 50, "low": 80, "high": 190, "urgent_high": 250}
@@ -64,6 +65,9 @@ async def test_options_override_independently_and_clear(hass, aioclient_mock):
         "thresholds_mgdl": SITE_THRESHOLDS,
         "enabled": {"urgent_low": True, "low": False, "high": True, "urgent_high": True},
         "mgdl_per_mmol": 18.01559,  # no version in STATUS: the newest release's factor (release.py)
+        # The page's own switches and thresholds, as served: local overrides never reach them.
+        "site_flags": {"urgent_low": True, "low": False, "high": True, "urgent_high": True},
+        "site_thresholds_mgdl": SITE_THRESHOLDS,
     }
 
     result = await _form(hass, entry)

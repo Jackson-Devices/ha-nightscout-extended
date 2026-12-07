@@ -52,6 +52,10 @@ class AlarmSettings(TypedDict):
     thresholds_mgdl: dict[str, float]
     enabled: dict[str, bool]
     mgdl_per_mmol: float  # the connected release's MMOL_TO_MGDL (release.py)
+    # The page's own alarm switches and thresholds as the site serves them (no local overrides): the browser
+    # starts from these (lib/client/browser-settings.js) and checks a raised alarm against them.
+    site_flags: dict[str, bool]
+    site_thresholds_mgdl: dict[str, float]
 
 
 def finite_threshold_mgdl(value: object) -> float | None:
@@ -162,20 +166,33 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
 
     @property
     def alarm_settings(self) -> AlarmSettings | None:
-        """Read current site units and enable flags, with local threshold overrides."""
+        """Read current site units, whether the site runs simplealarms and its enable flags, with local threshold
+        overrides."""
         settings = self._site_settings
         units = settings.get("units")
         if not self._alarm_status_available or units not in ("mg/dl", "mmol"):
             return None
 
+        # The server runs simplealarms only when its enable list names it (lib/plugins/index.js isEnabled); a site
+        # that sets no threshold and no ALARM_TYPES gets AR2 ("predict") alone (lib/settings.js prepareAlarmTypes).
+        enable = settings.get("enable")
+        if not isinstance(enable, list):
+            return None
+        plugin_enabled = "simplealarms" in enable
+
         enabled = {}
+        site_flags = {}
         for key, field in _ALARM_FLAG_FIELDS.items():
             flag = settings.get(field)
             if not isinstance(flag, bool):
                 return None
-            enabled[key] = flag
+            site_flags[key] = flag
+            enabled[key] = flag and plugin_enabled
 
-        thresholds = self.site_alarm_thresholds_mgdl
+        site_thresholds = self.site_alarm_thresholds_mgdl
+        if len(site_thresholds) != len(ALARM_THRESHOLD_OPTIONS):
+            return None
+        thresholds = dict(site_thresholds)
         for key, option in ALARM_THRESHOLD_OPTIONS.items():
             if option in self.config_entry.options:
                 value = finite_threshold_mgdl(self.config_entry.options[option])
@@ -186,7 +203,8 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         if len(thresholds) != len(ALARM_THRESHOLD_OPTIONS) or not thresholds_ordered(thresholds):
             return None
         return {"units": units, "thresholds_mgdl": thresholds, "enabled": enabled,
-                "mgdl_per_mmol": self.release.mgdl_per_mmol}
+                "mgdl_per_mmol": self.release.mgdl_per_mmol, "site_flags": site_flags,
+                "site_thresholds_mgdl": site_thresholds}
 
     @property
     def site_units(self) -> str | None:
