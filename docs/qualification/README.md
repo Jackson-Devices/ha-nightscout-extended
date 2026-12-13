@@ -4,6 +4,8 @@ A fresh worker can start here without the planning conversation. The aim is a re
 
 ## Start now
 
+**New coordinator or switching providers?** Read the [Codex and Cursor environment and orchestration runbook](ENVIRONMENT.md) first. It covers independent handbacks, setup, runner isolation and the E1–E5 tooling backlog.
+
 Give each independent worker one of **Q01, Q02, Q03, Q04**. A single worker can follow the same queue in order. Copy this instruction and replace Q01 with the selected ID.
 
 > Read docs/qualification/WORKER.md, SIGNALS.md and Q01.md from this documentation revision. Keep that revision separate from the product under test. Audit only Q01 at 27e251a1761b8e919d0adababf63ab2307ef21c7 using synthetic inputs. Complete every numbered case and the negative control or record the exact blocker. Return a populated receipt.json and the requested evidence. No production edits, publication, merges or owner approvals. A substantiated failure is a successful investigation.
