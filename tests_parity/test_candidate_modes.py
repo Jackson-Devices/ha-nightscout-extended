@@ -250,6 +250,9 @@ def _child(directory, root, mode, subject, anchor, expected, calendar_range, his
     }
     allowed_env = ("SystemRoot", "WINDIR", "PATH", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL")
     inherited = {key: os.environ[key] for key in allowed_env if key in os.environ}
+    # The child is sandboxed and cannot see RUNNER_TEMP. It still has to call this run's loopback port.
+    from .runtime import load, state_dir
+    inherited["PARITY_BASE_URL"] = str(load(state_dir())["base_url"])
     try:
         completed = subprocess.run(
             [sys.executable, "-I", "-B", str(Path(__file__).with_name("candidate_probe.py").resolve())],
