@@ -4,3 +4,4 @@ __pycache__/
 .pytest_cache/
 # Legacy checkout used by the Parity workflow and local three-way runs
 .parity-legacy/
+.qualification-cache-test/
