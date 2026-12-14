@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
+import re
 
 STATUSES = {"PASS", "FAIL", "GAP", "BLOCKED"}
 CONTROL_PROOF = ("change", "baseline", "failure", "restored")
+PROVEN = {"PASS", "FAIL", "GAP"}
+_GITHUB = re.compile(r"^https://github\.com/Jackson-Devices/ha-nightscout-extended/\S+$")
+_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+_SECRET = ("api-secret", "api_secret", "token=", "/home/", "/tmp/", "bearer ")
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def _evidence_problem(evidence: str) -> str:
+    lowered = evidence.lower()
+    if any(token in lowered for token in _SECRET):
+        return "evidence contains a local path or secret"
+    if evidence and not (_GITHUB.match(evidence) or _DIGEST.match(evidence)):
+        return "evidence must be a repository permalink or a sha256 digest"
+    return ""
 
 
 def load_json(path: Path) -> dict:
@@ -65,8 +74,20 @@ def validate_receipt(
             continue
         command = str(result.get("command", "")).strip()
         evidence = str(result.get("evidence", "")).strip()
-        if status == "PASS" and (not command or not evidence):
-            errors.append(f"{case} claims PASS without command and evidence")
+        observed = str(result.get("observed", "")).strip()
+        gap = str(result.get("gap", "")).strip()
+        if status in PROVEN and not (command and evidence and observed):
+            errors.append(f"{case} claims {status} without command, evidence, and observation")
+        if status == "PASS" and gap:
+            errors.append(f"{case} claims PASS while recording a gap")
+        if status == "BLOCKED" and not (observed or gap):
+            errors.append(f"{case} is BLOCKED without a named blocker")
+        if status in PROVEN:
+            problem = _evidence_problem(evidence)
+            if problem:
+                errors.append(f"{case} {problem}")
+        if status == "PASS" and any(case in str(item) for item in receipt.get("unexecuted", [])):
+            errors.append(f"{case} claims PASS while listed as unexecuted")
     expected_cases = list(job["cases"])
     if seen != expected_cases and sorted(seen) != sorted(expected_cases):
         missing = [case for case in expected_cases if case not in seen]

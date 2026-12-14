@@ -67,9 +67,16 @@ def allocate(directory: Path, run_id: str | None = None) -> dict[str, object]:
     directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
     existing = directory / "identity.json"
-    if run_id is None and existing.is_file() and os.environ.get("PARITY_RUN_ID") is None:
-        return load(directory)
-    chosen = run_id or os.environ.get("PARITY_RUN_ID") or hashlib.sha256(os.urandom(16)).hexdigest()[:8]
+    chosen = run_id or os.environ.get("PARITY_RUN_ID")
+    if existing.is_file():
+        current = load(directory)
+        if chosen is None or chosen == current["run_id"]:
+            return current
+        raise ValueError(
+            f"refusing to retarget {directory} from run {current['run_id']} to {chosen}"
+        )
+    if chosen is None:
+        chosen = hashlib.sha256(os.urandom(16)).hexdigest()[:8]
     data = names_for(chosen)
     text = json.dumps(data, indent=2) + "\n"
     existing.write_text(text)

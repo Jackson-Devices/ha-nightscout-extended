@@ -258,6 +258,19 @@ def main(argv: list[str] | None = None) -> int:
         else:
             report["representative"] = representative(args.root, pythons["api"], pythons["ha"], node)
     print(json.dumps(report, indent=2))
+    if args.representative:
+        return representative_status(report)
+    return 0
+
+
+def representative_status(report: dict) -> int:
+    """A missing required tool or a failed representative check is not a successful run."""
+    checks = report.get("representative")
+    if not isinstance(checks, dict) or checks.get("status") == "missing":
+        return 1
+    for name in ("api", "card", "ha"):
+        if checks.get(name, {}).get("exit") != 0:
+            return 1
     return 0
 
 

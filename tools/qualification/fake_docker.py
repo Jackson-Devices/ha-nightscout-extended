@@ -46,6 +46,16 @@ def _labels(argv: list[str]) -> dict[str, str]:
     return labels
 
 
+def _host_port(publish: str | None) -> str | None:
+    """Return the host port from ``127.0.0.1:32944:1337``. None when the container is unpublished."""
+    if not publish:
+        return None
+    host, separator, _container = publish.rpartition(":")
+    if not separator:
+        return None
+    return host.rsplit(":", 1)[-1]
+
+
 def _flag(argv: list[str], name: str) -> str | None:
     if name not in argv:
         return None
@@ -134,10 +144,17 @@ def main(argv: list[str]) -> int:
             return 1
         labels = _labels(argv)
         labels["__image__"] = argv[-1]
+        publish = _flag(argv, "-p")
+        host_port = _host_port(publish)
+        if host_port is not None:
+            for other, info in state["containers"].items():
+                if _host_port(info.get("publish")) == host_port:
+                    print(f"port {host_port} already published by {other}", file=sys.stderr)
+                    return 1
         state["containers"][name] = {
             "labels": labels,
             "network": _flag(argv, "--network"),
-            "publish": _flag(argv, "-p"),
+            "publish": publish,
         }
         _save(state)
         print(name)

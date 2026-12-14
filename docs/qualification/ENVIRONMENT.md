@@ -85,7 +85,7 @@ If setup and agent phases use different shells, save the non-secret workspace pa
 
 ### Native parity has an exclusive runner requirement today
 
-[stock.sh](../../tests_parity/stock.sh) calls stop before start. It uses parity-ns, parity-mongo, parity-net and loopback port 1337. Its label check protects unrelated resources but does not distinguish simultaneous harness runs. [conftest.py](../../tests_parity/conftest.py) also names the containers and port. A different PARITY_STATE_DIR or Git worktree alone does not isolate them.
+[stock.sh](../../tests_parity/stock.sh) names containers, the network, and the host port from the identity in `PARITY_STATE_DIR`. `stop` removes only resources labelled for that run. Two state directories are two runs. A second run whose host port is already published fails and leaves the first run in place. The container still listens on port 1337 inside the image. [conftest.py](../../tests_parity/conftest.py) and the sandboxed candidate probe read that same identity; the probe receives `PARITY_BASE_URL` because its process does not inherit `RUNNER_TEMP`. GitHub Actions still runs one site per runner. The [harness definition](HARNESS.md) is the definition of ready and the definition of done for this behaviour.
 
 Use a dedicated disposable VM and Docker daemon per concurrent run, or serialise the entire start, test, report and stop lifecycle on a dedicated runner. Never start or stop on a shared daemon with unknown ownership. Use fresh state per run. Follow the workflow's unconditional cleanup. Verify no harness containers or network remain after cancellation. Record a blocked native lane if Docker is unavailable. Keep offline work and read-only evidence inspection running.
 
@@ -97,7 +97,7 @@ Use the two image digests in stock.sh. Run mgdl-default, mgdl-custom and mmol-cu
 - **Cursor Cloud** provisions its own [environment](https://cursor.com/docs/cloud-agent/setup). Use its installation phase for repeatable dependency setup and its start phase for required services. Run a fresh and a resumed worker before accepting the configuration. Local Cursor can use a dedicated Linux VM instead.
 - **GitHub Actions** remains the common reference for both. A matching successful job is evidence for its tested SHA and case set only. It cannot validate an unpushed mutation or replace an independent reproduction.
 
-Proposed tooling work, separate from the audit and not yet implemented:
+The E1–E5 tooling is implemented under `tools/qualification/`. Its definition of ready and definition of done are in [HARNESS.md](HARNESS.md). The original acceptance table remains the contract:
 
 | Order | Deliverable | Acceptance |
 |---|---|---|

@@ -12,7 +12,8 @@ import subprocess
 import tempfile
 import unittest
 
-from tools.qualification.bootstrap import check_fixture, comparable, probe_node
+from tests_parity.runtime import allocate, port_for
+from tools.qualification.bootstrap import check_fixture, comparable, probe_node, representative_status
 from tools.qualification.cache import cache_is_clean, fixture_digest, keys_for, rebuilds
 from tools.qualification.queue import dispatch, load_ledger, save_ledger, validate_receipt
 
@@ -68,7 +69,7 @@ class QueueAcceptanceTest(unittest.TestCase):
         unproven["results"][0]["command"] = " "
         unproven["results"][0]["evidence"] = ""
         errors = validate_receipt(PLAN, unproven, expected_tree=TREE, dependency_digests={})
-        self.assertTrue(any("without command and evidence" in item for item in errors))
+        self.assertTrue(any("without command, evidence, and observation" in item for item in errors))
 
         wrong_tree = _receipt("Q01", ["Q01-1", "Q01-2"], tree="0" * 40)
         errors = validate_receipt(PLAN, wrong_tree, expected_tree=TREE, dependency_digests={})
@@ -92,6 +93,30 @@ class QueueAcceptanceTest(unittest.TestCase):
         self.assertTrue(any("stale dependency" in item for item in errors))
         fresh = _receipt("Q05", ["Q05-1"], dependencies=[current])
         self.assertEqual(validate_receipt(PLAN, fresh, expected_tree=TREE, dependency_digests={"Q01": current}), [])
+
+    def test_rejects_unobserved_gap_local_path_and_secret(self) -> None:
+        unobserved = _receipt("Q01", ["Q01-1", "Q01-2"])
+        unobserved["results"][0]["status"] = "FAIL"
+        unobserved["results"][0]["observed"] = " "
+        errors = validate_receipt(PLAN, unobserved, expected_tree=TREE, dependency_digests={})
+        self.assertTrue(any("without command, evidence, and observation" in item for item in errors))
+
+        gapped = _receipt("Q01", ["Q01-1", "Q01-2"])
+        gapped["results"][0]["gap"] = "one combination was not run"
+        errors = validate_receipt(PLAN, gapped, expected_tree=TREE, dependency_digests={})
+        self.assertTrue(any("recording a gap" in item for item in errors))
+
+        local = _receipt("Q01", ["Q01-1", "Q01-2"])
+        local["results"][0]["evidence"] = "/tmp/trace.json"
+        errors = validate_receipt(PLAN, local, expected_tree=TREE, dependency_digests={})
+        self.assertTrue(any("local path or secret" in item for item in errors))
+
+        secret = _receipt("Q01", ["Q01-1", "Q01-2"])
+        secret["results"][0]["evidence"] = (
+            "https://github.com/Jackson-Devices/ha-nightscout-extended/commit/27e251a?api-secret=abc"
+        )
+        errors = validate_receipt(PLAN, secret, expected_tree=TREE, dependency_digests={})
+        self.assertTrue(any("local path or secret" in item for item in errors))
 
     def test_interrupt_and_resume_does_not_dispatch_twice(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -210,6 +235,11 @@ class HarnessAcceptanceTest(unittest.TestCase):
                     check=False, text=True, capture_output=True, env=env,
                 )
                 self.assertEqual(done.returncode, 0, done.stderr)
+                secret = (state_dir / "secret").read_text()
+                self.assertTrue(secret)
+                self.assertNotIn(secret, done.stdout)
+                self.assertNotIn(secret, done.stderr)
+                self.assertEqual((state_dir / "profile").read_text(), profile)
                 runs[run_id] = json.loads((state_dir / "identity.json").read_text())
             self.assertNotEqual(runs["0000000a"]["port"], runs["0000000b"]["port"])
             stored = json.loads(state.read_text())
@@ -263,6 +293,53 @@ class HarnessAcceptanceTest(unittest.TestCase):
             self.assertEqual(final["containers"], {})
             self.assertEqual(final["networks"], {})
 
+    def test_shared_port_and_retarget_fail_closed(self) -> None:
+        first = second = None
+        seen: dict[int, str] = {}
+        for number in range(100000):
+            run_id = f"{number:08x}"
+            port = port_for(run_id)
+            if port in seen:
+                first, second = seen[port], run_id
+                break
+            seen[port] = run_id
+        self.assertIsNotNone(first)
+        assert first and second
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            occupied = base / "occupied"
+            allocate(occupied, first)
+            with self.assertRaises(ValueError):
+                allocate(occupied, second)
+            wrapper = base / "bin"
+            wrapper.mkdir()
+            docker = wrapper / "docker"
+            docker.write_text(
+                "#!/bin/sh\nexec python3 " + sh_quote(str(ROOT / "tools/qualification/fake_docker.py")) + ' "$@"\n'
+            )
+            docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
+            state = base / "docker.json"
+            env = os.environ.copy()
+            env["PATH"] = str(wrapper) + os.pathsep + env.get("PATH", "")
+            env["PARITY_FAKE_DOCKER"] = str(state)
+            env["PARITY_SYNTHETIC"] = "1"
+
+            def start(run_id: str) -> subprocess.CompletedProcess[str]:
+                run_env = dict(env)
+                run_env["PARITY_STATE_DIR"] = str(base / run_id)
+                run_env["PARITY_RUN_ID"] = run_id
+                return subprocess.run(
+                    ["bash", str(ROOT / "tests_parity/stock.sh"), "start", "mgdl-default"],
+                    check=False, text=True, capture_output=True, env=run_env,
+                )
+
+            opened = start(first)
+            self.assertEqual(opened.returncode, 0, opened.stderr)
+            collided = start(second)
+            self.assertNotEqual(collided.returncode, 0, collided.stdout)
+            self.assertIn(f"parity-ns-{first}", json.loads(state.read_text())["containers"])
+            self.assertNotIn(f"parity-ns-{second}", json.loads(state.read_text())["containers"])
+
 
 class BootstrapAcceptanceTest(unittest.TestCase):
     def test_node_22_is_not_accepted_as_node_24(self) -> None:
@@ -281,6 +358,13 @@ class BootstrapAcceptanceTest(unittest.TestCase):
                     os.environ["PATH"] = previous
             self.assertEqual(result["status"], "missing")
             self.assertIn("v22.24.0", result["detail"])
+
+    def test_representative_failure_is_not_exit_zero(self) -> None:
+        self.assertEqual(representative_status({"representative": {"status": "missing"}}), 1)
+        failed = {"representative": {"api": {"exit": 1}, "card": {"exit": 0}, "ha": {"exit": 0}}}
+        self.assertEqual(representative_status(failed), 1)
+        passed = {"representative": {"api": {"exit": 0}, "card": {"exit": 0}, "ha": {"exit": 0}}}
+        self.assertEqual(representative_status(passed), 0)
 
     def test_broken_fixture_fails_until_restored(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
