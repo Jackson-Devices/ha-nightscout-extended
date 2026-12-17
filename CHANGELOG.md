@@ -6,6 +6,8 @@ Add a section here before tagging a release.
 ## [0.3.4] - 2026-12-05
 
 ### Fixed
+- Raw Nightscout numeric fields use the same JavaScript whitespace conversion as treatment timing; malformed
+  control characters are rejected and valid mixed byte-order-mark whitespace is retained.
 - **Glucose card** uses each Home Assistant Recorder sample's own unit or native glucose value. History stays
   correctly scaled across unit changes, and unusable samples leave gaps.
 - **Glucose card** displays Nightscout's `LOW` for native readings strictly between 39 and 40 mg/dL. Exactly
