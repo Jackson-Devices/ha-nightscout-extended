@@ -1,4 +1,4 @@
-"""Shared qualification bootstrap for the Cursor and Codex adapters.
+"""Measure runner capabilities and reproduce a qualification workload.
 
 A missing tool stays missing. The report never substitutes another interpreter,
 Node major, or a successful native result.
@@ -10,9 +10,17 @@ import argparse
 import hashlib
 import json
 import os
+import platform
+import re
+import tempfile
 from pathlib import Path
 import shutil
 import subprocess
+
+if __package__:
+    from .cache import GROUPS, group_key
+else:  # Direct execution used by the legacy shell entry points.
+    from cache import GROUPS, group_key
 
 ROOT = Path(__file__).resolve().parents[2]
 ACTIONLINT_SHA256 = "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
@@ -27,9 +35,9 @@ PINS = {
 
 def _run(command: list[str], cwd: Path | None = None) -> tuple[int, str]:
     try:
-        done = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False)
-    except OSError as exc:
-        return 127, str(exc)
+        done = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 127, type(exc).__name__
     text = (done.stdout or "") + (done.stderr or "")
     return done.returncode, text.strip()
 
@@ -51,7 +59,7 @@ def probe_python(major_minor: str) -> dict[str, str]:
     ok, detail = _version([binary, "-c", "import sys; print(sys.version.split()[0])"])
     if not ok or not detail.startswith(major_minor + "."):
         return capability(f"python{major_minor}", False, detail or f"{binary} is not {major_minor}")
-    return capability(f"python{major_minor}", True, f"{binary} {detail}")
+    return capability(f"python{major_minor}", True, detail)
 
 
 def probe_node() -> dict[str, str]:
@@ -60,8 +68,8 @@ def probe_node() -> dict[str, str]:
         return capability("node24", False, "node is not on PATH")
     ok, detail = _version([binary, "--version"])
     if not ok or not detail.startswith("v24."):
-        return capability("node24", False, f"{binary} reported {detail or 'no version'}")
-    return capability("node24", True, f"{binary} {detail}")
+        return capability("node24", False, f"reported {detail or 'no version'}")
+    return capability("node24", True, detail)
 
 
 def probe_docker() -> dict[str, str]:
@@ -100,121 +108,158 @@ def collect_pytest(python: str, args: list[str], root: Path) -> tuple[list[str],
     code, text = _run([python, "-m", "pytest", *args, "--collect-only", "-q"], cwd=root)
     if code != 0:
         raise RuntimeError(text.splitlines()[-1] if text else f"pytest collect failed ({code})")
-    ids = [line.strip() for line in text.splitlines() if "::" in line]
-    return ids, text.splitlines()[-1] if text else ""
+    ids = [line.strip() for line in text.splitlines() if "::" in line and line.startswith("test")]
+    if not ids or len(ids) != len(set(ids)):
+        raise RuntimeError("empty or duplicate pytest collection")
+    return sorted(ids), text.splitlines()[-1] if text else ""
 
 
 def _node_tests(root: Path) -> list[str]:
-    return sorted(str(path.relative_to(root)) for path in (root / "tests_js").glob("*.test.mjs"))
+    files = sorted(str(path.relative_to(root)) for path in (root / "tests_js").glob("*.test.mjs"))
+    if not files:
+        raise RuntimeError("no card test files")
+    return files
 
 
 def collect_card(node: str, root: Path) -> list[str]:
     code, text = _run([node, "--test", "--test-reporter=tap", *_node_tests(root)], cwd=root)
     if code != 0:
         raise RuntimeError(text.splitlines()[-1] if text else "card tests failed")
-    return [line.split(" - ", 1)[1] for line in text.splitlines() if line.startswith("ok ") and " - " in line]
+    ids = [line.split(" - ", 1)[1] for line in text.splitlines() if line.startswith("ok ") and " - " in line]
+    if not ids or len(ids) != len(set(ids)):
+        raise RuntimeError("empty or duplicate card collection")
+    return sorted(ids)
 
 
 def representative(root: Path, api_python: str, ha_python: str, node: str) -> dict[str, object]:
     """Run the three representative checks from the runbook. Native is not one of them."""
     api_code, api_text = _run([api_python, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider"], cwd=root)
-    card_code, card_text = _run([node, "--test", *_node_tests(root)], cwd=root)
+    card_code, card_text = _run([node, "--test", "--test-reporter=tap", *_node_tests(root)], cwd=root)
     ha_command = [
         ha_python, "-m", "pytest", "-c", "tests_ha/pytest.ini",
         "tests_ha/test_glucose_alarm.py", "-q", "-p", "no:cacheprovider",
     ]
     ha_code, ha_text = _run(ha_command, cwd=root)
-    passed = 0
-    for line in card_text.splitlines():
-        if "pass " in line:
-            number = line.rsplit(" ", 1)[-1]
-            if number.isdigit():
-                passed = int(number)
+    def pytest_result(code: int, output: str) -> dict:
+        tail = output.splitlines()[-1] if output else ""
+        count = re.search(r"\b(\d+) passed\b", tail)
+        return {"exit": code, "passed": int(count[1]) if count else 0, "tail": tail}
+
+    count = re.search(r"^# pass (\d+)$", card_text, flags=re.MULTILINE)
     return {
-        "api": {"exit": api_code, "tail": api_text.splitlines()[-1] if api_text else ""},
-        "card": {"exit": card_code, "passed": passed},
-        "ha": {"exit": ha_code, "tail": ha_text.splitlines()[-1] if ha_text else ""},
+        "api": pytest_result(api_code, api_text),
+        "card": {"exit": card_code, "passed": int(count[1]) if count else 0},
+        "ha": pytest_result(ha_code, ha_text),
     }
 
 
-def provision(root: Path, cache: Path) -> dict[str, str]:
-    """Create the api and HA virtualenvs once per cache. A later run reuses them."""
+def _installed(python: Path, name: str, version: str) -> str:
+    """Measure the actual interpreter and package set, including transitive versions."""
+    script = (
+        "import importlib.metadata as m,json,platform;"
+        "print(json.dumps([platform.python_version(),"
+        "sorted((d.name.lower().replace('_', '-'), d.version) for d in m.distributions())]))"
+    )
+    code, output = _run([str(python), "-c", script])
+    if code:
+        raise RuntimeError(f"{name}: cannot inspect interpreter")
+    actual, packages = json.loads(output)
+    if actual != version:
+        raise RuntimeError(f"{name}: wrong Python version")
+    if name == "ha":
+        for package in ("homeassistant", "pytest_homeassistant_custom_component"):
+            if dict(packages).get(package.replace("_", "-")) != PINS[package]:
+                raise RuntimeError(f"{name}: incorrect installed {package} version")
+    return hashlib.sha256(json.dumps(packages).encode()).hexdigest()
+
+
+def provision(root: Path, cache: Path, versions: dict[str, str]) -> tuple[dict, dict]:
+    """Reuse only complete, verified installations. Publish a pointer after success."""
     uv = shutil.which("uv")
     if uv is None:
         raise RuntimeError("uv is not on PATH")
-    locations = {"api": cache / "api", "ha": cache / "ha"}
-    specs = {
-        "api": (["--python", "3.13"], ["-r", str(root / "tests/requirements.txt")]),
-        "ha": (
-            ["--python", "3.14"],
-            [
-                "-r", str(root / "tests_ha/requirements.txt"),
-                "-r", str(root / "tools/quality/requirements-ha-toolchain.txt"),
-            ],
-        ),
-    }
-    pythons: dict[str, str] = {}
-    for name, (python_args, requirements) in specs.items():
-        path = locations[name]
-        binary = path / "bin" / "python"
-        if not binary.exists():
-            code, text = _run([uv, "venv", *python_args, str(path)])
-            if code != 0:
-                raise RuntimeError(text)
-            code, text = _run([uv, "pip", "install", "--python", str(binary), *requirements])
-            if code != 0:
-                raise RuntimeError(text)
+    pythons, groups = {}, {}
+    for name in ("api", "ha"):
+        spec = GROUPS[name]
+        version = versions[spec["python"]]
+        key = group_key(root, name, python=version, system=platform.system(), machine=platform.machine())
+        parent = cache / name / key
+        parent.mkdir(parents=True, exist_ok=True)
+        manifest = parent / "ready.json"
+        hit = manifest.is_file()
+        if hit:
+            saved = json.loads(manifest.read_text(encoding="utf-8"))
+            if not isinstance(saved, dict) or not re.fullmatch(r"env-[a-z0-9_]+", str(saved.get("env", ""))):
+                raise RuntimeError(f"{name}: invalid cache manifest")
+            path = parent / saved["env"]
+            if path.is_symlink() or not path.is_dir():
+                raise RuntimeError(f"{name}: incomplete cached environment")
+        else:
+            path = Path(tempfile.mkdtemp(prefix="env-", dir=parent))
+            args = [arg for rel in spec["requirements"] for arg in ("-r", str(root / rel))]
+            for command in (
+                [uv, "venv", "--python", f"python{spec['python']}", str(path)],
+                [uv, "pip", "install", "--python", str(path / "bin/python"), *args],
+            ):
+                if _run(command)[0]:
+                    raise RuntimeError(f"{name}: provisioning failed at uv {command[1]}")
+        binary = path / "bin/python"
+        digest = _installed(binary, name, version)
+        if hit:
+            if saved.get("packages") != digest:
+                raise RuntimeError(f"{name}: installed packages changed, use a fresh cache")
+        else:
+            temp = parent / (path.name + ".json")
+            temp.write_text(json.dumps({"env": path.name, "packages": digest}), encoding="utf-8")
+            temp.replace(manifest)
         pythons[name] = str(binary)
-    return pythons
+        groups[name] = {"key": key, "packages": digest, "reused": hit}
+    return pythons, groups
 
 
 def build_report(root: Path, provider: str, cache: Path, *, collect: bool) -> dict:
-    cache.mkdir(parents=True, exist_ok=True)
-    marker = cache / "provisioned"
-    cold = not marker.exists()
     capabilities = [
-        probe_python("3.13"),
-        probe_python("3.14"),
-        probe_node(),
+        probe_python("3.13"), probe_python("3.14"), probe_node(),
+        probe_command("uv", ["uv", "--version"]),
         probe_command("shellcheck", ["shellcheck", "--version"]),
-        probe_command("git", ["git", "--version"]),
-        probe_docker(),
+        probe_command("git", ["git", "--version"]), probe_docker(),
         probe_command("browser", ["google-chrome", "--version"]),
     ]
     by_name = {item["name"]: item for item in capabilities}
-    test_ids: dict[str, object] = {}
-    pythons: dict[str, str] = {}
-    if collect or os.environ.get("QUAL_PROVISION") == "1":
-        python_ready = by_name["python3.13"]["status"] == "present" and by_name["python3.14"]["status"] == "present"
-        if not python_ready or by_name["node24"]["status"] != "present":
-            test_ids = {
-                "status": "missing",
-                "detail": "collected ids require Python 3.13, Python 3.14 and Node 24",
-            }
+    test_ids, pythons, groups = {}, {}, {}
+    if collect:
+        missing = [key for key in REQUIRED if by_name[key]["status"] != "present"]
+        if missing:
+            test_ids = {"status": "missing", "detail": missing}
         else:
-            pythons = provision(root, cache)
+            versions = {v: by_name["python" + v]["detail"] for v in ("3.13", "3.14")}
+            pythons, groups = provision(root, cache, versions)
             node = shutil.which("node")
             assert node
-            api_ids, _summary = collect_pytest(pythons["api"], ["tests"], root)
-            ha_ids, _ha_summary = collect_pytest(
+            test_ids["api"], _ = collect_pytest(pythons["api"], ["tests"], root)
+            test_ids["ha"], _ = collect_pytest(
                 pythons["ha"], ["-c", "tests_ha/pytest.ini", "tests_ha/test_glucose_alarm.py"], root
             )
-            test_ids = {"api": api_ids, "card": collect_card(node, root), "ha": ha_ids}
-    report = {
+            test_ids["card"] = collect_card(node, root)
+    hits = sum(group["reused"] for group in groups.values())
+    git_code, head = _run(["git", "rev-parse", "HEAD"], cwd=root)
+    status_code, status = _run(["git", "status", "--porcelain"], cwd=root)
+    return {
+        "format": "qualification-runner/2",
         "provider": provider,
-        "cache": "cold" if cold else "cached",
+        "checkout": {"commit": head if not git_code else None, "clean": status_code == 0 and not status},
+        "cache": ("cached" if hits == 2 else "mixed" if hits else "cold") if groups else "unused",
+        "groups": groups,
         "capabilities": capabilities,
         "pins": {"requirements": requirement_pins(root), **PINS},
         "test_ids": test_ids,
-        "native": {"status": by_name["docker"]["status"], "detail": by_name["docker"]["detail"]},
+        "native": {"status": "unverified" if by_name["docker"]["status"] == "present" else "missing"},
         "pythons": pythons,
     }
-    marker.write_text(provider + "\n")
-    comparable_report = dict(report)
-    comparable_report.pop("cache")
-    comparable_report.pop("pythons")
-    report["agreement"] = hashlib.sha256(json.dumps(comparable_report, sort_keys=True).encode()).hexdigest()
-    return report
+
+
+REQUIRED = ("python3.13", "python3.14", "node24", "uv")
+SUITES = ("api", "ha", "card")
 
 
 def check_fixture(path: Path) -> int:
@@ -228,16 +273,29 @@ def check_fixture(path: Path) -> int:
 
 
 def comparable(report: dict) -> dict:
-    copy = json.loads(json.dumps(report))
-    copy.pop("cache", None)
-    copy.pop("agreement", None)
-    copy.pop("pythons", None)
-    return copy
+    """The workload fingerprint excludes runner labels, paths, timings and optional tools."""
+    return {
+        "format": report["format"],
+        "checkout": report["checkout"],
+        "pins": report["pins"],
+        "runtime": {item["name"]: item["detail"] for item in report["capabilities"]
+                    if item["name"] in REQUIRED},
+        "groups": {name: {k: v for k, v in group.items() if k != "reused"}
+                   for name, group in report["groups"].items()},
+        "test_ids": report["test_ids"],
+        "representative": {
+            name: {key: check[key] for key in ("exit", "passed")}
+            for name, check in report.get("representative", {}).items()
+            if name in SUITES
+        },
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Qualification bootstrap")
-    parser.add_argument("--provider", required=True, choices=("cursor", "codex"))
+    parser.add_argument("--provider", default="unspecified", help="Optional provenance label only")
+    parser.add_argument("--require", action="append", default=[], metavar="CAPABILITY",
+                        help="Require a named tool probe. Repeat to request several.")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--collect", action="store_true")
@@ -246,21 +304,27 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.check_fixture:
         return check_fixture(args.check_fixture)
-    report = build_report(args.root, args.provider, args.cache, collect=args.collect or args.representative)
+    collect = args.collect or args.representative or os.environ.get("QUAL_PROVISION") == "1"
+    try:
+        report = build_report(args.root.resolve(), args.provider, args.cache.resolve(), collect=collect)
+        pythons = report.pop("pythons")
+        if args.representative and pythons and node_is_24():
+            report["representative"] = representative(args.root, pythons["api"], pythons["ha"], "node")
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(json.dumps({"status": "failed", "error": str(exc)}))
+        return 1
+    present = {item["name"] for item in report["capabilities"] if item["status"] == "present"}
+    report["missing_required"] = sorted(set(args.require).difference(present))
+    failed = bool(report["missing_required"] or (collect and not pythons))
     if args.representative:
-        node = shutil.which("node")
-        pythons = report.get("pythons") or {}
-        if not pythons or not node or not node_is_24():
-            report["representative"] = {
-                "status": "missing",
-                "detail": "representative checks require the provisioned Python 3.13 and 3.14 environments and Node 24",
-            }
-        else:
-            report["representative"] = representative(args.root, pythons["api"], pythons["ha"], node)
+        failed |= bool(representative_status(report))
+    report["scope"] = "representative" if args.representative else "collection" if collect else "inventory"
+    report["status"] = "failed" if failed else "ok"
+    report["agreement"] = None
+    if args.representative and not failed:
+        report["agreement"] = hashlib.sha256(json.dumps(comparable(report), sort_keys=True).encode()).hexdigest()
     print(json.dumps(report, indent=2))
-    if args.representative:
-        return representative_status(report)
-    return 0
+    return int(failed)
 
 
 def representative_status(report: dict) -> int:
@@ -268,8 +332,10 @@ def representative_status(report: dict) -> int:
     checks = report.get("representative")
     if not isinstance(checks, dict) or checks.get("status") == "missing":
         return 1
-    for name in ("api", "card", "ha"):
-        if checks.get(name, {}).get("exit") != 0:
+    for name in SUITES:
+        check = checks.get(name, {})
+        ids = report.get("test_ids", {}).get(name)
+        if check.get("exit") != 0 or not ids or check.get("passed") != len(ids):
             return 1
     return 0
 

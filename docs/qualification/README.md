@@ -4,7 +4,7 @@ A fresh worker can start here without the planning conversation. The aim is a re
 
 ## Start now
 
-**New coordinator or switching providers?** Read the [Codex and Cursor environment and orchestration runbook](ENVIRONMENT.md) first. It covers independent handbacks, setup, runner isolation and the E1–E5 tooling backlog.
+**New coordinator or switching providers?** Read the [runner and orchestration guide](ENVIRONMENT.md) first. It covers independent handbacks, setup, runner isolation and E1–E5 acceptance limits.
 
 Give each independent worker one of **Q01, Q02, Q03, Q04**. A single worker can follow the same queue in order. Copy this instruction and replace Q01 with the selected ID.
 

@@ -1,10 +1,10 @@
-# Running qualification from Codex or Cursor
+# Running qualification on any capable host
 
-This is the operator's guide for the [queue](plan.json). It describes the previous division of labour and a portable replacement. The repository provides the inputs. Each provider provisions its own compute. This document does not create VMs, change network settings, dispatch agents or confer write access.
+This is the operator's guide for the [queue](plan.json). It describes the previous division of labour and a portable replacement. The repository provides the inputs. The operator supplies a compatible execution environment. This document does not create VMs, change network settings, dispatch agents or confer write access.
 
 ## Bootstrap a replacement coordinator
 
-Open the fork branch `docs/qualification-handoff-27e251a`. Record its full commit as the packet revision. Read the [index](README.md), [worker contract](WORKER.md) and [promotion policy](PROMOTION.md) there. The separate product under examination is `qa/platinum-medical-gates` at `27e251a1761b8e919d0adababf63ab2307ef21c7`. Never use a moving branch name as the receipt identity.
+Open the fork revision containing this runbook and the qualification tools. Record its full commit as the packet revision. The original documentation-only branch lacks the runner. Read the [index](README.md), [worker contract](WORKER.md) and [promotion policy](PROMOTION.md) there. The separate product under examination is `qa/platinum-medical-gates` at `27e251a1761b8e919d0adababf63ab2307ef21c7`. Never use a moving branch name as the receipt identity.
 
 > Coordinate the read-only qualification of Jackson-Devices/ha-nightscout-extended. Read docs/qualification/ENVIRONMENT.md and plan.json on the packet revision. Confirm product and packet identities. Run the capability checks before expensive work. Issue one ready packet per fresh worker. Keep an external ledger of assignments, collect receipt.json plus sanitised evidence, have another worker verify each return, and release dependent cases when their inputs are verified. Start with Q01–Q04. No production edits, upstream action, deployments, owner decisions or live data. Stop only the affected path on a blocker. Return a restartable ledger and a short list of decisions.
 
@@ -83,28 +83,69 @@ node --test tests_js/*.test.mjs
 
 If setup and agent phases use different shells, save the non-secret workspace path in task state and re-establish the variables and working directory. Do not rely on activated shells or background services surviving a snapshot. Record resolved dependencies and image digests. Keep installation caches separate from datasets, credentials, active test sites and reports.
 
-### Native parity has an exclusive runner requirement today
+### Native parity requires an isolated runner
 
-[stock.sh](../../tests_parity/stock.sh) names containers, the network, and the host port from the identity in `PARITY_STATE_DIR`. `stop` removes only resources labelled for that run. Two state directories are two runs. A second run whose host port is already published fails and leaves the first run in place. The container still listens on port 1337 inside the image. [conftest.py](../../tests_parity/conftest.py) and the sandboxed candidate probe read that same identity; the probe receives `PARITY_BASE_URL` because its process does not inherit `RUNNER_TEMP`. GitHub Actions still runs one site per runner. The [harness definition](HARNESS.md) is the definition of ready and the definition of done for this behaviour.
+The original Q01–Q15 product uses fixed Docker names and port 1337. The newer tooling checkout has a different harness. In the tooling checkout, [stock.sh](../../tests_parity/stock.sh) names containers, the network, and the host port from the identity in `PARITY_STATE_DIR`. `stop` removes only resources labelled for that run. Use distinct directories and distinct run IDs. Repeated IDs can map to the same resource names, and different IDs can share a port. A second run whose host port is already published fails and leaves the first run in place. The container still listens on port 1337 inside the image. [conftest.py](../../tests_parity/conftest.py) and the sandboxed candidate probe read that same identity; the probe receives `PARITY_BASE_URL` because its process does not inherit `RUNNER_TEMP`. GitHub Actions still runs one site per runner. The [harness definition](HARNESS.md) is the definition of ready and the definition of done for this behaviour.
 
 Use a dedicated disposable VM and Docker daemon per concurrent run, or serialise the entire start, test, report and stop lifecycle on a dedicated runner. Never start or stop on a shared daemon with unknown ownership. Use fresh state per run. Follow the workflow's unconditional cleanup. Verify no harness containers or network remain after cancellation. Record a blocked native lane if Docker is unavailable. Keep offline work and read-only evidence inspection running.
 
 Use the two image digests in stock.sh. Run mgdl-default, mgdl-custom and mmol-custom. Current requires PARITY_REQUIRE_V3=1 and PARITY_SUBJECT=current. Verify actual wire selection. Preserve the current exit code. Reset stock for the legacy report and compare against the pinned upstream tree using the workflow's copied harness. Legacy remains informational. Full GitHub parity is required for promotion. A targeted Cloud probe need not duplicate the entire CI suite.
 
-## Provider adapters and next engineering work
+## E5 · Qualify a workload on any runner
 
-- **Codex Cloud** uses its own [setup and maintenance scripts](https://developers.openai.com/codex/cloud/environments/). Recheck runtime, network policy and tool access in a fresh task after changes. Old sessions do not prove new settings.
-- **Cursor Cloud** provisions its own [environment](https://cursor.com/docs/cloud-agent/setup). Use its installation phase for repeatable dependency setup and its start phase for required services. Run a fresh and a resumed worker before accepting the configuration. Local Cursor can use a dedicated Linux VM instead.
-- **GitHub Actions** remains the common reference for both. A matching successful job is evidence for its tested SHA and case set only. It cannot validate an unpushed mutation or replace an independent reproduction.
+No account, model or vendor is part of the acceptance rule. A human operator, local process, virtual machine or hosted agent can use the same commands. A runner needs the capabilities of its assigned work only. Use a disposable Linux environment for the complete suite. A planning worker can use a read-only checkout without Docker or HA. No vendor SDK, persistent service, secret or agent API is required.
 
-The E1–E5 tooling is implemented under `tools/qualification/`. Its definition of ready and definition of done are in [HARNESS.md](HARNESS.md). The original acceptance table remains the contract:
+Start in the **tooling checkout** containing this document. Run the commands below from its root. Choose a private cache outside the checkout. Use a separate writable cache per concurrent worker. To measure the pinned product, specify its clean checkout as the target. To qualify this tooling revision itself, use its own root as the target. Never copy the new harness into the old product and call that an unchanged product test.
 
-| Order | Deliverable | Acceptance |
+```bash
+set -euo pipefail
+task=$(mktemp -d)
+target=$(pwd)
+runner=(python3 -B -m tools.qualification.bootstrap --root "$target" --cache "$task/cache")
+"${runner[@]}" > "$task/inventory.json"
+"${runner[@]}" --collect > "$task/collection.json"
+# A collection can provision the cache. Use a new one for an actual cold proof.
+proof=(python3 -B -m tools.qualification.bootstrap --root "$target" --cache "$task/proof" --representative)
+"${proof[@]}" > "$task/cold.json"
+UV_OFFLINE=1 "${proof[@]}" > "$task/warm.json"
+python3 - "$task/cold.json" "$task/warm.json" <<'PY'
+import json, pathlib, sys
+cold, warm = [json.loads(pathlib.Path(p).read_text()) for p in sys.argv[1:]]
+if [r["cache"] for r in (cold, warm)] != ["cold", "cached"]:
+    raise SystemExit("wrong cache lifecycle")
+for r in (cold, warm):
+    if r["status"] != "ok" or not r["checkout"]["clean"] or not r["checkout"]["commit"]:
+        raise SystemExit("invalid or unbound runner result")
+if not cold["agreement"] or cold["agreement"] != warm["agreement"]:
+    raise SystemExit("workload drift")
+print(cold["checkout"]["commit"], cold["agreement"])
+PY
+```
+
+Read [the harness contract](HARNESS.md) before interpreting a report. When using different machines, first verify the product and tooling commits independently. Cross-host comparison needs the same target and resolved runtime. Compare the actual inventory, dependency versions and tests when fingerprints differ. Store the full results privately with the worker receipt. A digest detects differences, it cannot authenticate the operator.
+
+### Routing and limits
+
+| Requested work | Required evidence | Inadequate evidence |
 |---|---|---|
-| E1 | Shared bootstrap, capability report and short root AGENTS.md pointing to this runbook | Cold and cached runs agree on versions, pins and collected test IDs on both providers. A missing capability is explicit. No silent fallback. |
-| E2 | Pin resolved dependency sets and invalidate caches using Python, OS, architecture, requirements and fixture digests | A changed input rebuilds only its affected groups. No fixture data or secrets persist. Verify offline execution after provisioning. |
-| E3 | Make native harness resources run-specific across shell, Python and every direct Docker caller | Start two independent synthetic profiles, cancel one and prove the other remains healthy. Verify no leftovers, label ownership, port isolation and cancelled-run recovery. Keep serialisation until proven. |
-| E4 | Add a queue and receipt validator plus a durable resume test | Reject duplicate or missing cases, mismatched trees, stale dependency receipts, claimed passes without proof and invalid controls. Interrupt and resume without duplicate dispatch. |
-| E5 | Thin provider setup adapters and qualification receipts | Fresh and cached Codex and Cursor runs reproduce the same representative API, HA and card checks. Record native support separately. Reject a deliberately broken fixture and pass after restoration. |
+| Planning and source inspection | Pinned files and necessary history | A branch name without the selected revision |
+| Tool readiness | Inventory with any requested `--require` probes present | A successful inventory without the requested capability |
+| Test collection | Successful `--collect` with nonempty distinct IDs | Package installation alone |
+| Representative execution | API, card and real HA alarm tests with matching pass counts, cold and warm agreement | An exit code without collection evidence |
+| Native comparison | Isolated Docker resources and actual wire observations under the three profiles | Docker info, a fake daemon or the representative fingerprint |
+| Interactive UI | Installed browser observations on the required HA version | Node-only rendering tests |
+| Release | Trusted full workflow at the intended main SHA plus recorded decisions | Any worker assertion or PR-only run |
 
-No provider's saved VM, permissions or conversation history are assumed portable. Do not add credentials, live Nightscout settings or private handback locations to the repository.
+`--provider` is an optional descriptive string. Omit it freely. Existing shell aliases only supply this metadata. It cannot grant access, select tests or change agreement. Repeat `--require` for tool probes such as `git`, `docker` or `shellcheck`. Unknown names and missing requested tools fail. Docker availability never grants native parity. A browser probe recognises the configured Chrome executable only. Document an independent browser check when appropriate.
+
+## Engineering status
+
+| Work | Enforced here | Remaining proof |
+|---|---|---|
+| E1 | Open command and capability reporting with explicit workload selection | Measure on a fresh host before assigning work |
+| E2 | API and HA installations use group keys and verify installed version sets. Offline API installation uses a second environment | Produce reviewed transitive hash locks for every platform. Package metadata does not verify installed file contents |
+| E3 | Simulated lifecycle tests plus hosted stock runs | Simultaneous real profiles on one daemon, interruption and cleanup. Keep isolation until demonstrated |
+| E4 | Receipt and resume controls | Operator identity, evidence review and durable coordination across machines require separate proof |
+| E5 | Anonymous invocation and arbitrary metadata share one contract. CI compares clean installs and reuse on a single hosted runner | Independent hosts must furnish their own evidence. Changing a label does not demonstrate another host |
+
+The reference is [Validate](../../.github/workflows/validate.yml). One complete hosted qualification job runs after preflight. Editing the PR description runs the policy workflow without launching this full job. The job and its preflight dependency are checked by the workflow validator. Local runner reports never substitute for hosted evidence.

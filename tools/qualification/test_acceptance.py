@@ -171,23 +171,19 @@ class CacheAcceptanceTest(unittest.TestCase):
             self.fail("uv is required to prove offline installation")
         with tempfile.TemporaryDirectory() as temporary:
             cache = Path(temporary)
-            env = os.environ.copy()
-            env["UV_CACHE_DIR"] = str(cache / "uv")
-            online = subprocess.run(
-                [uv, "venv", "--python", "3.13", str(cache / "venv")],
-                check=False, text=True, capture_output=True, env=env,
-            )
-            self.assertEqual(online.returncode, 0, online.stderr)
-            installed = subprocess.run(
-                [uv, "pip", "install", "--python", str(cache / "venv/bin/python"), "packaging==26.4"],
-                check=False, text=True, capture_output=True, env=env,
-            )
-            self.assertEqual(installed.returncode, 0, installed.stderr)
-            offline = subprocess.run(
-                [uv, "pip", "install", "--offline", "--python", str(cache / "venv/bin/python"), "packaging==26.4"],
-                check=False, text=True, capture_output=True, env=env,
-            )
-            self.assertEqual(offline.returncode, 0, offline.stderr)
+            env = dict(os.environ, UV_CACHE_DIR=str(cache / "uv"))
+            # Use a new environment. Reinstalling an already satisfied package proves nothing.
+            for mode in ("online", "offline"):
+                path = cache / mode
+                if mode == "offline":
+                    env["UV_OFFLINE"] = "1"
+                for args in (
+                    ["venv", "--python", "python3.13", str(path)],
+                    ["pip", "install", "--python", str(path / "bin/python"), "-r", "tests/requirements.txt"],
+                    ["pip", "check", "--python", str(path / "bin/python")],
+                ):
+                    done = subprocess.run([uv, *args], cwd=ROOT, check=False, text=True, capture_output=True, env=env)
+                    self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(cache_is_clean(cache), [])
 
 
@@ -364,7 +360,13 @@ class BootstrapAcceptanceTest(unittest.TestCase):
         failed = {"representative": {"api": {"exit": 1}, "card": {"exit": 0}, "ha": {"exit": 0}}}
         self.assertEqual(representative_status(failed), 1)
         passed = {"representative": {"api": {"exit": 0}, "card": {"exit": 0}, "ha": {"exit": 0}}}
+        self.assertEqual(representative_status(passed), 1)  # No collection or pass counts.
+        passed["test_ids"] = {name: [name] for name in passed["representative"]}
+        for result in passed["representative"].values():
+            result["passed"] = 1
         self.assertEqual(representative_status(passed), 0)
+        passed["representative"]["ha"]["passed"] = 0
+        self.assertEqual(representative_status(passed), 1)
 
     def test_broken_fixture_fails_until_restored(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -379,56 +381,46 @@ class BootstrapAcceptanceTest(unittest.TestCase):
             self.assertEqual(check_fixture(path), 0)
 
     def test_providers_agree_on_cold_and_cached_runs(self) -> None:
-        env = os.environ.copy()
-        env["PATH"] = os.pathsep.join(
-            [
-                str(Path.home() / ".local/bin"),
-                "/opt/qual-tools/node24/bin",
-                env.get("PATH", ""),
-            ]
-        )
-        reports = []
-        for provider in ("cursor", "codex"):
-            cache = ROOT / ".qualification-cache-test" / provider
-            shutil.rmtree(cache, ignore_errors=True)
-            for _expected in ("cold", "cached"):
-                adapter = ROOT / "tools/qualification" / f"{provider}.sh"
-                done = subprocess.run(
-                    ["bash", str(adapter), "--cache", str(cache), "--representative"],
-                    check=False, text=True, capture_output=True, env=env, cwd=ROOT,
-                )
-                self.assertEqual(done.returncode, 0, done.stderr[-2000:])
-                reports.append(json.loads(done.stdout))
-        caches = [item["cache"] for item in reports]
-        self.assertEqual(caches, ["cold", "cached", "cold", "cached"])
-        def stable(report: dict) -> dict:
-            body = comparable(report)
-            checks = body["representative"]
-            for name in ("api", "ha"):
-                tail = checks[name]["tail"]
-                checks[name]["tail"] = tail.split(" in ", 1)[0]
-            return body
-
-        bodies = [stable(item) for item in reports]
-        for body in bodies[1:]:
-            self.assertEqual(body["pins"], bodies[0]["pins"])
-            self.assertEqual(body["test_ids"], bodies[0]["test_ids"])
-            self.assertEqual(body["representative"], bodies[0]["representative"])
-            self.assertEqual(body["native"]["status"], bodies[0]["native"]["status"])
-            self.assertNotEqual(body["provider"], "")
-        native_status = bodies[0]["native"]["status"]
-        self.assertIn(native_status, {"present", "missing"})
-        representative = bodies[0]["representative"]
-        self.assertEqual(representative["api"]["exit"], 0)
-        self.assertEqual(representative["ha"]["exit"], 0)
-        self.assertEqual(representative["card"]["exit"], 0)
-        self.assertGreater(len(bodies[0]["test_ids"]["api"]), 0)
-        self.assertGreater(len(bodies[0]["test_ids"]["ha"]), 0)
-        self.assertGreater(len(bodies[0]["test_ids"]["card"]), 0)
-        self.assertIn("269 passed", representative["api"]["tail"])
-        self.assertIn("passed", representative["ha"]["tail"])
-        self.assertEqual(representative["card"]["passed"], 37)
-        shutil.rmtree(ROOT / ".qualification-cache-test", ignore_errors=True)
+        # All invocations here share one host. Labels cannot attest to different providers.
+        with tempfile.TemporaryDirectory() as temporary:
+            reports = []
+            bootstrap = ROOT / "tools/qualification/bootstrap.py"
+            for index, label in enumerate(("cursor", "codex", None, "future-runner.42")):
+                if index < 2:
+                    command = ["bash", str(bootstrap.with_name(f"{label}.sh"))]
+                else:
+                    command = ["python3", str(bootstrap)]
+                    if label:
+                        command.extend(["--provider", label])
+                for expected in ("cold", "cached"):
+                    if index >= 2 and expected == "cold":
+                        continue  # The next two calls reuse the second cache with different metadata.
+                    cache = Path(temporary) / str(min(index, 1))
+                    done = subprocess.run(
+                        [*command, "--cache", str(cache), "--representative"],
+                        check=False, text=True, capture_output=True, cwd=ROOT,
+                        env=dict(os.environ, UV_OFFLINE="1") if expected == "cached" else os.environ.copy(),
+                    )
+                    self.assertEqual(done.returncode, 0, (done.stderr[-800:], done.stdout[-800:]))
+                    report = json.loads(done.stdout)
+                    self.assertEqual(report["cache"], expected)
+                    self.assertEqual(report["provider"], label or "unspecified")
+                    self.assertEqual(report["status"], "ok")
+                    self.assertIn(report["native"]["status"], {"unverified", "missing"})
+                    self.assertTrue(report["agreement"])
+                    if reports:
+                        self.assertEqual(comparable(report), comparable(reports[0]))
+                        self.assertEqual(report["agreement"], reports[0]["agreement"])
+                    reports.append(report)
+            for report in reports:
+                self.assertIn("269 passed", report["representative"]["api"]["tail"])
+                self.assertIn("passed", report["representative"]["ha"]["tail"])
+                self.assertEqual(report["representative"]["card"]["passed"], 37)
+                for suite in ("api", "card", "ha"):
+                    checks = report["representative"][suite]
+                    self.assertEqual(checks["exit"], 0)
+                    self.assertGreater(checks["passed"], 0)
+                    self.assertEqual(checks["passed"], len(report["test_ids"][suite]))
 
 
 def sh_quote(value: str) -> str:

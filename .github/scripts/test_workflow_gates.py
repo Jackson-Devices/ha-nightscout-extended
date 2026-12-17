@@ -92,6 +92,24 @@ class WorkflowGateTests(unittest.TestCase):
         self.assert_rejected("release.yml: invalid YAML or duplicate key")
 
 
+    def test_runner_controls_cannot_be_removed(self):
+        self.change("workflow-lint.yml", lambda doc: self.replace_command(
+            doc["jobs"]["workflow-lint"]["steps"][2], " tools.qualification.test_runner"))
+        self.assert_rejected("preflight must execute")
+
+    def test_qualification_is_required(self):
+        self.change("validate.yml", lambda doc: doc["jobs"].pop("qualification"))
+        self.assert_rejected("required jobs missing: qualification")
+
+    def test_qualification_cannot_be_narrowed(self):
+        self.change("validate.yml", lambda doc: self.replace_command(
+            doc["jobs"]["qualification"]["steps"][-1], "tools.qualification.gate", "unittest tools.qualification.test_runner"))
+        self.assert_rejected("qualification must run the complete")
+
+    def test_qualification_cannot_be_conditional(self):
+        self.change("validate.yml", lambda doc: doc["jobs"]["qualification"]["steps"][-1].update({"if": False}))
+        self.assert_rejected("qualification must run the complete")
+
     def test_ha_rules_inventory_cannot_be_removed_from_preflight(self):
         self.change(
             "workflow-lint.yml",
@@ -196,7 +214,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
     REPOSITORY_ID = 1337
     JOBS = [
         "preflight / workflow-lint", "hassfest", "hacs", "tests", "tests-card", "tests-ha",
-        "lint", "dependency-review", "codeql-enabled", "release-proof",
+        "qualification", "lint", "dependency-review", "codeql-enabled", "release-proof",
         "codeql / Analyze (python)", "codeql / Analyze (javascript-typescript)", "codeql / Analyze (actions)",
         "parity / stock (mgdl-default)", "parity / stock (mgdl-custom)", "parity / stock (mmol-custom)",
     ]
@@ -259,7 +277,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 )
 
     def test_attempt_with_missing_or_skipped_job_is_rejected(self):
-        for missing in ("release-proof", "tests-ha", "parity / stock (mmol-custom)", "codeql / Analyze (actions)"):
+        for missing in ("qualification", "release-proof", "tests-ha", "parity / stock (mmol-custom)", "codeql / Analyze (actions)"):
             for skip in (False, True):
                 with self.subTest(job=missing, skip=skip), self.assertRaisesRegex(ValueError, "job evidence"):
                     jobs = [job for job in self.jobs() if job["name"] != missing]

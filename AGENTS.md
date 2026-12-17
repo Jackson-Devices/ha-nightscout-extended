@@ -2,4 +2,4 @@
 
 Read [docs/qualification/ENVIRONMENT.md](docs/qualification/ENVIRONMENT.md) and [docs/qualification/HARNESS.md](docs/qualification/HARNESS.md) before changing setup, receipts, or the parity harness. The packet and the product are the commits named there. Do not treat a branch name as a receipt identity. A comparison that used the wrong run or skipped a required check is not a pass.
 
-`tools/qualification/cursor.sh` and `tools/qualification/codex.sh` call the same bootstrap. A missing capability stays missing. Do not release, merge, or publish from this runbook.
+Run `python3 -B -m tools.qualification.bootstrap --cache DIR --representative` from the tooling checkout. Supply a private cache outside the checkout. Use `--root PATH` for a separate target. Runner labels are optional metadata. Inventory alone does not establish runtime success. Run `python3 -B -m tools.qualification.gate` for the full tooling checks. Do not release, merge or publish from this runbook.

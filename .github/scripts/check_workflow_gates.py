@@ -33,7 +33,7 @@ FORK_CONDITION = f"{SUCCESS} && github.repository == '{FORK}'"
 ACTION_READ = {**READ, "actions": "read"}
 VALIDATE_GATES = {
     "preflight", "hassfest", "hacs", "tests", "tests-card", "tests-ha",
-    "lint", "dependency-review", "codeql-enabled", "codeql", "parity",
+    "qualification", "lint", "dependency-review", "codeql-enabled", "codeql", "parity",
 }
 SITES = ["mgdl-default", "mgdl-custom", "mmol-custom"]
 LANGUAGES = ["python", "javascript-typescript", "actions"]
@@ -135,6 +135,7 @@ def check_lint_job(job, error, has_parity):
         "python .github/scripts/test_workflow_gates.py",
         "python .github/scripts/check_exception_register.py",
         "python .github/scripts/test_policy_checks.py",
+        "python -B -m unittest tools.qualification.test_runner tools.qualification.test_acceptance.QueueAcceptanceTest",
         HA_INVENTORY,
         HA_RULES_CONTROLS,
     ]
@@ -261,6 +262,20 @@ def check_validate_commands(jobs, error):
         steps = jobs.get(job_id, {}).get("steps")
         if not isinstance(steps, list) or not any(is_pinned_step(step, action, inputs) for step in steps):
             error(f"{job_id} missing its mandatory pinned validator")
+    qualification = jobs.get("qualification", {})
+    steps = qualification.get("steps")
+    if (
+        set(qualification) != {"needs", "if", "runs-on", "timeout-minutes", "steps"}
+        or qualification.get("runs-on") != "ubuntu-24.04"
+        or qualification.get("timeout-minutes") != 15
+        or not isinstance(steps, list) or len(steps) != 5
+        or not is_pinned_step(steps[0], "actions/checkout", {"persist-credentials": False})
+        or not is_pinned_step(steps[1], "actions/setup-python", {"python-version": "3.13\n3.14", "cache": ""})
+        or not is_pinned_step(steps[2], "actions/setup-node", {"node-version": 24, "package-manager-cache": False})
+        or not is_pinned_step(steps[3], "astral-sh/setup-uv", {"prune-cache": True})
+        or not has_exact_run(steps[4:], "python -B -m tools.qualification.gate")
+    ):
+        error("qualification must run the complete qualification suite with the pinned setup")
     ha = jobs.get("tests-ha", {})
     steps = ha.get("steps")
     if not isinstance(steps, list) or len(steps) != 5:
