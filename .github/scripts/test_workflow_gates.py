@@ -92,6 +92,11 @@ class WorkflowGateTests(unittest.TestCase):
         self.assert_rejected("release.yml: invalid YAML or duplicate key")
 
 
+    def test_receipt_controls_cannot_be_removed(self):
+        self.change("workflow-lint.yml", lambda doc: self.replace_command(
+            doc["jobs"]["workflow-lint"]["steps"][2], "tools.qualification.test_evidence"))
+        self.assert_rejected("preflight must execute")
+
     def test_runner_controls_cannot_be_removed(self):
         self.change("workflow-lint.yml", lambda doc: self.replace_command(
             doc["jobs"]["workflow-lint"]["steps"][2], " tools.qualification.test_runner"))

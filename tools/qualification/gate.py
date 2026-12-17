@@ -20,6 +20,8 @@ REQUIRED = {
     "HarnessAcceptanceTest.test_shared_port_and_retarget_fail_closed",
     "QueueAcceptanceTest.test_interrupt_and_resume_does_not_dispatch_twice",
     "RunnerContract.test_provision_consumes_group_keys_and_checks_warm_install",
+    "EvidenceContract.test_real_plan_and_briefs",
+    "EvidenceContract.test_transitive_receipts_and_review_binding",
 }
 
 

@@ -2,6 +2,7 @@
   "task": "Qxx",
   "candidate": "27e251a1761b8e919d0adababf63ab2307ef21c7",
   "packet_commit": "",
+  "product_tree": "",
   "worker": "",
   "environment": {
     "versions": [],
@@ -27,10 +28,11 @@
     "baseline": "",
     "failure": "",
     "restored": "",
+    "gap": "",
     "status": "BLOCKED"
   },
   "findings": [],
-  "unexecuted": [],
+  "unexecuted": ["Qxx-1"],
   "next_action": "",
   "independent_review": "pending"
 }

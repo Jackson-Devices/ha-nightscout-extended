@@ -34,7 +34,7 @@ Readiness may legitimately report outstanding evidence. Do not mask its exit cod
 
 ## Return format
 
-Copy [receipt.json](receipt.json) outside the product tree. Replace placeholders. Include exactly one result per case in [plan.json](plan.json), with subcase tables linked. Use PASS for complete evidence, FAIL for a reproducible contradiction, GAP for missing proof or undefined policy, BLOCKED for a specific environment or input dependency. Provide expected behaviour, independent authority, observation, reproduction command, artifact or source permalink, and smallest next action. Do not use a blanket PASS across untested combinations.
+Follow [the receipt and review contract](EVIDENCE.md). Copy [receipt.json](receipt.json) outside both checkouts. Bind the packet commit and the separate product Git tree. Replace placeholders. Include exactly one result per case in [plan.json](plan.json), with subcase tables linked. Use PASS for complete evidence, FAIL for a reproducible contradiction, GAP for missing proof or undefined policy, BLOCKED for a specific environment or input dependency. Provide expected behaviour, independent authority, observation, reproduction command, artifact or source permalink, and smallest next action. Do not use a blanket PASS across untested combinations.
 
 Run the negative control on a disposable copy only. Show baseline success, intended assertion failure with the single change and restored success. A crash or missing import earns no credit. If the baseline is already failing, preserve the minimal case and explain which control cannot run. Distinguish a surviving mutant from an equivalent transformation. Discard the altered copy.
 

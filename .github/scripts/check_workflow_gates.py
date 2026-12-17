@@ -135,6 +135,7 @@ def check_lint_job(job, error, has_parity):
         "python .github/scripts/test_workflow_gates.py",
         "python .github/scripts/check_exception_register.py",
         "python .github/scripts/test_policy_checks.py",
+        "python -B -m unittest tools.qualification.test_evidence",
         "python -B -m unittest tools.qualification.test_runner tools.qualification.test_acceptance.QueueAcceptanceTest",
         HA_INVENTORY,
         HA_RULES_CONTROLS,

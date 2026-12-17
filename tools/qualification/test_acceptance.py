@@ -25,6 +25,7 @@ PLAN = {
         {"id": "Q05", "cases": ["Q05-1"], "after": ["Q01"]},
     ],
 }
+PACKET = "b" * 40
 TREE = "75502d395573d3a271b0d7577b6db3a2e3ad4405"
 
 
@@ -46,6 +47,11 @@ def _receipt(task: str, cases: list[str], *, dependencies: list[str] | None = No
         "task": task,
         "candidate": PLAN["candidate"],
         "product_tree": tree,
+        "packet_commit": PACKET,
+        "worker": "worker-1",
+        "environment": {"versions": ["fixture-1"], "profile": "offline", "clock": "UTC", "seed": "one"},
+        "independent_review": "pending",
+        "unexecuted": [],
         "dependencies": dependencies or [],
         "results": [_result(case) for case in cases],
         "control": {
@@ -61,61 +67,62 @@ def _receipt(task: str, cases: list[str], *, dependencies: list[str] | None = No
 class QueueAcceptanceTest(unittest.TestCase):
     def test_rejects_duplicate_missing_tree_pass_and_control(self) -> None:
         receipt = _receipt("Q01", ["Q01-1", "Q01-1"])
-        errors = validate_receipt(PLAN, receipt, expected_tree=TREE, dependency_digests={})
+        errors = validate_receipt(PLAN, receipt, expected_packet=PACKET, expected_tree=TREE, dependency_digests={})
         self.assertTrue(any("duplicate" in item for item in errors))
         self.assertTrue(any("missing" in item for item in errors))
 
         unproven = _receipt("Q01", ["Q01-1", "Q01-2"])
         unproven["results"][0]["command"] = " "
         unproven["results"][0]["evidence"] = ""
-        errors = validate_receipt(PLAN, unproven, expected_tree=TREE, dependency_digests={})
+        errors = validate_receipt(PLAN, unproven, expected_packet=PACKET, expected_tree=TREE, dependency_digests={})
         self.assertTrue(any("without command, evidence, and observation" in item for item in errors))
 
         wrong_tree = _receipt("Q01", ["Q01-1", "Q01-2"], tree="0" * 40)
-        errors = validate_receipt(PLAN, wrong_tree, expected_tree=TREE, dependency_digests={})
+        errors = validate_receipt(PLAN, wrong_tree, expected_packet=PACKET, expected_tree=TREE, dependency_digests={})
         self.assertTrue(any("product tree" in item for item in errors))
 
         broken = _receipt("Q01", ["Q01-1", "Q01-2"])
         broken["control"] = {"status": "PASS", "change": "", "baseline": "", "failure": "", "restored": ""}
-        errors = validate_receipt(PLAN, broken, expected_tree=TREE, dependency_digests={})
+        errors = validate_receipt(PLAN, broken, expected_packet=PACKET, expected_tree=TREE, dependency_digests={})
         self.assertTrue(any("control is missing" in item for item in errors))
 
         invalid = _receipt("Q01", ["Q01-1", "Q01-2"])
         invalid["control"]["status"] = "SKIPPED"
-        errors = validate_receipt(PLAN, invalid, expected_tree=TREE, dependency_digests={})
+        errors = validate_receipt(PLAN, invalid, expected_packet=PACKET, expected_tree=TREE, dependency_digests={})
         self.assertTrue(any("invalid control" in item for item in errors))
 
     def test_rejects_stale_dependency_digest(self) -> None:
         current = hashlib.sha256(b"current-q01").hexdigest()
         stale = hashlib.sha256(b"old-q01").hexdigest()
         receipt = _receipt("Q05", ["Q05-1"], dependencies=[stale])
-        errors = validate_receipt(PLAN, receipt, expected_tree=TREE, dependency_digests={"Q01": current})
+        inputs = dict(expected_packet=PACKET, expected_tree=TREE, dependency_digests={"Q01": current})
+        errors = validate_receipt(PLAN, receipt, **inputs)
         self.assertTrue(any("stale dependency" in item for item in errors))
         fresh = _receipt("Q05", ["Q05-1"], dependencies=[current])
-        self.assertEqual(validate_receipt(PLAN, fresh, expected_tree=TREE, dependency_digests={"Q01": current}), [])
+        self.assertEqual(validate_receipt(PLAN, fresh, **inputs), [])
 
     def test_rejects_unobserved_gap_local_path_and_secret(self) -> None:
         unobserved = _receipt("Q01", ["Q01-1", "Q01-2"])
         unobserved["results"][0]["status"] = "FAIL"
         unobserved["results"][0]["observed"] = " "
-        errors = validate_receipt(PLAN, unobserved, expected_tree=TREE, dependency_digests={})
+        errors = validate_receipt(PLAN, unobserved, expected_packet=PACKET, expected_tree=TREE, dependency_digests={})
         self.assertTrue(any("without command, evidence, and observation" in item for item in errors))
 
         gapped = _receipt("Q01", ["Q01-1", "Q01-2"])
         gapped["results"][0]["gap"] = "one combination was not run"
-        errors = validate_receipt(PLAN, gapped, expected_tree=TREE, dependency_digests={})
+        errors = validate_receipt(PLAN, gapped, expected_packet=PACKET, expected_tree=TREE, dependency_digests={})
         self.assertTrue(any("recording a gap" in item for item in errors))
 
         local = _receipt("Q01", ["Q01-1", "Q01-2"])
         local["results"][0]["evidence"] = "/tmp/trace.json"
-        errors = validate_receipt(PLAN, local, expected_tree=TREE, dependency_digests={})
+        errors = validate_receipt(PLAN, local, expected_packet=PACKET, expected_tree=TREE, dependency_digests={})
         self.assertTrue(any("local path or secret" in item for item in errors))
 
         secret = _receipt("Q01", ["Q01-1", "Q01-2"])
         secret["results"][0]["evidence"] = (
             "https://github.com/Jackson-Devices/ha-nightscout-extended/commit/27e251a?api-secret=abc"
         )
-        errors = validate_receipt(PLAN, secret, expected_tree=TREE, dependency_digests={})
+        errors = validate_receipt(PLAN, secret, expected_packet=PACKET, expected_tree=TREE, dependency_digests={})
         self.assertTrue(any("local path or secret" in item for item in errors))
 
     def test_interrupt_and_resume_does_not_dispatch_twice(self) -> None:

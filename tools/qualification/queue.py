@@ -3,117 +3,163 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from pathlib import Path
 import re
 
 STATUSES = {"PASS", "FAIL", "GAP", "BLOCKED"}
 CONTROL_PROOF = ("change", "baseline", "failure", "restored")
 PROVEN = {"PASS", "FAIL", "GAP"}
-_GITHUB = re.compile(r"^https://github\.com/Jackson-Devices/ha-nightscout-extended/\S+$")
-_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+_SHA = re.compile(r"[0-9a-f]{40}")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_GITHUB = re.compile(
+    r"https://github\.com/Jackson-Devices/ha-nightscout-extended/"
+    r"(?:commit/[0-9a-f]{40}|blob/[0-9a-f]{40}/[A-Za-z0-9_./-]+(?:#L\d+(?:-L?\d+)?)?"
+    r"|actions/runs/[1-9]\d*/(?:attempts|job)/[1-9]\d*)"
+)
 _SECRET = ("api-secret", "api_secret", "token=", "/home/", "/tmp/", "bearer ")
 
 
+def _text(obj: dict, key: str) -> str:
+    value = obj.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
 def _evidence_problem(evidence: str) -> str:
-    lowered = evidence.lower()
-    if any(token in lowered for token in _SECRET):
+    if any(token in evidence.lower() for token in _SECRET):
         return "evidence contains a local path or secret"
-    if evidence and not (_GITHUB.match(evidence) or _DIGEST.match(evidence)):
+    if _DIGEST.fullmatch(evidence):
+        return ""
+    if not _GITHUB.fullmatch(evidence) or re.search(r"/\.{1,2}(?:/|$)", evidence):
         return "evidence must be a repository permalink or a sha256 digest"
     return ""
 
 
-def load_json(path: Path) -> dict:
-    data = json.loads(path.read_text())
+def strict_json(raw: bytes) -> dict:
+    def unique(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError("duplicate JSON key")
+            obj[key] = value
+        return obj
+
+    def invalid(_):
+        raise ValueError("non-finite JSON value")
+
+    data = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid)
     if not isinstance(data, dict):
-        raise ValueError(f"{path} is not a JSON object")
+        raise ValueError("expected a JSON object")
     return data
 
 
-def product_tree(receipt: dict) -> str:
-    explicit = receipt.get("product_tree")
-    if isinstance(explicit, str) and explicit:
-        return explicit
-    versions = receipt.get("environment", {}).get("versions", [])
-    for item in versions:
-        if isinstance(item, str) and item.startswith("product_tree "):
-            return item.split(" ", 1)[1]
-    return ""
+def load_json(path: Path) -> dict:
+    return strict_json(path.read_bytes())
 
 
 def validate_receipt(
     plan: dict,
     receipt: dict,
     *,
+    expected_packet: str,
     expected_tree: str,
     dependency_digests: dict[str, str],
 ) -> list[str]:
-    """Return every acceptance failure. An empty list is a usable receipt, not a product pass."""
+    """Check a handback against independent inputs. Review and product verdicts are separate."""
     errors: list[str] = []
     jobs = {job["id"]: job for job in plan["jobs"]}
-    task = receipt.get("task")
-    if task not in jobs:
-        return [f"unknown task {task!r}"]
+    task = _text(receipt, "task")
+    if task not in jobs or task != receipt.get("task"):
+        return ["unknown task"]
     job = jobs[task]
     if receipt.get("candidate") != plan["candidate"]:
         errors.append("candidate SHA does not match the plan")
-    if product_tree(receipt) != expected_tree:
+    if not _SHA.fullmatch(expected_packet) or receipt.get("packet_commit") != expected_packet:
+        errors.append("packet commit does not match the checked-out brief")
+    if not _SHA.fullmatch(expected_tree) or receipt.get("product_tree") != expected_tree:
         errors.append("product tree does not match the pinned tree")
+    if not _text(receipt, "worker"):
+        errors.append("worker identity is missing")
+    environment = receipt.get("environment")
+    if not isinstance(environment, dict):
+        errors.append("missing environment")
+    else:
+        versions = environment.get("versions")
+        if not isinstance(versions, list) or not versions or not all(
+            isinstance(v, str) and v.strip() for v in versions
+        ) or not all(_text(environment, key) for key in ("profile", "clock", "seed")):
+            errors.append("incomplete environment")
+    if receipt.get("independent_review") != "pending":
+        errors.append("author cannot grant review")
+    results = receipt.get("results")
+    skipped = receipt.get("unexecuted")
+    if not isinstance(results, list) or not isinstance(skipped, list):
+        return errors + ["results and unexecuted must be arrays"]
+    cases = job["cases"]
+    if not all(isinstance(c, str) and c in cases for c in skipped) or len(set(skipped)) != len(skipped):
+        return errors + ["unexecuted must contain unique planned case IDs"]
     seen: list[str] = []
-    for result in receipt.get("results", []):
+    for result in results:
+        if not isinstance(result, dict):
+            errors.append("result must be an object")
+            continue
         case = result.get("case")
-        if not isinstance(case, str):
-            errors.append("result is missing a case id")
+        if not isinstance(case, str) or case not in cases:
+            errors.append("unknown case")
             continue
         if case in seen:
             errors.append(f"duplicate case {case}")
         seen.append(case)
         status = result.get("status")
-        if status not in STATUSES:
-            errors.append(f"{case} has invalid status {status!r}")
+        if not isinstance(status, str) or status not in STATUSES:
+            errors.append(f"{case} has invalid status")
             continue
-        command = str(result.get("command", "")).strip()
-        evidence = str(result.get("evidence", "")).strip()
-        observed = str(result.get("observed", "")).strip()
-        gap = str(result.get("gap", "")).strip()
-        if status in PROVEN and not (command and evidence and observed):
-            errors.append(f"{case} claims {status} without command, evidence, and observation")
-        if status == "PASS" and gap:
-            errors.append(f"{case} claims PASS while recording a gap")
-        if status == "BLOCKED" and not (observed or gap):
-            errors.append(f"{case} is BLOCKED without a named blocker")
+        if not all(isinstance(result.get(k), str) for k in (
+            "command", "expected", "authority", "observed", "evidence", "gap"
+        )):
+            errors.append(f"{case} needs string fields")
         if status in PROVEN:
+            if not all(_text(result, k) for k in ("command", "evidence", "observed")):
+                errors.append(f"{case} claims {status} without command, evidence, and observation")
+            if not _text(result, "expected") or not _text(result, "authority"):
+                errors.append(f"{case} missing expectation or authority")
+        evidence = _text(result, "evidence")
+        if evidence:
             problem = _evidence_problem(evidence)
             if problem:
                 errors.append(f"{case} {problem}")
-        if status == "PASS" and any(case in str(item) for item in receipt.get("unexecuted", [])):
-            errors.append(f"{case} claims PASS while listed as unexecuted")
-    expected_cases = list(job["cases"])
-    if seen != expected_cases and sorted(seen) != sorted(expected_cases):
-        missing = [case for case in expected_cases if case not in seen]
-        extra = [case for case in seen if case not in expected_cases]
-        if missing:
-            errors.append("missing cases: " + ", ".join(missing))
-        if extra:
-            errors.append("unknown cases: " + ", ".join(extra))
-    elif seen != expected_cases:
+        if status == "PASS" and _text(result, "gap"):
+            errors.append(f"{case} claims PASS while recording a gap")
+        if status in {"BLOCKED", "GAP"} and not _text(result, "gap"):
+            errors.append(f"{case} missing blocker or gap")
+        if (case in skipped) != (status == "BLOCKED"):
+            errors.append(f"{case} status conflicts with unexecuted")
+    missing = [case for case in cases if case not in seen]
+    if missing:
+        errors.append("missing cases: " + ", ".join(missing))
+    elif seen != cases:
         errors.append("cases are not in plan order")
-    declared = receipt.get("dependencies", [])
-    for prerequisite in job["after"]:
-        current = dependency_digests.get(prerequisite)
-        if not current or current not in declared:
-            errors.append(f"stale dependency receipt for {prerequisite}")
+    required = [dependency_digests.get(key) for key in job["after"]]
+    if receipt.get("dependencies") != required or not all(
+        isinstance(d, str) and re.fullmatch(r"[0-9a-f]{64}", d) for d in required
+    ):
+        errors.append("stale dependency receipt or unexpected dependency")
     control = receipt.get("control")
     if not isinstance(control, dict):
         errors.append("control is missing")
     else:
         status = control.get("status")
-        if status not in STATUSES:
-            errors.append(f"invalid control status {status!r}")
+        if not isinstance(status, str) or status not in STATUSES:
+            errors.append("invalid control status")
         elif status in {"PASS", "FAIL"}:
-            blank = [field for field in CONTROL_PROOF if not str(control.get(field, "")).strip()]
+            if status == "PASS" and control.get("gap", "") != "":
+                errors.append("control PASS cannot have a gap")
+            blank = [field for field in CONTROL_PROOF if not _text(control, field)]
             if blank:
                 errors.append("control is missing " + ", ".join(blank))
+        elif not _text(control, "gap"):
+            errors.append("unexecuted control needs a reason")
     return errors
 
 
@@ -138,7 +184,21 @@ def dispatch(ledger: dict, task: str) -> dict:
 
 def save_ledger(path: Path, ledger: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(ledger, indent=2) + "\n")
+    # Single coordinator only. A partial write must not replace the last usable ledger.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        pending = Path(handle.name)
+        try:
+            handle.write((json.dumps(ledger, indent=2, allow_nan=False) + "\n").encode())
+            handle.flush()
+            os.fsync(handle.fileno())
+        except BaseException:
+            handle.close()
+            pending.unlink(missing_ok=True)
+            raise
+    try:
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def load_ledger(path: Path) -> dict:
