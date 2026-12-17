@@ -41,6 +41,33 @@ def spec_files(number):
     return [f"acceptance/pr-{number}/{name}" for name in ("contract.json", "oracle.py")]
 
 
+def enforce_history(doc):
+    """Frozen review-derived minima. Adding axes is fine. Dropping a required row is not."""
+    baseline = parse((ROOT / ".github/scripts/acceptance_minima.json").read_bytes())
+    require(set(baseline) == {str(n) for n in LEGACY - {20}}, "incomplete historical register")
+    entry = baseline.get(str(doc["pr"]))
+    if not entry:
+        return
+    criteria = doc["criteria"]
+    require(len(criteria) >= len(entry["minimum"]), "not all historical criteria accounted for")
+    for old, ac in zip(entry["minimum"], criteria):
+        require(old["id"] == ac["id"] and ac["claim"].startswith(old["requirement"]),
+                "missing historical requirement " + old["id"])
+        for axis, domain in old["axes"].items():
+            observed = set(map(encode, ac["axes"].get(axis, [])))
+            require(set(map(encode, domain)) <= observed, f"{old['id']} missing required values for {axis}")
+
+
+def owner_decision(pr, spec_hash, api):
+    entry = parse((ROOT / ".github/scripts/acceptance_minima.json").read_bytes()).get(str(pr["number"]), {})
+    if "decision" not in entry:
+        return
+    comments = api(f"issues/{pr['number']}/comments?per_page=100", paginate=True)
+    expected = f"OWNER-v2 {spec_hash} {entry['decision']}"
+    require(any(c["author_association"] == "OWNER" and c["user"]["type"] == "User"
+                and c["body"].strip() == expected for c in comments), "missing owner decision on the frozen contract")
+
+
 def contract(pr, check_base=True):
     require(type(pr["number"]) is int and pr["number"] > 0, "invalid PR number")
     files = spec_files(pr["number"])
@@ -58,6 +85,7 @@ def contract(pr, check_base=True):
     require(doc["stock"] == STOCK and doc["image"] == IMAGE, "wrong parity pins")
     require(meaningful(doc["rollback"]) and meaningful(doc["assertions"]), "rollback and assertion register required")
     expected = expand(doc["criteria"])
+    enforce_history(doc)
     spec_hash = digest([REPO_ID, sha256(raw).hexdigest(), sha256(oracle).hexdigest()])
     return doc, expected, spec_hash
 
@@ -279,6 +307,7 @@ def installed(target, api=read_api):
 def review(pr, doc, spec_hash, proof, api=read_api):
     number, head, base = pr["number"], pr["head"]["sha"], pr["base"]["sha"]
     require(re.fullmatch("[0-9a-f]{64}", proof), "missing case digest")
+    owner_decision(pr, spec_hash, api)
     run_id, attempt = live_validation(pr, api)
     body_ok = check_body(doc, pr, spec_hash, run_id)
     subject = [REPO_ID, number, base, head, git("rev-parse", "HEAD^{tree}").decode().strip(),

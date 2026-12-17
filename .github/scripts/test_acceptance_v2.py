@@ -144,6 +144,37 @@ class AcceptanceControls(unittest.TestCase):
                 with patch.dict(params, required_approving_review_count=0), self.assertRaises(ValueError):
                     gate.installed("~DEFAULT_BRANCH", api)
 
+    def test_history_is_mandatory(self):
+        minima = gate.parse((gate.ROOT / ".github/scripts/acceptance_minima.json").read_bytes())
+        self.assertEqual(len(minima), 14)
+        for number, entry in minima.items():
+            doc = {"pr": int(number), "criteria": [
+                dict(id=row["id"], claim=row["requirement"], axes=copy.deepcopy(row["axes"]))
+                for row in entry["minimum"]
+            ]}
+            gate.enforce_history(doc)
+            for ac in doc["criteria"]:
+                for domain in ac["axes"].values():
+                    value = domain.pop()
+                    with self.subTest(pr=number, ac=ac["id"]), self.assertRaises(ValueError):
+                        gate.enforce_history(doc)
+                    domain.append(value)
+            doc["criteria"].pop()
+            with self.assertRaises(ValueError):
+                gate.enforce_history(doc)
+
+    def test_owner_decisions_are_contract_specific(self):
+        for number in (4, 5):
+            pr = {"number": number}
+            with self.assertRaises(ValueError):
+                gate.owner_decision(pr, SPEC, lambda *args, **kw: [])
+            entry = gate.parse((gate.ROOT / ".github/scripts/acceptance_minima.json").read_bytes())[str(number)]
+            comment = {"author_association": "OWNER", "user": {"type": "User"},
+                       "body": f"OWNER-v2 {SPEC} {entry['decision']}"}
+            gate.owner_decision(pr, SPEC, lambda *args, **kw: [comment])
+            with self.assertRaises(ValueError):
+                gate.owner_decision(pr, PROOF, lambda *args, **kw: [comment])
+
     def test_landing_rejects_drift_and_wrong_target(self):
         pr = subject()
         pr.update(merged=True, merged_at="2026-01-02", merge_commit_sha=HEAD)
