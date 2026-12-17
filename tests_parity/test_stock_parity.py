@@ -357,7 +357,7 @@ def _render_now(seeded) -> datetime:
     return seeded["now"].replace(hour=12, minute=0, second=0)
 
 
-async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None, *, wall_clock=None):
+async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None, *, wall_clock):
     """Push each reading through the integration's coordinator and render the card from the resulting states.
 
     `ages_ms[i]` places reading i that many milliseconds before the observation time (default: taken now).
@@ -365,9 +365,8 @@ async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None, *, wal
     entry = await _setup(hass, stock)
     coordinator = entry.runtime_data
     now = _render_now(seeded)
-    if wall_clock is not None:
-        # Time Ago is projected during entity updates. Match the card and stock oracle's observation clock.
-        wall_clock.setattr(dt_util, "utcnow", lambda: now)
+    # Time Ago is projected during entity updates. Match the card and stock oracle's observation clock.
+    wall_clock.setattr(dt_util, "utcnow", lambda: now)
     cases = []
     for index, mgdl in enumerate(readings):
         when = now - timedelta(milliseconds=ages_ms[index] if ages_ms else 0)
@@ -441,13 +440,14 @@ def _compare_current_text(mgdl, card, ns, approved):
     return None
 
 
-async def test_card_shows_what_nightscout_shows(hass: HomeAssistant, stock, seeded, native_lib):
+async def test_card_shows_what_nightscout_shows(hass: HomeAssistant, stock, seeded, native_lib, monkeypatch):
     """Compare text and both rendered colours from 40 to 450 mg/dL in the default daytime card configuration.
 
     Stock stores sgv as `Number(sgv)`, so fractional readings either side of each threshold are included.
     """
     readings = list(range(40, 451)) + FRACTIONAL_READINGS
-    shown = await _render_card_cases(hass, stock, seeded, readings)
+    with monkeypatch.context() as wall_clock:
+        shown = await _render_card_cases(hass, stock, seeded, readings, wall_clock=wall_clock)
     native = _native_display(stock, native_lib, readings, paint=True, now=_render_now(seeded))
 
     approved = approved_exceptions()
@@ -470,10 +470,11 @@ async def test_card_shows_what_nightscout_shows(hass: HomeAssistant, stock, seed
     assert not mismatches, report(mismatches)
 
 
-async def test_card_display_limits_match_nightscout(hass: HomeAssistant, stock, seeded, native_lib):
+async def test_card_display_limits_match_nightscout(hass: HomeAssistant, stock, seeded, native_lib, monkeypatch):
     """Compare the presentation boundaries without using range colour or alarm expectations."""
     readings = [39, 40, 40.5, 399.9, 400, 400.1, 401]
-    shown = await _render_card_cases(hass, stock, seeded, readings)
+    with monkeypatch.context() as wall_clock:
+        shown = await _render_card_cases(hass, stock, seeded, readings, wall_clock=wall_clock)
     native = _native_display(stock, native_lib, readings, now=_render_now(seeded))
     approved = approved_exceptions()
     mismatches = []
