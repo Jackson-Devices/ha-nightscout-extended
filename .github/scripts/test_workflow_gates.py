@@ -102,6 +102,28 @@ class WorkflowGateTests(unittest.TestCase):
             doc["jobs"]["workflow-lint"]["steps"][2], " tools.qualification.test_runner"))
         self.assert_rejected("preflight must execute")
 
+    def test_merge_policy_cannot_skip_after_a_failure(self):
+        self.change("validate.yml", lambda doc: doc["jobs"]["merge-policy-v1"].update({"if": "success()"}))
+        self.assert_rejected("merge-policy-v1 has an unapproved gate condition")
+
+    def test_merge_policy_must_check_qualification(self):
+        self.change("validate.yml", lambda doc: doc["jobs"]["merge-policy-v1"]["needs"].remove("qualification"))
+        self.assert_rejected("merge policy must depend on every Validate input")
+
+    def test_merge_policy_cannot_be_replaced(self):
+        self.change("validate.yml", lambda doc: doc["jobs"]["merge-policy-v1"]["steps"][-1].update(run="true"))
+        self.assert_rejected("merge policy must verify the full attempt")
+
+    def test_review_events_cannot_be_removed(self):
+        self.change("pr-policy.yml", lambda doc: doc["on"].pop("pull_request_review"))
+        self.assert_rejected("unapproved event configuration")
+
+    def test_review_and_pr_preflight_guards_cannot_skip(self):
+        for index in (0, 2, 3):
+            self.change("pr-policy.yml", lambda doc: doc["jobs"]["pr-policy"]["steps"][index].update({"if": False}))
+            self.assert_rejected("pr-policy must enforce preflight")
+            shutil.copy(self.source / ".github/workflows/pr-policy.yml", self.workflows)
+
     def test_qualification_is_required(self):
         self.change("validate.yml", lambda doc: doc["jobs"].pop("qualification"))
         self.assert_rejected("required jobs missing: qualification")
@@ -220,7 +242,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
     REPOSITORY_ID = 1337
     JOBS = [
         "preflight / workflow-lint", "hassfest", "hacs", "tests", "tests-card", "tests-ha",
-        "qualification", "lint", "dependency-review", "codeql-enabled", "release-proof",
+        "qualification", "lint", "dependency-review", "codeql-enabled", "merge-policy-v1", "release-proof",
         "codeql / Analyze (python)", "codeql / Analyze (javascript-typescript)", "codeql / Analyze (actions)",
         "parity / stock (mgdl-default)", "parity / stock (mgdl-custom)", "parity / stock (mmol-custom)",
     ]
@@ -283,7 +305,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 )
 
     def test_attempt_with_missing_or_skipped_job_is_rejected(self):
-        for missing in ("qualification", "release-proof", "tests-ha",
+        for missing in ("merge-policy-v1", "qualification", "release-proof", "tests-ha",
                         "parity / stock (mmol-custom)", "codeql / Analyze (actions)"):
             for skip in (False, True):
                 with self.subTest(job=missing, skip=skip), self.assertRaisesRegex(ValueError, "job evidence"):

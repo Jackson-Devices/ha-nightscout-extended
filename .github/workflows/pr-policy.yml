@@ -5,6 +5,8 @@ name: PR policy
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
 
 concurrency:
   group: pr-policy-${{ github.event.pull_request.number }}
@@ -20,21 +22,30 @@ jobs:
   # A filled-in pull request template (Definition of Ready) and a CHANGELOG entry for product changes (U-14).
   pr-policy:
     needs: preflight
-    if: ${{ needs.preflight.result == 'success' }}
+    if: ${{ always() }}
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: Require successful preflight
+        env:
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+        run: test "$PREFLIGHT_RESULT" = success
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Check the pull request description and changelog
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          EVENT_NAME: pull_request
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          fi
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
           python3 .github/scripts/check_pr_policy.py
+      - name: Check the review record against the tested revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/merge_policy.py reviews

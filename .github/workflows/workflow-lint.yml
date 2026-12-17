@@ -25,6 +25,7 @@ jobs:
           python -m pip --disable-pip-version-check install --only-binary :all: --require-hashes -r .github/scripts/requirements-preflight.txt
           python .github/scripts/check_workflow_gates.py
           python .github/scripts/test_workflow_gates.py
+          python .github/scripts/test_merge_policy.py
           python .github/scripts/check_exception_register.py
           python .github/scripts/test_policy_checks.py
           python -B -m unittest tools.qualification.test_evidence

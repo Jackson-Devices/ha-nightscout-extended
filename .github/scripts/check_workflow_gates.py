@@ -31,7 +31,9 @@ RELEASE_BRANCH_CONDITION = (
 RELEASE_READY_CONDITION = f"{SUCCESS} && needs.evidence.result == 'success'"
 FORK_CONDITION = f"{SUCCESS} && github.repository == '{FORK}'"
 ACTION_READ = {**READ, "actions": "read"}
+MERGE_GATE = "merge-policy-v1"
 VALIDATE_GATES = {
+    MERGE_GATE,
     "preflight", "hassfest", "hacs", "tests", "tests-card", "tests-ha",
     "qualification", "lint", "dependency-review", "codeql-enabled", "codeql", "parity",
 }
@@ -133,6 +135,7 @@ def check_lint_job(job, error, has_parity):
         INSTALL_PREFLIGHT,
         "python .github/scripts/check_workflow_gates.py",
         "python .github/scripts/test_workflow_gates.py",
+        "python .github/scripts/test_merge_policy.py",
         "python .github/scripts/check_exception_register.py",
         "python .github/scripts/test_policy_checks.py",
         "python -B -m unittest tools.qualification.test_evidence",
@@ -171,7 +174,17 @@ def check_entry_jobs(name, jobs, error):
             condition += f" && {OPT_IN}"
             expected_permissions = SECURITY_WRITE
         target = SCAN if is_scan else PARITY if (name, job_id) == ("validate.yml", "parity") else None
-        if (name, job_id) == ("validate.yml", BRANCH_PROOF):
+        if (name, job_id) == ("validate.yml", MERGE_GATE):
+            condition = "always()"
+            expected_permissions = {**ACTION_READ, "pull-requests": "read"}
+            check_merge_gate(job, error)
+        elif (name, job_id) == ("pr-policy.yml", "pr-policy"):
+            if job.get("needs") != "preflight":
+                error("pr-policy must directly need preflight")
+            condition = "always()"
+            expected_permissions = {**READ, "pull-requests": "read"}
+            check_pr_gate(job, error)
+        elif (name, job_id) == ("validate.yml", BRANCH_PROOF):
             needs = job.get("needs")
             if not isinstance(needs, list) or sorted(needs, key=str) != sorted(jobs.keys() - {BRANCH_PROOF}):
                 error("release-proof must require every Validate job")
@@ -200,6 +213,45 @@ def check_entry_jobs(name, jobs, error):
 
     if name == "validate.yml":
         check_validate_commands(jobs, error)
+
+
+def check_merge_gate(job, error):
+    needs = job.get("needs")
+    if not isinstance(needs, list) or sorted(needs, key=str) != sorted(VALIDATE_GATES - {MERGE_GATE}):
+        error("merge policy must depend on every Validate input")
+    steps = job.get("steps")
+    env = {"GH_TOKEN": expression("github.token"), "VALIDATE_NEEDS": expression("toJSON(needs)")}
+    if (
+        set(job) != {"needs", "if", "permissions", "runs-on", "timeout-minutes", "steps"}
+        or job.get("runs-on") != "ubuntu-24.04" or job.get("timeout-minutes") != 3
+        or not isinstance(steps, list) or len(steps) != 2
+        or not is_pinned_step(steps[0], "actions/checkout", {"persist-credentials": False})
+        or not has_exact_run(steps[1:], "python3 -I .github/scripts/merge_policy.py validate", env=env)
+    ):
+        error("merge policy must verify the full attempt against the checked-out event")
+
+
+def check_pr_gate(job, error):
+    steps = job.get("steps")
+    guard = {"PREFLIGHT_RESULT": expression("needs.preflight.result")}
+    body = {
+        "EVENT_NAME": "pull_request",
+        "PR_BODY": expression("github.event.pull_request.body"),
+        "PR_AUTHOR": expression("github.event.pull_request.user.login"),
+        "BASE_SHA": expression("github.event.pull_request.base.sha"),
+    }
+    command = 'git fetch --no-tags --depth=1 origin "$BASE_SHA"\npython3 .github/scripts/check_pr_policy.py'
+    if (
+        set(job) != {"needs", "if", "permissions", "runs-on", "timeout-minutes", "steps"}
+        or job.get("runs-on") != "ubuntu-24.04" or job.get("timeout-minutes") != 5
+        or not isinstance(steps, list) or len(steps) != 4
+        or not has_exact_run(steps[:1], 'test "$PREFLIGHT_RESULT" = success', env=guard)
+        or not is_pinned_step(steps[1], "actions/checkout", {"persist-credentials": False})
+        or not has_exact_run(steps[2:3], command, env=body)
+        or not has_exact_run(steps[3:], "python3 -I .github/scripts/merge_policy.py reviews",
+                             env={"GH_TOKEN": expression("github.token")})
+    ):
+        error("pr-policy must enforce preflight, template and blocking reviews")
 
 
 def check_release_proof(job, error):
@@ -319,6 +371,7 @@ def validate(root):
         "codeql-scan.yml": {"workflow_call": None},
         "release.yml": {"push": {"tags": ["v*"]}},
         "pr-policy.yml": {
+            "pull_request_review": {"types": ["submitted", "edited", "dismissed"]},
             "pull_request": {"types": ["opened", "edited", "synchronize", "reopened", "ready_for_review"]},
         },
     }
