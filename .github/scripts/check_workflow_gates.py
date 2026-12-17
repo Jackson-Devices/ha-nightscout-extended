@@ -244,8 +244,8 @@ def check_merge_gate(job, error):
 # The two small trusted entry points are byte-pinned after newline normalisation.
 # Review every command, trigger, permission, checkout SHA and guard before rotating these pins.
 ACCEPTANCE_WORKFLOWS = {
-    "pr-policy.yml": "b1e6cf062befc3f97e0a47d4d30d3290566dbaa1b37070d9b14acb6b722d8917",
-    "acceptance-landing.yml": "68dc833f1eca69a4a9b6a0387634e2b5a83f0e559956d55d5a0c7eadb6b24496",
+    "pr-policy.yml": "d8fb578a1559f77d265088716fbf967b51f4a477f758f26002f8440f627d423a",
+    "acceptance-landing.yml": "f635ce207695c1c6fdb37e2a214233057f591bac0efeec583ad3b7634996b14e",
 }
 
 

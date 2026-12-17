@@ -36,7 +36,7 @@ jobs:
         with:
           persist-credentials: false
           repository: Jackson-Devices/ha-nightscout-extended
-          ref: 97a799722e118ef8c9c1ad91ff8e76b18a10ccc9
+          ref: b8c9b76b3f7c43c479a1cbf1de657bc3d4ba463e
           path: .trusted-v2
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -73,7 +73,7 @@ jobs:
         with:
           persist-credentials: false
           repository: Jackson-Devices/ha-nightscout-extended
-          ref: 97a799722e118ef8c9c1ad91ff8e76b18a10ccc9
+          ref: b8c9b76b3f7c43c479a1cbf1de657bc3d4ba463e
           path: .trusted-v2
       - name: Check description and changelog
         env:

@@ -7,6 +7,7 @@
   "paths": [
     ".github/rulesets/acceptance-v2.json",
     ".github/rulesets/merge-policy-v1.json",
+    ".github/scripts/acceptance_minima.json",
     ".github/scripts/acceptance_v2.py",
     ".github/scripts/check_pr_policy.py",
     ".github/scripts/check_workflow_gates.py",
@@ -28,7 +29,7 @@
     "tools/qualification/test_eligibility.py"
   ],
   "rollback": "Keep drafts blocked and forward-fix the verifier under independent review if any case fails.",
-  "assertions": "AC-1 through AC-5 preserve v1 controls. AC-4 expands the guarded steps. AC-6 through AC-10 add scope, live evidence, review, landing, mutation and matrix controls. AC-7 replaces dummy success fixtures with concrete criteria and checks every empty section.",
+  "assertions": "AC-1 through AC-5 preserve v1 controls. AC-4 expands the guarded steps. AC-6 through AC-11 add scope, live evidence, review, landing, mutation and matrix controls. AC-7 replaces dummy success fixtures with concrete criteria and checks every empty section.",
   "criteria": [
     {
       "id": "AC-1",
@@ -1726,6 +1727,33 @@
             "mode": "v3"
           },
           "expected": "PASS"
+        }
+      ]
+    },
+    {
+      "id": "AC-11",
+      "claim": "Require all 74 historical obligations and 1081 combinations across fourteen existing PRs and check contract-specific owner decisions.",
+      "oracle": "The five blocking reviews and nine later descriptions establish the minimum matrix in acceptance_minima.json.",
+      "axes": {
+        "node": [
+          "test_acceptance_v2.AcceptanceControls.test_history_is_mandatory",
+          "test_acceptance_v2.AcceptanceControls.test_owner_decisions_are_contract_specific"
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_history_is_mandatory",
+          "inputs": {
+            "node": "test_acceptance_v2.AcceptanceControls.test_history_is_mandatory"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_owner_decisions_are_contract_specific",
+          "inputs": {
+            "node": "test_acceptance_v2.AcceptanceControls.test_owner_decisions_are_contract_specific"
+          },
+          "expected": true
         }
       ]
     }
