@@ -154,6 +154,7 @@ def test_js_number_ecmascript_whitespace(value, expected):
         on_issue=lambda *issue: issues.append(issue),
     )
     assert len(events) == 1
+    assert events[0].uid == "dose"
     assert (events[0].carbs, events[0].insulin, events[0].time) == (expected, 0.125, START)
     assert issues == ([("treatment_quantity_invalid", "carbs", "dose")] if expected is None else [])
 

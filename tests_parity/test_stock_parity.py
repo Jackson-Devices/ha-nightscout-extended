@@ -23,7 +23,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import BloodGlucoseConcentrationConverter
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.nightscout_extended.api import NightscoutClient
+from custom_components.nightscout_extended.api import NightscoutClient, js_number
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
 from .conftest import BASE_URL, HERE, ROOT, approved_exceptions, node, note_exception, report
@@ -268,6 +268,30 @@ async def test_glucose_change_trend_and_time_match_bgnow(hass: HomeAssistant, st
     if trend != expected_trend:
         mismatches.append({"what": "trend", "stock": native, "integration": trend})
     assert not mismatches, report(mismatches)
+
+
+def test_raw_number_whitespace_matches_javascript():
+    """Use the same existing JavaScript oracle directly, before a stock v1 GET normalises amounts."""
+    boundary_codepoints = (
+        *range(0x09, 0x0E), *range(0x1C, 0x21), 0x85, 0xA0, 0x1680, 0x180E,
+        *range(0x2000, 0x200C), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF,
+    )
+    values = [
+        value
+        for codepoint in boundary_codepoints
+        for value in (chr(codepoint), chr(codepoint) + "42" + chr(codepoint), [chr(codepoint) + "42"])
+    ] + ["\ufeff \ufeff42\ufeff \ufeff", ["\ufeff \ufeff42"], "\ufeff \ufeff "]
+    rows = [{"_id": str(index), "raw": value} for index, value in enumerate(values)]
+    oracle = node(HERE / "js" / "js_number.mjs", {"raw": json.dumps(rows), "fields": ["raw"]})
+    assert [result["id"] for result in oracle] == [row["_id"] for row in rows]
+    mismatches = []
+    for value, result in zip(values, oracle, strict=True):
+        number = result["raw"]["number"]
+        expected = None if isinstance(number, str) else number
+        actual = js_number(value)
+        if actual != expected:
+            mismatches.append({"input": repr(value), "stock_number": expected, "integration": actual})
+    assert not mismatches, mismatches
 
 
 @pytest.fixture
