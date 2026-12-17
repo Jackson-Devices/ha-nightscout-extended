@@ -71,3 +71,72 @@ def test_malformed_offered_property_is_a_typed_failure(monkeypatch, properties):
     monkeypatch.setattr(client, "_get", request)
     with pytest.raises(api.NightscoutConnectionError, match="Invalid Nightscout"):
         asyncio.run(client.async_get_age_markers())
+
+@pytest.mark.parametrize("v3", [False, True], ids=["legacy", "v3"])
+@pytest.mark.parametrize("plugin", ["iage", "cage", "sage", "bage"])
+@pytest.mark.parametrize("outcome", ["value", "zero", "missing", "not-found", "malformed", "http-503", "recovered"])
+def test_grouped_age_marker_matrix(monkeypatch, v3, plugin, outcome):
+    """All four native markers retain their identity through omission, failure and recovery."""
+    client = api.NightscoutClient(None, "https://ns.example.invalid", None)
+    client._use_v3 = v3
+    clock = 1767873600123
+    plugins = ["iage", "cage", "sage", "bage"]
+    values = {name: (index + 1, clock - 1234 * index) for index, name in enumerate(plugins)}
+
+    def payload(name, hours, stamp, found=True):
+        row = {"found": found, "age": hours, "treatmentDate": stamp}
+        if name == "sage":
+            return {"min": "Sensor Change", "Sensor Change": row}
+        return row
+
+    properties = {name: payload(name, *values[name]) for name in plugins}
+    requests = []
+    failed = False
+
+    async def read(path):
+        requests.append(path)
+        if failed:
+            raise api.NightscoutConnectionError("synthetic failure", status=503)
+        return properties
+
+    monkeypatch.setattr(client, "_get", read)
+
+    def verify(expected):
+        markers = asyncio.run(client.async_get_age_markers())
+        assert set(markers) == set(expected)
+        for name, (hours, stamp) in expected.items():
+            marker = markers[name]
+            assert marker.hours == hours
+            assert marker.time == datetime.fromtimestamp(stamp / 1000, timezone.utc)
+            assert marker.event_type == ("Sensor Change" if name == "sage" else None)
+
+    verify(values)
+    expected = dict(values)
+    if outcome == "value":
+        expected[plugin] = (99, clock + 5678)
+        properties[plugin] = payload(plugin, *expected[plugin])
+    elif outcome == "zero":
+        expected[plugin] = (0, clock)
+        properties[plugin] = payload(plugin, *expected[plugin])
+    elif outcome == "missing":
+        del properties[plugin]
+        del expected[plugin]
+    elif outcome == "not-found":
+        properties[plugin] = payload(plugin, 0, None, found=False)
+        del expected[plugin]
+    elif outcome == "malformed":
+        properties[plugin] = payload(plugin, True, clock)
+    elif outcome in ("http-503", "recovered"):
+        failed = True
+
+    if outcome in ("malformed", "http-503", "recovered"):
+        with pytest.raises(api.NightscoutConnectionError):
+            asyncio.run(client.async_get_age_markers())
+        if outcome == "recovered":
+            failed = False
+            expected[plugin] = (0, clock + 9999)
+            properties[plugin] = payload(plugin, *expected[plugin])
+            verify(expected)
+    else:
+        verify(expected)
+    assert requests == ["/api/v2/properties/iage,cage,sage,bage"] * (3 if outcome == "recovered" else 2)
