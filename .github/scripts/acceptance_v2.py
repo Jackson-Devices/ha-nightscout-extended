@@ -69,6 +69,8 @@ def scope(doc, changed, head):
     require(set(spec_files(doc["pr"])) <= changed and all(
         re.fullmatch(r"[0-9A-Za-z_.][0-9A-Za-z_./-]*", p) and ".." not in p.split("/") for p in changed),
         "invalid paths or changed specification missing")
+    require(not any(p.startswith(".trusted-v2/") or p == ".trusted-v2" for p in changed),
+            "reserved verifier checkout path")
     require(not any(p.startswith("acceptance/") and p not in spec_files(doc["pr"]) for p in changed),
             "foreign contract change")
     product = any(p.startswith("custom_components/") for p in changed)
@@ -119,9 +121,12 @@ def run_cases(doc, expected, head):
                 require(data.count(before) == 1, "mutation must match once")
                 path.write_bytes(data.replace(before, mutation["after"].encode()))
             inputs = [{"test": name, "inputs": case["inputs"]} for name, case in expected.items()]
+            env = {"PATH": os.defpath, "TZ": "UTC", "HOME": str(root), "TMPDIR": str(root)}
+            if os.name == "nt":
+                env.update(SystemRoot=os.environ["SystemRoot"], TEMP=str(root), TMP=str(root))
             result = subprocess.run(
                 [sys.executable, "-I", "-B", spec_files(doc["pr"])[1]], input=encode(inputs), cwd=root,
-                capture_output=True, timeout=120, env={"PATH": os.defpath, "TZ": "UTC", "HOME": str(root)},
+                capture_output=True, timeout=120, env=env,
             )
             require(result.returncode == 0 and len(result.stdout) <= 4_000_000, f"{phase} oracle failed")
             rows = parse(result.stdout)
