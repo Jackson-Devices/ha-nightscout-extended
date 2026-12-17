@@ -2,6 +2,10 @@
 
 This applies only to [Jackson-Devices/ha-nightscout-extended](https://github.com/Jackson-Devices/ha-nightscout-extended), repository ID 1466675277. A passing historical run only describes that historical test. Keep every existing PR in draft until the criteria below hold. No exception for the PR that implements the criteria.
 
+## Additional acceptance conditions
+
+Use [the v2 procedure](ACCEPTANCE.md) alongside this baseline. The independent approval rule adds a formal reviewer requirement on top of v1. Existing comments remain binding. Verify both rules separately.
+
 ## Operator action
 
 The [v1 ruleset](../../.github/rulesets/merge-policy-v1.json) is an additive repository rule. Committing the file does not install it. Keep [protect main](https://github.com/Jackson-Devices/ha-nightscout-extended/rules/27893242) intact. Only a repository administrator should install this rule. Do not give an agent or Actions an administration token.
@@ -17,7 +21,7 @@ gh api --hostname github.com repos/Jackson-Devices/ha-nightscout-extended/rulese
 Alternatively import the JSON under [Repository settings → Rules → Rulesets](https://github.com/Jackson-Devices/ha-nightscout-extended/settings/rules). Check every field below and explicitly enable Active before saving. Do not replace any other rule.
 
 1. Confirm the source is this repository, target branch, active, no bypass actors or exclusions. Verify the default branch and all 12 named intermediate targets in the file. Compare current open bases with `gh pr list -R Jackson-Devices/ha-nightscout-extended --state open --limit 500 --json number,baseRefName,isDraft`. Cover any new target in the live rule and reviewed manifest before using it. Avoid a wildcard that prevents work on ordinary topic branches.
-2. Require pull requests with all conversations resolved. The shared author account cannot approve its own work. Keep the existing zero formal approval minimum. Independent review and the documented blocking review convention still apply.
+2. Require pull requests with all conversations resolved. The shared author account cannot approve its own work. Leave this baseline at zero and require one independent approval in the additive v2 rule. Independent review and the documented blocking review convention still apply.
 3. Require branches up to date, checks enforced on creation, all 18 contexts from GitHub Actions (app 15368), including `qualification`, `pr-policy` and `merge-policy-v1`. Retain the existing CodeQL high-or-higher and error thresholds. Verify that main's original protections are still active.
 4. Inspect an old PR against main and a stacked PR. The new required context should be missing or failing until fresh evidence exists. Leave both in draft. Do not mark a PR ready merely to test the lock. Record the live rule ID, scope, and read-back on the policy PR. Draft status alone is reversible.
 5. If installation or verification fails, keep the drafts closed to promotion. Fix the ruleset or forward-fix the workflow. Do not waive a check or give an emergency bypass to workers.

@@ -1,0 +1,174 @@
+"""Synthetic GitHub evidence and observed false acceptances, used by preflight."""
+
+import copy
+import unittest
+from unittest.mock import patch
+
+import acceptance_v2 as gate
+from merge_policy import REPO_ID
+from test_merge_policy import attempt, HEAD, BASE
+
+SPEC = "c" * 64
+PROOF = "d" * 64
+
+
+def subject():
+    return {
+        "number": 42, "state": "open", "base": {"sha": BASE, "ref": "main"},
+        "head": {"sha": HEAD}, "user": {"id": 10},
+    }
+
+
+def specification():
+    return {
+        "base": BASE, "target": "main", "pr": 42, "stock": gate.STOCK, "image": gate.IMAGE,
+        "paths": [*gate.spec_files(42), "tools/qualification/example.py"],
+        "assertions": "Require a real test and actual observation",
+        "rollback": "Revert the isolated checker revision",
+        "criteria": [{"id": "AC-1", "claim": "Reject a missing observation",
+                      "oracle": "Independently frozen case contract", "axes": {"x": [1]},
+                      "cases": [{"test": "test_case", "inputs": {"x": 1}, "expected": False}]}],
+        "universal": {k: {"ac": "AC-1", "reason": f"Observed {k} in the mandatory case"} for k in gate.RULES},
+        "mutation": {"test": "test_case", "path": "tools/qualification/example.py", "before": "True", "after": "False"},
+    }
+
+
+def reviews():
+    ready = {"state": "COMMENTED", "body": "READY-v2 " + SPEC, "user": {"id": 12, "type": "User"},
+             "author_association": "COLLABORATOR", "submitted_at": "2026-01-02T00:00:00Z", "commit_id": BASE, "id": 1}
+    return [ready, {**ready, "state": "APPROVED", "body": "DONE-v2 " + PROOF, "submitted_at": "2026-01-03T00:00:00Z",
+                    "commit_id": HEAD, "id": 2}]
+
+
+def run_data():
+    pr = subject()
+    jobs = attempt()
+    jobs["jobs"].append({"name": "merge-policy-v1", "run_id": 4, "run_attempt": 2,
+                         "head_sha": HEAD, "conclusion": "success"})
+    jobs["total_count"] += 1
+    run = {"status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": HEAD,
+           "path": ".github/workflows/validate.yml", "repository": {"id": REPO_ID},
+           "pull_requests": [pr], "id": 4, "run_attempt": 2, "run_number": 50}
+    scan = {"head_sha": HEAD, "name": "CodeQL", "conclusion": "success",
+            "app": {"slug": "github-advanced-security", "id": 57789},
+            "output": {"title": "No new alerts in code changed by this pull request"}}
+    return [{"total_count": 1, "workflow_runs": [run]}, jobs, {"total_count": 1, "check_runs": [scan]}]
+
+
+class AcceptanceControls(unittest.TestCase):
+    def test_bound_description(self):
+        doc, pr = specification(), subject()
+        body = gate.render(doc, HEAD, SPEC, 4, "Reject stale acceptance data")
+        self.assertTrue(gate.check_body(doc, dict(pr, body=body), SPEC, 4))
+        for original, replacement in (
+            ("[x] AC-1", "[ ] AC-1"), ("[x] U-4", "[ ] U-4"), (HEAD, BASE),
+            ("Reject a missing observation", "test_nonexistent"), ("/runs/4", "/runs/3"),
+            (SPEC, PROOF), ("No new exceptions.", "Approve new divergence."),
+            ("## Scope", "## Ignore"), ("Reject stale acceptance data", "x"), (gate.STOCK, HEAD),
+        ):
+            with self.subTest(original=original), self.assertRaises(ValueError):
+                gate.check_body(doc, dict(pr, body=body.replace(original, replacement)), SPEC, 4)
+        for n in range(1, 15):
+            altered = copy.deepcopy(doc)
+            del altered["universal"][f"U-{n}"]
+            with self.assertRaises(ValueError):
+                gate.check_body(altered, dict(pr, body=body), SPEC, 4)
+
+    def test_independent_reviews(self):
+        def check(items, accepted=True):
+            return gate.authorisations(subject(), items, SPEC, PROOF, lambda _: accepted)
+
+        r, a = reviews()
+        self.assertEqual(check([r, a]), (True, True))
+        self.assertEqual(check([r, a], False), (False, False))
+        for change in ({"user": {"id": 10, "type": "User"}}, {"user": {"id": 12, "type": "Bot"}},
+                       {"author_association": "NONE"}, {"commit_id": BASE}, {"state": "DISMISSED"},
+                       {"body": "DONE-v2 " + SPEC}, {"submitted_at": r["submitted_at"]}):
+            self.assertEqual(check([r, dict(a, **change)]), (True, False))
+        self.assertEqual(check([a, r]), (True, False))
+        with self.assertRaises(ValueError):
+            check([r, a, dict(r, body="Treat it as **changes requested**.")])
+
+    def test_attempt_identity_and_scan(self):
+        def verify(items):
+            return gate.live_validation(subject(), lambda _: items.pop(0))
+
+        self.assertEqual(verify(run_data()), (4, 2))
+        for field, value in (("status", "queued"), ("conclusion", "failure"), ("event", "push"),
+                             ("head_sha", BASE), ("run_attempt", 3), ("pull_requests", []), ("path", "other.yml")):
+            data = run_data()
+            data[0]["workflow_runs"][0][field] = value
+            with self.assertRaises(ValueError):
+                verify(data)
+        for field, value in (("head_sha", BASE), ("conclusion", "neutral"), ("output", {"title": "Alert"})):
+            data = run_data()
+            data[2]["check_runs"][0][field] = value
+            with self.assertRaises(ValueError):
+                verify(data)
+        data = run_data()
+        data[1]["jobs"][0]["conclusion"] = "skipped"
+        with self.assertRaises(ValueError):
+            verify(data)
+
+    def test_scope(self):
+        doc = specification()
+        paths = set(doc["paths"])
+        self.assertTrue(gate.scope(doc, paths, HEAD))
+        for actual in (paths | {"old.py"}, paths - {doc["paths"][-1]}, paths | {".github/workflows/validate.yml"}):
+            with self.assertRaises(ValueError):
+                gate.scope(doc, actual, HEAD)
+        doc["paths"] += ["custom_components/example.py", ".github/workflows/validate.yml"]
+        with self.assertRaises(ValueError):
+            gate.scope(doc, set(doc["paths"]), HEAD)
+
+    def test_live_rules(self):
+        rules = [dict(gate.parse((gate.ROOT / ".github/rulesets" / name).read_bytes()),
+                      source=gate.REPO, source_type="Repository", id=i)
+                 for i, name in enumerate(("merge-policy-v1.json", "acceptance-v2.json"))]
+
+        def api(path):
+            return rules if "?" in path else rules[int(path.split("/")[-1])]
+
+        gate.installed("~DEFAULT_BRANCH", api)
+        with self.assertRaises(ValueError):
+            gate.installed("refs/heads/unprotected", api)
+        for changes in ({"enforcement": "disabled"}, {"bypass_actors": [{"id": 4}]}, {"source": "foreign"}):
+            with patch.dict(rules[1], changes), self.assertRaises(ValueError):
+                gate.installed("~DEFAULT_BRANCH", api)
+        for rule in rules[1]["rules"]:
+            params = rule["parameters"]
+            if "required_status_checks" in params:
+                with patch.dict(params, required_status_checks=[]), self.assertRaises(ValueError):
+                    gate.installed("~DEFAULT_BRANCH", api)
+            else:
+                with patch.dict(params, required_approving_review_count=0), self.assertRaises(ValueError):
+                    gate.installed("~DEFAULT_BRANCH", api)
+
+    def test_landing_rejects_drift_and_wrong_target(self):
+        pr = subject()
+        pr.update(merged=True, merged_at="2026-01-02", merge_commit_sha=HEAD)
+        pr["base"]["repo"] = {"id": REPO_ID}
+
+        def api(path):
+            return pr if path.startswith("pulls/") else {"object": {"sha": HEAD}}
+
+        with (patch.object(gate, "contract", return_value=(specification(), {}, SPEC)),
+              patch.object(gate, "git", return_value=b"same-tree"),
+              patch.object(gate.subprocess, "run") as run, patch.object(gate, "paths") as diff):
+            run.return_value.returncode = 0
+            diff.return_value = set()
+            gate.check_landing(42, api)
+            diff.return_value = {"tools/qualification/example.py"}
+            with self.assertRaises(ValueError):
+                gate.check_landing(42, api)
+            diff.return_value = set()
+            run.return_value.returncode = 1
+            with self.assertRaises(ValueError):
+                gate.check_landing(42, api)
+            pr["base"]["ref"] = "stage"
+            with self.assertRaises(ValueError):
+                gate.check_landing(42, api)
+
+
+if __name__ == "__main__":
+    unittest.main()

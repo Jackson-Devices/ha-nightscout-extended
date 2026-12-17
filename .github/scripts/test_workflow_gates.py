@@ -119,10 +119,22 @@ class WorkflowGateTests(unittest.TestCase):
         self.assert_rejected("unapproved event configuration")
 
     def test_review_and_pr_preflight_guards_cannot_skip(self):
-        for index in (0, 2, 3):
+        for index in range(6):
             self.change("pr-policy.yml", lambda doc: doc["jobs"]["pr-policy"]["steps"][index].update({"if": False}))
             self.assert_rejected("pr-policy must enforce preflight")
             shutil.copy(self.source / ".github/workflows/pr-policy.yml", self.workflows)
+
+    def test_v2_cannot_be_removed_or_replaced(self):
+        for job in ("acceptance-cases", "acceptance-v2"):
+            self.change("pr-policy.yml", lambda doc: doc["jobs"].pop(job))
+            self.assert_rejected(f"required jobs missing: {job}")
+            shutil.copy(self.source / ".github/workflows/pr-policy.yml", self.workflows)
+        self.change("pr-policy.yml", lambda doc: doc["jobs"]["acceptance-v2"]["steps"][0].update(run="true"))
+        self.assert_rejected("pinned acceptance gates")
+
+    def test_landing_requires_actual_evidence(self):
+        self.change("acceptance-landing.yml", lambda doc: doc["jobs"]["verify-landing"]["steps"][-1].update(run="echo"))
+        self.assert_rejected("pinned acceptance gates")
 
     def test_qualification_is_required(self):
         self.change("validate.yml", lambda doc: doc["jobs"].pop("qualification"))

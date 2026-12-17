@@ -26,6 +26,8 @@ jobs:
           python .github/scripts/check_workflow_gates.py
           python .github/scripts/test_workflow_gates.py
           python .github/scripts/test_merge_policy.py
+          python -B -m unittest tools.qualification.test_eligibility
+          python -B .github/scripts/test_acceptance_v2.py
           python .github/scripts/check_exception_register.py
           python .github/scripts/test_policy_checks.py
           python -B -m unittest tools.qualification.test_evidence

@@ -1,6 +1,7 @@
 """Check the repository's Actions entry points and mandatory preflight edges."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -136,6 +137,8 @@ def check_lint_job(job, error, has_parity):
         "python .github/scripts/check_workflow_gates.py",
         "python .github/scripts/test_workflow_gates.py",
         "python .github/scripts/test_merge_policy.py",
+        "python -B -m unittest tools.qualification.test_eligibility",
+        "python -B .github/scripts/test_acceptance_v2.py",
         "python .github/scripts/check_exception_register.py",
         "python .github/scripts/test_policy_checks.py",
         "python -B -m unittest tools.qualification.test_evidence",
@@ -159,7 +162,8 @@ def check_entry_jobs(name, jobs, error):
         "validate.yml": VALIDATE_GATES | {BRANCH_PROOF},
         "codeql.yml": {"preflight", "scan"},
         "release.yml": {"preflight", "evidence", "release"},
-        "pr-policy.yml": {"preflight", "pr-policy"},
+        "pr-policy.yml": {"preflight", "acceptance-cases", "pr-policy", "acceptance-v2"},
+        "acceptance-landing.yml": {"preflight", "verify-landing"},
     }[name]
     if required - jobs.keys():
         error(f"required jobs missing: {', '.join(sorted(required - jobs.keys()))}")
@@ -179,11 +183,17 @@ def check_entry_jobs(name, jobs, error):
             expected_permissions = {**ACTION_READ, "pull-requests": "read"}
             check_merge_gate(job, error)
         elif (name, job_id) == ("pr-policy.yml", "pr-policy"):
-            if job.get("needs") != "preflight":
-                error("pr-policy must directly need preflight")
+            if job.get("needs") != ["preflight", "acceptance-cases"]:
+                error("pr-policy must require preflight and acceptance cases")
             condition = "always()"
+            expected_permissions = {**ACTION_READ, "checks": "read", "pull-requests": "read"}
+        elif (name, job_id) == ("pr-policy.yml", "acceptance-v2"):
+            condition = "always()"
+            if job.get("needs") != ["preflight", "acceptance-cases", "pr-policy"]:
+                error("acceptance-v2 requires all three verdicts")
+        elif (name, job_id) == ("acceptance-landing.yml", "verify-landing"):
+            condition = SUCCESS + " && github.event.pull_request.merged == true"
             expected_permissions = {**READ, "pull-requests": "read"}
-            check_pr_gate(job, error)
         elif (name, job_id) == ("validate.yml", BRANCH_PROOF):
             needs = job.get("needs")
             if not isinstance(needs, list) or sorted(needs, key=str) != sorted(jobs.keys() - {BRANCH_PROOF}):
@@ -231,27 +241,12 @@ def check_merge_gate(job, error):
         error("merge policy must verify the full attempt against the checked-out event")
 
 
-def check_pr_gate(job, error):
-    steps = job.get("steps")
-    guard = {"PREFLIGHT_RESULT": expression("needs.preflight.result")}
-    body = {
-        "EVENT_NAME": "pull_request",
-        "PR_BODY": expression("github.event.pull_request.body"),
-        "PR_AUTHOR": expression("github.event.pull_request.user.login"),
-        "BASE_SHA": expression("github.event.pull_request.base.sha"),
-    }
-    command = 'git fetch --no-tags --depth=1 origin "$BASE_SHA"\npython3 .github/scripts/check_pr_policy.py'
-    if (
-        set(job) != {"needs", "if", "permissions", "runs-on", "timeout-minutes", "steps"}
-        or job.get("runs-on") != "ubuntu-24.04" or job.get("timeout-minutes") != 5
-        or not isinstance(steps, list) or len(steps) != 4
-        or not has_exact_run(steps[:1], 'test "$PREFLIGHT_RESULT" = success', env=guard)
-        or not is_pinned_step(steps[1], "actions/checkout", {"persist-credentials": False})
-        or not has_exact_run(steps[2:3], command, env=body)
-        or not has_exact_run(steps[3:], "python3 -I .github/scripts/merge_policy.py reviews",
-                             env={"GH_TOKEN": expression("github.token")})
-    ):
-        error("pr-policy must enforce preflight, template and blocking reviews")
+# The two small trusted entry points are byte-pinned after newline normalisation.
+# Review every command, trigger, permission, checkout SHA and guard before rotating these pins.
+ACCEPTANCE_WORKFLOWS = {
+    "pr-policy.yml": "b1e6cf062befc3f97e0a47d4d30d3290566dbaa1b37070d9b14acb6b722d8917",
+    "acceptance-landing.yml": "68dc833f1eca69a4a9b6a0387634e2b5a83f0e559956d55d5a0c7eadb6b24496",
+}
 
 
 def check_release_proof(job, error):
@@ -370,6 +365,7 @@ def validate(root):
         "codeql.yml": {"workflow_dispatch": None},
         "codeql-scan.yml": {"workflow_call": None},
         "release.yml": {"push": {"tags": ["v*"]}},
+        "acceptance-landing.yml": {"pull_request": {"types": ["closed"]}},
         "pr-policy.yml": {
             "pull_request_review": {"types": ["submitted", "edited", "dismissed"]},
             "pull_request": {"types": ["opened", "edited", "synchronize", "reopened", "ready_for_review"]},
@@ -390,7 +386,10 @@ def validate(root):
             error("workflow must be a regular file")
             continue
         try:
-            workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=WorkflowLoader)
+            raw = path.read_text(encoding="utf-8")
+            if name in ACCEPTANCE_WORKFLOWS and hashlib.sha256(raw.encode()).hexdigest() != ACCEPTANCE_WORKFLOWS[name]:
+                error("pr-policy must enforce preflight, template and blocking reviews with pinned acceptance gates")
+            workflow = yaml.load(raw, Loader=WorkflowLoader)
         except (UnicodeError, OSError, TypeError, yaml.YAMLError) as exc:
             mark = getattr(exc, "problem_mark", None)
             error("invalid YAML or duplicate key" + (f" near line {mark.line + 1}" if mark else ""))
@@ -415,7 +414,7 @@ def validate(root):
                 isinstance(step, dict) and "continue-on-error" in step for step in steps
             ):
                 error(f"{job_id} cannot use continue-on-error")
-        if name in {"validate.yml", "release.yml", "codeql.yml", "pr-policy.yml"}:
+        if name in {"validate.yml", "release.yml", "codeql.yml", *ACCEPTANCE_WORKFLOWS}:
             check_entry_jobs(name, jobs, error)
             continue
         if name == "workflow-lint.yml":

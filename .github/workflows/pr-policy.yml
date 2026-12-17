@@ -19,12 +19,44 @@ jobs:
   preflight:
     uses: ./.github/workflows/workflow-lint.yml
 
-  # A filled-in pull request template (Definition of Ready) and a CHANGELOG entry for product changes (U-14).
-  pr-policy:
+  # Candidate code is run only on a separate read-only runner, without the review token.
+  acceptance-cases:
     needs: preflight
+    if: ${{ needs.preflight.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    outputs:
+      proof: ${{ steps.prove.outputs.proof }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          repository: Jackson-Devices/ha-nightscout-extended
+          ref: 97a799722e118ef8c9c1ad91ff8e76b18a10ccc9
+          path: .trusted-v2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+          cache: ''
+      - name: Install pinned offline test dependencies
+        run: |
+          python3 -m pip install --only-binary :all: --require-hashes -r .trusted-v2/.github/scripts/requirements-preflight.txt
+      - name: Execute complete baseline, mutant and restoration
+        id: prove
+        run: python3 -I .trusted-v2/.github/scripts/acceptance_v2.py cases
+
+  # Retain the existing required name. A failed case job must never skip this decision.
+  pr-policy:
+    needs: [preflight, acceptance-cases]
     if: ${{ always() }}
     permissions:
       contents: read
+      actions: read
+      checks: read
       pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -36,16 +68,45 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Check the pull request description and changelog
+          fetch-depth: 0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          repository: Jackson-Devices/ha-nightscout-extended
+          ref: 97a799722e118ef8c9c1ad91ff8e76b18a10ccc9
+          path: .trusted-v2
+      - name: Check description and changelog
         env:
           EVENT_NAME: pull_request
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 .github/scripts/check_pr_policy.py
-      - name: Check the review record against the tested revision
+        run: python3 -I .trusted-v2/.github/scripts/check_pr_policy.py
+      - name: Check review blockers and current revision
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I .github/scripts/merge_policy.py reviews
+        run: python3 -I .trusted-v2/.github/scripts/merge_policy.py reviews
+      - name: Require reviewed case evidence and verified GitHub run
+        env:
+          CASE_RESULT: ${{ needs.acceptance-cases.result }}
+          CASE_PROOF: ${{ needs.acceptance-cases.outputs.proof }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$CASE_RESULT" = success
+          python3 -I .trusted-v2/.github/scripts/acceptance_v2.py review
+
+  acceptance-v2:
+    needs: [preflight, acceptance-cases, pr-policy]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require all three decisions
+        env:
+          PREFLIGHT: ${{ needs.preflight.result }}
+          CASES: ${{ needs.acceptance-cases.result }}
+          POLICY: ${{ needs.pr-policy.result }}
+        run: |
+          test "$PREFLIGHT" = success
+          test "$CASES" = success
+          test "$POLICY" = success
