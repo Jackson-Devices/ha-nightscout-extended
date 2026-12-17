@@ -134,7 +134,9 @@ class ReviewTests(unittest.TestCase):
         self.clear = {**self.block, "id": 19, "commit_id": HEAD, "body": f"Resolved blocking review #18 at {HEAD}"}
 
     def test_markdown_marker_survives_push_and_unrelated_review(self):
-        markers = ("Treat it as **changes requested**.", "treat as changes requested", "Treat this as\nchanges requested")
+        markers = (
+            "Treat it as **changes requested**.", "treat as changes requested", "Treat this as\nchanges requested",
+        )
         for marker in markers:
             blocked = {**self.block, "body": marker}
             self.assertEqual(blocking_reviews([blocked, {**self.clear, "body": "OK"}], HEAD), ([], [18]))
