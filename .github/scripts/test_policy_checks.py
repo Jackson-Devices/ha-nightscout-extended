@@ -54,7 +54,21 @@ class ExceptionRegisterTests(unittest.TestCase):
 
 class PullRequestPolicyTests(unittest.TestCase):
     def filled(self):
-        return "\n".join(f"{heading}\nfilled in\n" for heading in REQUIRED_HEADINGS)
+        lines = []
+        for heading in REQUIRED_HEADINGS:
+            if heading == "## Verification at head":
+                heading += " " + "a" * 40
+            content = "filled in"
+            if heading == "## Acceptance criteria":
+                content = f"- [x] AC-1 Reject stale candidate evidence https://github.com/{REPO}/actions/runs/123"
+            lines.append(f"{heading}\n{content}\n")
+        return "\n".join(lines)
+
+    def test_false_acceptances_are_rejected(self):
+        for value in ("x", "- [ ] AC-1 . test_nonexistent", "- [x] AC-1 . test_nonexistent"):
+            bad = self.filled().replace(self.filled().split("## Acceptance criteria\n")[1].splitlines()[0], value)
+            self.assertTrue(template_errors(bad))
+        self.assertTrue(template_errors(self.filled().replace("a" * 40, "yesterday")))
 
     def test_filled_template_passes(self):
         self.assertEqual(template_errors(self.filled()), [])
@@ -72,7 +86,8 @@ class PullRequestPolicyTests(unittest.TestCase):
         self.assertTrue(any("empty section" in e and "Summary" in e for e in template_errors(body)))
 
     def test_headings_only_is_rejected(self):
-        self.assertEqual(len(template_errors("\n".join(REQUIRED_HEADINGS))), len(REQUIRED_HEADINGS))
+        errors = template_errors("\n".join(REQUIRED_HEADINGS))
+        self.assertEqual(sum(e.startswith("empty section") for e in errors), len(REQUIRED_HEADINGS))
 
     def test_not_applicable_counts_as_content(self):
         heading = "## Changed test assertions (U-6)\n"
