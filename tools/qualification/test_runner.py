@@ -133,4 +133,5 @@ class RunnerContract(unittest.TestCase):
         preflight = (runner.ROOT / ".github/workflows/workflow-lint.yml").read_text(encoding="utf-8")
         self.assertIn(runner.PINS["actionlint"], preflight)
         ha = (runner.ROOT / "tests_ha/requirements.txt").read_text(encoding="utf-8")
-        self.assertIn("pytest-homeassistant-custom-component==" + runner.PINS["pytest_homeassistant_custom_component"], ha)
+        fixture = runner.PINS["pytest_homeassistant_custom_component"]
+        self.assertIn("pytest-homeassistant-custom-component==" + fixture, ha)

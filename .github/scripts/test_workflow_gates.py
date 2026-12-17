@@ -103,7 +103,8 @@ class WorkflowGateTests(unittest.TestCase):
 
     def test_qualification_cannot_be_narrowed(self):
         self.change("validate.yml", lambda doc: self.replace_command(
-            doc["jobs"]["qualification"]["steps"][-1], "tools.qualification.gate", "unittest tools.qualification.test_runner"))
+            doc["jobs"]["qualification"]["steps"][-1], "tools.qualification.gate",
+            "unittest tools.qualification.test_runner"))
         self.assert_rejected("qualification must run the complete")
 
     def test_qualification_cannot_be_conditional(self):
@@ -277,7 +278,8 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 )
 
     def test_attempt_with_missing_or_skipped_job_is_rejected(self):
-        for missing in ("qualification", "release-proof", "tests-ha", "parity / stock (mmol-custom)", "codeql / Analyze (actions)"):
+        for missing in ("qualification", "release-proof", "tests-ha",
+                        "parity / stock (mmol-custom)", "codeql / Analyze (actions)"):
             for skip in (False, True):
                 with self.subTest(job=missing, skip=skip), self.assertRaisesRegex(ValueError, "job evidence"):
                     jobs = [job for job in self.jobs() if job["name"] != missing]
