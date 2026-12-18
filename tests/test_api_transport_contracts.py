@@ -473,7 +473,7 @@ def test_v3_current_reading_accepts_only_corroborated_future_reading(monkeypatch
         assert (result.glucose, result.glucose_time, result.delta) == (152.125, future, 2)
     else:
         when = NOW - timedelta(seconds=1)
-        assert (result.glucose, result.glucose_time, result.direction) == (156.375, when, "SingleUp")
+        assert (result.glucose, result.glucose_time, result.direction) == (156.375, when, "singleup")
         assert result.delta is None
     assert (result.alarm_glucose, result.alarm_glucose_time) == (result.glucose, result.glucose_time)
 
