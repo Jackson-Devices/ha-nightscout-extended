@@ -105,7 +105,7 @@ def check_lint_job(job, error, has_parity):
         error("preflight runner must be the unconditional hosted Ubuntu lint job")
     timeout = job.get("timeout-minutes")
     if type(timeout) is not int or not 1 <= timeout <= 5:
-        error("preflight timeout must be 1–5 minutes")
+        error("preflight timeout must be 1â€“5 minutes")
     steps = job.get("steps")
     step_keys = [
         "actions/checkout", "actions/setup-python", "Check workflow gates",
@@ -145,6 +145,7 @@ def check_lint_job(job, error, has_parity):
         "python -B -m unittest tools.qualification.test_runner tools.qualification.test_acceptance.QueueAcceptanceTest",
         HA_INVENTORY,
         HA_RULES_CONTROLS,
+        "python -B -m unittest discover -s tools/quality -p test_contract_junit.py",
     ]
     if has_parity:
         commands.extend([
