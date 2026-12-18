@@ -3,12 +3,6 @@
 Each version's section becomes its GitHub release notes, which Home Assistant shows in the update dialog.
 Add a section here before tagging a release.
 
-## [Unreleased]
-
-### Fixed
-- V3 current glucose preserves Nightscout's exact direction spelling. Noncanonical aliases no longer
-  generate a recognised trend arrow that the stock direction plugin would not recognise.
-
 ## [0.3.4] - 2026-12-05
 
 ### Fixed

@@ -24,7 +24,7 @@ uploads and what your server reports.
 
 | Feature | What the site must provide |
 |---|---|
-| Current glucose, change and trend | CGM readings. Legacy mode uses the calculated v2 properties. V3 uses entries and the v2 change when it matches the current reading. Trend names preserve Nightscout's case; noncanonical spellings do not produce a recognised trend arrow. |
+| Current glucose, change and trend | CGM readings. Legacy mode uses the calculated v2 properties. V3 uses entries and the v2 change when it matches the current reading. |
 | Glucose history and treatments calendar | Readable raw entries and treatments through the selected API. A site that exposes only calculated values cannot supply these records. |
 | Insulin on board, carbs on board, forecast and current basal | Enable `iob`, `cob`, `ar2` and `basal`, respectively. Nightscout also needs the relevant treatments and profile data. |
 | Insulin remaining | Enable `pump`. The upload selected by Nightscout must include a numeric reservoir amount. |

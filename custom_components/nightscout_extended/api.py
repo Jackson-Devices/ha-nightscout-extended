@@ -513,6 +513,15 @@ def _merge_v3_treatments(
     return _project_treatments(rows, start=start, end=end, raw_amounts=True, on_issue=on_issue)
 
 
+_DIRECTIONS = {
+    name.casefold(): name
+    for name in (
+        "TripleUp", "DoubleUp", "SingleUp", "FortyFiveUp", "Flat", "FortyFiveDown",
+        "SingleDown", "DoubleDown", "TripleDown", "NONE", "NOT COMPUTABLE", "RATE OUT OF RANGE",
+    )
+}
+
+
 def _apply_v3_glucose(
     data: NightscoutData, sample: tuple[datetime, float, str | None] | None,
 ) -> None:
@@ -525,8 +534,7 @@ def _apply_v3_glucose(
     when, glucose, direction = sample
     if (data.glucose_time, data.glucose) != (when, glucose):
         data.delta = data.delta_display = data.delta_recent_mean = data.delta_previous_mean = None
-        # Stock direction.info preserves raw case; only exact names map to HA trend states.
-        data.direction = direction if direction else None
+        data.direction = _DIRECTIONS.get(direction.casefold(), direction) if direction else None
     data.alarm_glucose, data.alarm_glucose_time = glucose, when
     data.glucose_time = when
     data.glucose = glucose if glucose >= 39 else None
