@@ -214,11 +214,29 @@ class RequiredCaseTests(unittest.TestCase):
     def test_required_case_gate_rejects_missing_duplicate_and_unsuccessful_cases(self):
         """The exact CLI used by CI must reject missing, skipped, failed and duplicate cases."""
         flags = ("neither", "urgent-only", "warn-only", "both")
+        number_ids = [
+            f"U+{cp:04X}-{shape}"
+            for cp in (
+                9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160, 5760, 6158, 8192, 8193,
+                8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8203, 8232, 8233, 8239, 8287,
+                12288, 65279,
+            )
+            for shape in ("surround", "empty", "array")
+        ] + ["mixed-bom", "mixed-bom-array", "mixed-bom-empty"]
+        self.assertEqual(len(number_ids), 99)
         suites = {
             "ha": [("test_sgv_wiring", f"test_timeago_all_flag_combinations_and_boundaries[{flag}]")
-                   for flag in flags],
+                   for flag in flags] + [
+                       ("test_sgv_wiring", "test_ac4_inclusive_timeago_mutation_is_rejected"),
+                       ("test_sgv_wiring", "test_ac4_coordinator_raw_over_legacy_mutation_is_rejected"),
+                   ],
             "api": [("test_api_calendar_contracts", f"test_calendar_transport_mutation_controls[{name}]")
-                    for name in ("margin-13-hours", "sort-key", "eleventh-page")],
+                    for name in ("margin-13-hours", "sort-key", "eleventh-page")] + [
+                        ("test_ac4_mutations", "test_ac4_units_conversion_mutation_is_rejected"),
+                        ("test_ac4_mutations", "test_ac4_raw_over_legacy_mutation_is_rejected"),
+                        ("test_ac4_mutations", "test_ac4_python_float_mutation_is_rejected"),
+                    ] + [("test_api_projection_contracts", f"test_js_number_ecmascript_whitespace[{case}]")
+                         for case in number_ids],
             "parity": [
                 *(("test_stock_parity", f"test_card_timeago_all_flags_native_matrix[{flag}]") for flag in flags),
                 *(("test_stock_parity", f"test_v3_raw_only_glucose_matches_stock_bgnow[{case}]") for case in (
@@ -257,6 +275,7 @@ class RequiredCaseTests(unittest.TestCase):
                     "bad_list-calendar_response_invalid", "bad_row-calendar_response_invalid",
                     "stalled-calendar_cursor_stalled", "truncated-calendar_range_truncated",
                 )),
+                ("test_stock_parity", "test_raw_number_whitespace_matches_javascript"),
                 ("test_treatment_calendar_range", "test_calendar_cached_poll_fallback_mutation_is_rejected"),
                 ("test_treatment_calendar_range", "test_calendar_stock_window"),
                 ("test_treatment_calendar_range", "test_calendar_stock_busy_history_is_bounded"),

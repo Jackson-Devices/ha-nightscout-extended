@@ -23,6 +23,13 @@ DIRECTIONS = (
     "NONE", "none", "NOT COMPUTABLE",
     "not computable", "RATE OUT OF RANGE", "rate out of range",
 )
+NUMBER_CODEPOINTS = (
+    *range(0x09, 0x0E), *range(0x1C, 0x21), 0x85, 0xA0, 0x1680, 0x180E,
+    *range(0x2000, 0x200C), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF,
+)
+NUMBER_CASES = tuple(
+    f"U+{cp:04X}-{shape}" for cp in NUMBER_CODEPOINTS for shape in ("surround", "empty", "array")
+) + ("mixed-bom", "mixed-bom-array", "mixed-bom-empty")
 RED_PATHS = (
     "auth-calendar_read_failed", "connection-calendar_read_failed", "non_json-calendar_response_invalid",
     "bad_list-calendar_response_invalid", "bad_row-calendar_response_invalid", "stalled-calendar_cursor_stalled",
@@ -35,8 +42,19 @@ def cases(module, test, ids):
 
 
 SUITES = {
-    "ha": cases("test_sgv_wiring", "test_timeago_all_flag_combinations_and_boundaries", FLAGS),
-    "api": cases("test_api_calendar_contracts", "test_calendar_transport_mutation_controls", MUTANTS),
+    "ha": cases("test_sgv_wiring", "test_timeago_all_flag_combinations_and_boundaries", FLAGS) | {
+        ("test_sgv_wiring", "test_ac4_inclusive_timeago_mutation_is_rejected"),
+        ("test_sgv_wiring", "test_ac4_coordinator_raw_over_legacy_mutation_is_rejected"),
+    },
+    "api": (
+        cases("test_api_calendar_contracts", "test_calendar_transport_mutation_controls", MUTANTS)
+        | cases("test_api_projection_contracts", "test_js_number_ecmascript_whitespace", NUMBER_CASES)
+        | {
+        ("test_ac4_mutations", "test_ac4_units_conversion_mutation_is_rejected"),
+        ("test_ac4_mutations", "test_ac4_raw_over_legacy_mutation_is_rejected"),
+        ("test_ac4_mutations", "test_ac4_python_float_mutation_is_rejected"),
+        }
+    ),
     "parity": (
         cases("test_stock_parity", "test_card_timeago_all_flags_native_matrix", FLAGS)
         | cases("test_stock_parity", "test_v3_raw_only_glucose_matches_stock_bgnow", V3_RAW)
@@ -44,6 +62,7 @@ SUITES = {
         | cases("test_stock_parity", "test_v3_direction_matches_stock_http", DIRECTIONS)
         | cases("test_treatment_calendar_range", "test_calendar_read_failure_is_red", RED_PATHS)
         | {
+            ("test_stock_parity", "test_raw_number_whitespace_matches_javascript"),
             ("test_treatment_calendar_range", "test_calendar_cached_poll_fallback_mutation_is_rejected"),
             ("test_treatment_calendar_range", "test_calendar_stock_window"),
             ("test_treatment_calendar_range", "test_calendar_stock_busy_history_is_bounded"),

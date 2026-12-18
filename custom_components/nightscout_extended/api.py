@@ -9,7 +9,6 @@ import asyncio
 import hashlib
 import logging
 import math
-import re
 from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -22,6 +21,7 @@ import aiohttp
 from yarl import URL
 
 from .age import AGE_SIGNALS
+from .treatment_time import js_number as js_number
 from .treatment_time import treatment_end, treatment_start
 
 _LOGGER = logging.getLogger(__name__)
@@ -299,47 +299,6 @@ def parse_properties(
         # Stock AR2 falls back to its sandbox clock without bgnow.mills.
         data.forecast_source_time = data.forecast[0].time - timedelta(minutes=5, seconds=2)
     return data
-
-
-_JS_DECIMAL = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
-_JS_RADIX = {"x": (16, r"[0-9a-fA-F]+"), "b": (2, r"[01]+"), "o": (8, r"[0-7]+")}
-
-
-def _js_array_string(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, list):
-        return ",".join(_js_array_string(item) for item in value)
-    if isinstance(value, dict):
-        return "[object Object]"
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return str(value)
-
-
-def js_number(value: Any) -> float | None:
-    """Convert a JSON value as JavaScript Number does, omitting non-finite results."""
-    if value is None:
-        return 0.0
-    if isinstance(value, bool):
-        return float(value)
-    if isinstance(value, list):
-        value = _js_array_string(value)
-    if isinstance(value, str):
-        value = value.strip().strip("\ufeff").strip()
-        if not value:
-            return 0.0
-        if value.startswith(("0x", "0X", "0b", "0B", "0o", "0O")):
-            radix, digits = _JS_RADIX[value[1].lower()]
-            if not re.fullmatch(digits, value[2:]):
-                return None
-            try:
-                value = int(value[2:], radix)
-            except ValueError:
-                return None
-        elif not _JS_DECIMAL.fullmatch(value):
-            return None
-    return _num(value)
 
 
 def _js_truthy(value: Any) -> bool:

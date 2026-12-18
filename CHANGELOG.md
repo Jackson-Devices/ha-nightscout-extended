@@ -6,6 +6,8 @@ Add a section here before tagging a release.
 ## [Unreleased]
 
 ### Fixed
+- Raw Nightscout numeric fields use the same JavaScript whitespace conversion as treatment timing; malformed
+  control characters are rejected and valid mixed byte-order-mark whitespace is retained.
 - V3 current glucose preserves Nightscout's exact direction spelling. Noncanonical aliases no longer
   generate a recognised trend arrow that the stock direction plugin would not recognise.
 

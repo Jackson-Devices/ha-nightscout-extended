@@ -119,6 +119,46 @@ def test_finite_javascript_number_conversion(value, expected):
     assert js_number(value) == expected
 
 
+# ECMAScript WhiteSpace and LineTerminator (not Python str.isspace()).
+_JS_TRIM_CODEPOINTS = (
+    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0x1680,
+    *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF,
+)
+_NON_JS_TRIM_CODEPOINTS = (0x1C, 0x1D, 0x1E, 0x1F, 0x85, 0x180E, 0x200B)
+_NUMBER_TRIM_CASES = [
+    pytest.param(value, expected, id=f"U+{codepoint:04X}-{shape}")
+    for codepoint in (*_JS_TRIM_CODEPOINTS, *_NON_JS_TRIM_CODEPOINTS)
+    for shape, value, number in (
+        ("surround", chr(codepoint) + "42" + chr(codepoint), 42.0),
+        ("empty", chr(codepoint), 0.0),
+        ("array", [chr(codepoint) + "42" + chr(codepoint)], 42.0),
+    )
+    for expected in [number if codepoint in _JS_TRIM_CODEPOINTS else None]
+] + [
+    pytest.param("\ufeff \ufeff42\ufeff \ufeff", 42.0, id="mixed-bom"),
+    pytest.param(["\ufeff \ufeff42"], 42.0, id="mixed-bom-array"),
+    pytest.param("\ufeff \ufeff ", 0.0, id="mixed-bom-empty"),
+]
+
+
+@pytest.mark.parametrize(("value", "expected"), _NUMBER_TRIM_CASES)
+def test_js_number_ecmascript_whitespace(value, expected):
+    # Expected values independently checked against Node Number(JSON.parse(...)).
+    assert js_number(value) == expected
+    assert raw_sgv_value({"sgv": value}) == expected
+    issues = []
+    events = _merge_v3_treatments(
+        [{"_id": "dose", "date": START_MS, "carbs": value, "insulin": 0.125}],
+        START,
+        START + timedelta(minutes=1),
+        on_issue=lambda *issue: issues.append(issue),
+    )
+    assert len(events) == 1
+    assert events[0].uid == "dose"
+    assert (events[0].carbs, events[0].insulin, events[0].time) == (expected, 0.125, START)
+    assert issues == ([("treatment_quantity_invalid", "carbs", "dose")] if expected is None else [])
+
+
 @pytest.mark.parametrize(
     ("row", "expected"),
     [
