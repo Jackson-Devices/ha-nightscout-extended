@@ -717,6 +717,8 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(stock, seeded, native_lib
     selector = json.dumps({"device": device})
     collection = "/api/v1/entries.json?" + urlencode({"find[device]": device, "count": 10})
     assert not stock.get(collection), "raw v3 test rows already present"
+    baseline = seeded["readings"][-1]["date"]
+    _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "report a clean raw-v3 baseline")
     newest = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
     control = newest - timedelta(minutes=5)
     rows = [
@@ -738,7 +740,21 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(stock, seeded, native_lib
                     f"assert.eq(typeof saved.sgv, {json.dumps(expected_type)});\n"
                     f"assert.eq(saved.sgv, {json.dumps(raw)});\n"
                     f"assert.eq(saved.units || null, {json.dumps(units)});")
-        if error is None:
+        if raw == 39:
+            # bgnow.analyzeBucket excludes exactly 39 from both last and errors.
+            # The raw reading is retained; the already-approved E-1d displays it numerically in HA.
+            native = _wait_for_bgnow(
+                stock, lambda bg: any(r.get("mills") == selected_ms for r in bg.get("sgvs", [])),
+                "report the exact 39 row in the native bucket",
+            )
+            assert native.get("last") is None and native.get("mills") is None
+            assert not native.get("errors")
+            assert any(r["mills"] == selected_ms and r["mgdl"] == 39 for r in native["sgvs"])
+            [display] = _native_display(stock, native_lib, [39])
+            assert display["text"] == "LOW"
+            approval = approved_exceptions()["E-1d"]
+            note_exception("E-1d", approval)
+        elif error is None:
             native = _wait_for_bgnow(stock, lambda bg: bg.get("mills") == selected_ms,
                                      "report the raw v3 case's expected reading")
             assert float(native["last"]) == expected
@@ -775,9 +791,13 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(stock, seeded, native_lib
         assert data.alarm_glucose == (expected if error is None else error)
         assert data.direction == "Flat"
     finally:
-        stock.mongo(f"assert(db.entries.deleteMany({selector}).acknowledged);")
+        # The stock API emits data-update/remove and data-received; direct Mongo deletion leaves its cache stale.
+        for row in stock.get(collection):
+            assert row["device"] == device
+            assert re.fullmatch("[0-9a-fA-F]{24}", row["_id"]), "stock did not return a MongoDB entry ID"
+            stock.delete(f"/api/v1/entries/{row['_id']}")
+        stock.mongo(f"assert.eq(db.entries.countDocuments({selector}), 0);")
         assert not stock.get(collection)
-        baseline = seeded["readings"][-1]["date"]
         _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore bgnow after the raw v3 case")
 
 
