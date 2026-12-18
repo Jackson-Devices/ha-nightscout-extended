@@ -3,6 +3,10 @@
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import urlencode
@@ -12,6 +16,7 @@ from homeassistant.exceptions import HomeAssistantError
 import pytest
 
 from .conftest import BASE_URL
+from .main_calendar_probe import MAIN_SHA, events_payload
 from .support import HERE, node, report
 from .version_stock import _mongo, iso
 
@@ -265,6 +270,56 @@ async def test_calendar_stock_window(native_lib, stock):
         assert not mismatches, report(mismatches)
     finally:
         _mongo(stock, clear)
+
+
+async def test_calendar_no_overlap_matches_pinned_main(stock):
+    """Original AC-5.9: the same stock seed with no prior overlapping treatment returns identical events."""
+    root = Path(os.environ.get("PARITY_MAIN_ROOT", str(HERE.parent / ".parity-main")))
+    assert root.is_dir(), "Prepare the exact reviewed main checkout (PARITY_MAIN_ROOT)"
+    start = datetime(2020, 1, 12, 13, tzinfo=timezone.utc)
+    end = start + timedelta(hours=1)
+    marker = "parity-main-no-overlap"
+    selector = json.dumps({"enteredBy": marker})
+    cleanup = f"assert(db.treatments.deleteMany({selector}).acknowledged);"
+    query = urlencode({
+        "find[created_at][$gte]": iso(start - timedelta(hours=12)),
+        "find[created_at][$lte]": iso(end), "count": 1000,
+    })
+    _mongo(stock, cleanup)
+    try:
+        assert not stock.get("/api/v1/treatments.json?" + query), "comparison range is not isolated"
+        seed = [
+            {"created_at": iso(start), "eventType": "Note", "notes": "start", "enteredBy": marker},
+            {"created_at": iso(start + timedelta(minutes=15)), "eventType": "Temp Basal", "duration": 30,
+             "enteredBy": marker},
+            {"created_at": iso(end - timedelta(seconds=1)), "eventType": "Carb Correction", "carbs": 12,
+             "enteredBy": marker},
+            {"created_at": iso(end), "eventType": "Note", "notes": "excluded endpoint", "enteredBy": marker},
+        ]
+        _mongo(stock, f"assert(db.treatments.insertMany({json.dumps(seed, indent=2)}).acknowledged);")
+        before = stock.get("/api/v1/treatments.json?" + query)
+        assert len(before) == 4 and all(item["enteredBy"] == marker for item in before)
+        expected_ids = {item["_id"] for item in before if item["created_at"] != iso(end)}
+        assert len(expected_ids) == 3, "nonempty independent half-open boundary witness"
+        baseline = subprocess.run(
+            [sys.executable, "-I", "-B", str(HERE / "main_calendar_probe.py"), str(root.resolve()),
+             start.isoformat(), end.isoformat()], capture_output=True, text=True, check=False, timeout=60,
+        )
+        assert baseline.returncode == 0, f"main calendar probe failed: {baseline.stderr[-1000:]}"
+        historical = json.loads(baseline.stdout)
+        assert historical["sha"] == MAIN_SHA
+        async with aiohttp.ClientSession() as session:
+            client = NightscoutClient(session, BASE_URL, None)
+            entity = SimpleNamespace(coordinator=SimpleNamespace(client=client))
+            current = events_payload(await NightscoutTreatmentsCalendar.async_get_events(entity, None, start, end))
+        assert {event["uid"] for event in historical["events"]} == expected_ids
+        assert {event["uid"] for event in current} == expected_ids
+        assert current == historical["events"], report([
+            {"what": "main calendar no-overlap", "main": historical["events"], "candidate": current},
+        ])
+        assert stock.get("/api/v1/treatments.json?" + query) == before, "stock seed changed during comparison"
+    finally:
+        _mongo(stock, cleanup)
 
 
 async def test_calendar_stock_busy_history_is_bounded(stock):

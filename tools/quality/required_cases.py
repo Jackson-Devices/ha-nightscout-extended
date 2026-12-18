@@ -29,6 +29,7 @@ SUITES = {
             ("test_treatment_calendar_range", "test_calendar_cached_poll_fallback_mutation_is_rejected"),
             ("test_treatment_calendar_range", "test_calendar_stock_window"),
             ("test_treatment_calendar_range", "test_calendar_stock_busy_history_is_bounded"),
+            ("test_treatment_calendar_range", "test_calendar_no_overlap_matches_pinned_main"),
             ("test_treatment_calendar_native", "test_shared_inputs_match_native_stock"),
         }
     ),

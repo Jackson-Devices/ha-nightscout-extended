@@ -26,6 +26,7 @@ jobs:
     env:
       # Upstream aperetti/ha-nightscout-extended main at the fork point (Adam Peretti, 2026-11-21).
       LEGACY_SHA: a8acabe41d6380f6647f9863c37bc9d776ffc9cc
+      PARITY_MAIN_ROOT: ${{ github.workspace }}/.parity-main
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -35,6 +36,12 @@ jobs:
         with:
           ref: a8acabe41d6380f6647f9863c37bc9d776ffc9cc
           path: .parity-legacy
+          persist-credentials: false
+      - name: Check out the reviewed main calendar reference
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: f0e1f7bda4abdb8e333de0375c97d5e7ce49af5f
+          path: .parity-main
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:

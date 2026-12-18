@@ -36,6 +36,7 @@ VALIDATE_GATES = {
     "lint", "dependency-review", "codeql-enabled", "codeql", "parity",
 }
 SITES = ["mgdl-default", "mgdl-custom", "mmol-custom"]
+MAIN_CALENDAR_SHA = "f0e1f7bda4abdb8e333de0375c97d5e7ce49af5f"
 LANGUAGES = ["python", "javascript-typescript", "actions"]
 BRANCH_PROOF = "release-proof"
 HA_INVENTORY = "python -B tools/quality/check_ha_rules.py --mode inventory"
@@ -386,6 +387,16 @@ def validate(root):
             or not has_exact_run(steps, 'exit "$(cat "$RUNNER_TEMP/current-exit")"')
         ):
             error("stock must run the mandatory current-product parity suite and propagate failures")
+        if job_id == "stock" and (
+            not isinstance(steps, list) or not any(
+                isinstance(step, dict) and is_pinned_step(
+                    {key: value for key, value in step.items() if key != "name"},
+                    "actions/checkout",
+                    {"ref": MAIN_CALENDAR_SHA, "path": ".parity-main", "persist-credentials": False},
+                ) for step in steps
+            ) or job.get("env", {}).get("PARITY_MAIN_ROOT") != expression("github.workspace") + "/.parity-main"
+        ):
+            error("stock must check out the exact reviewed main calendar reference without credentials")
         if job_id == "analyze" and (
             not isinstance(steps, list) or len(steps) != 3
             or not is_pinned_step(steps[1], "github/codeql-action/init", {

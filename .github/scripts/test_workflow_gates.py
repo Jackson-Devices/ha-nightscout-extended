@@ -151,6 +151,13 @@ class WorkflowGateTests(unittest.TestCase):
         )
         self.assert_rejected("stock must run the mandatory current-product parity suite and propagate failures")
 
+    def test_stock_cannot_replace_the_reviewed_main_calendar_reference(self):
+        self.change("parity.yml", lambda document: next(
+            step for step in document["jobs"]["stock"]["steps"]
+            if step.get("name") == "Check out the reviewed main calendar reference"
+        )["with"].update(ref="main"))
+        self.assert_rejected("stock must check out the exact reviewed main calendar reference")
+
     def test_codeql_cannot_skip_analysis_inside_a_successful_job(self):
         self.change("codeql-scan.yml", lambda document: document["jobs"]["analyze"]["steps"][2].update({"if": False}))
         self.assert_rejected("analyze must initialize and run every mandatory CodeQL scan")
@@ -223,6 +230,7 @@ class RequiredCaseTests(unittest.TestCase):
                 ("test_treatment_calendar_range", "test_calendar_cached_poll_fallback_mutation_is_rejected"),
                 ("test_treatment_calendar_range", "test_calendar_stock_window"),
                 ("test_treatment_calendar_range", "test_calendar_stock_busy_history_is_bounded"),
+                ("test_treatment_calendar_range", "test_calendar_no_overlap_matches_pinned_main"),
                 ("test_treatment_calendar_native", "test_shared_inputs_match_native_stock"),
             ],
         }
