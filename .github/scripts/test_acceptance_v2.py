@@ -149,6 +149,66 @@ class AcceptanceControls(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "new flat test module"):
                 gate.native_regression_scope(doc, {unsafe}, HEAD)
 
+    def test_direction_assertion_correction(self):
+        gate.direction_assertion('    assert data.direction == "TripleUp"',
+                                 '    assert data.direction == "tripleup"')
+        gate.direction_assertion('    assert (x, when, direction) == (156.375, when, "SingleUp")',
+                                 '    assert (x, when, direction) == (156.375, when, "singleup")')
+        before = '    assert data.direction == "TripleUp"'
+        for after in ('    assert other.direction == "tripleup"',
+                      '    assert data.direction != "tripleup"',
+                      '    assert data.direction == "flat"',
+                      '    assert True', '    assert data.direction == "tripleup"; pass'):
+            with self.assertRaises(ValueError):
+                gate.direction_assertion(before, after)
+        with self.assertRaises(ValueError):
+            gate.direction_assertion('assert (x, y) == (1, "Flat")', 'assert (x, y) == (2, "flat")')
+
+    def test_product_scope_with_frozen_assertion(self):
+        doc = specification()
+        path = "tests/test_direction.py"
+        product = "custom_components/example.py"
+        before, after = '    assert direction == "Flat"', '    assert direction == "flat"'
+        doc["paths"] = gate.spec_files(42) + [path, product, "README.md", "CHANGELOG.md", gate.MANIFEST]
+        doc["mutation"]["path"] = product
+        doc["assertion_corrections"] = [{"path": path, "before": before, "after": after,
+            "source": f"https://github.com/nightscout/cgm-remote-monitor/blob/{gate.STOCK}/lib/direction.js#L1"}]
+
+        def blob(sha, name):
+            if name == gate.MANIFEST:
+                return b'{"version":"1"}' if sha == BASE else b'{"version":"2"}'
+            return (before if sha == BASE else after).encode()
+
+        diff = f"@@ -1 +1 @@\n-{before}\n+{after}\n"
+        with patch.object(gate, "blob", side_effect=blob), patch.object(gate, "git", return_value=diff.encode()):
+            self.assertTrue(gate.scope(doc, set(doc["paths"]), HEAD))
+            with patch.object(gate, "git", return_value=(diff + "-    assert other\n").encode()):
+                with self.assertRaisesRegex(ValueError, "removed test or assertion"):
+                    gate.scope(doc, set(doc["paths"]), HEAD)
+            moved = f"@@ -1 +0 @@\n-{before}\n@@ -9 +9 @@\n+{after}"
+            with patch.object(gate, "git", return_value=moved.encode()):
+                with self.assertRaisesRegex(ValueError, "not adjacent"):
+                    gate.scope(doc, set(doc["paths"]), HEAD)
+            del doc["assertion_corrections"]
+            with self.assertRaisesRegex(ValueError, "removed test or assertion"):
+                gate.scope(doc, set(doc["paths"]), HEAD)
+
+    def test_assertion_register(self):
+        path = "tests/test_direction.py"
+        before, after = '    assert direction == "Flat"', '    assert direction == "flat"'
+        row = {"path": path, "before": before, "after": after,
+               "source": f"https://github.com/nightscout/cgm-remote-monitor/blob/{gate.STOCK}/lib/direction.js#L1"}
+        doc = specification()
+        doc["assertion_corrections"] = [row]
+        with patch.object(gate, "blob", side_effect=lambda sha, _: (before if sha == BASE else after).encode()):
+            self.assertEqual(gate.assertion_register(doc, {path}, HEAD), {path: {before: after}})
+            for invalid in ({**row, "source": row["source"].replace(gate.STOCK, "master")},
+                            {**row, "path": "tests_parity/test_direction.py"},
+                            {**row, "after": "assert True"}):
+                doc["assertion_corrections"] = [invalid]
+                with self.assertRaises(ValueError):
+                    gate.assertion_register(doc, {invalid["path"]}, HEAD)
+
     def test_native_regression_does_not_relax_policy(self):
         path = "tests_parity/test_regression.py"
         doc = specification()

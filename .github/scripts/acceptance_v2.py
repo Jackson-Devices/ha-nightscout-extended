@@ -1,5 +1,6 @@
 """Pinned, read-only acceptance verifier. Never execute candidate code in the review job."""
 
+import ast
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -78,8 +79,9 @@ def contract(pr, check_base=True):
     require(len(raw) <= 2_000_000 and len(oracle) <= 500_000, "oversized specification")
     doc = parse(raw)
     fields = "pr target base stock image paths rollback assertions criteria universal mutation"
-    if "native_regressions" in doc:
-        fields += " native_regressions"
+    for optional in ("native_regressions", "assertion_corrections"):
+        if optional in doc:
+            fields += " " + optional
     keys(doc, fields)
     require(type(doc["pr"]) is int and doc["pr"] == pr["number"]
             and doc["target"] == pr["base"]["ref"]
@@ -118,6 +120,64 @@ def native_regression_scope(doc, changed, head):
     return native
 
 
+def direction_assertion(before, after):
+    """Allow a case-only correction to an expected direction, not the actual."""
+    def parsed(line):
+        require(type(line) is str and "\n" not in line and "\r" not in line,
+                "assertion correction must be one line")
+        try:
+            module = ast.parse(line.lstrip())
+        except SyntaxError as exc:
+            raise ValueError("invalid assertion correction") from exc
+        require(len(module.body) == 1 and isinstance(module.body[0], ast.Assert),
+                "expected single assert")
+        result = module.body[0]
+        require(result.msg is None and isinstance(result.test, ast.Compare)
+                and len(result.test.ops) == 1 and isinstance(result.test.ops[0], ast.Eq),
+                "expected equality assertion")
+        return result.test
+
+    original, revised = parsed(before), parsed(after)
+    require(ast.dump(original.left) == ast.dump(revised.left), "assertion actual changed")
+    directions = {"tripleup", "doubleup", "singleup", "fortyfiveup", "flat",
+                  "fortyfivedown", "singledown", "doubledown", "tripledown",
+                  "not computable", "rate out of range", "none"}
+    def normalise(node):
+        if isinstance(node, ast.Constant) and type(node.value) is str and node.value.lower() in directions:
+            node.value = node.value.lower()
+        elif isinstance(node, ast.Tuple):
+            for value in node.elts:
+                normalise(value)
+        return ast.dump(node)
+    old, new = original.comparators[0], revised.comparators[0]
+    require(ast.dump(old) != ast.dump(new) and normalise(old) == normalise(new),
+            "expected direction spelling correction only")
+
+
+def assertion_register(doc, changed, head):
+    corrections = doc.get("assertion_corrections", [])
+    require(type(corrections) is list, "invalid assertion correction register")
+    verified = {}
+    for row in corrections:
+        keys(row, "path before after source")
+        path, before, after = row["path"], row["before"], row["after"]
+        require(type(path) is str and path in changed
+                and re.fullmatch(r"tests/test_[a-z0-9_]+[.]py", path),
+                "assertion correction must target an existing standalone test module")
+        require(type(row["source"]) is str and re.fullmatch(
+            rf"https://github[.]com/nightscout/cgm-remote-monitor/blob/{STOCK}/[A-Za-z0-9_./-]+#L[0-9]+(?:-L[0-9]+)?",
+            row["source"]), "assertion correction requires pinned stock line")
+        direction_assertion(before, after)
+        require(before not in verified.setdefault(path, {}), "duplicate assertion correction")
+        base_lines = blob(doc["base"], path).decode().splitlines()
+        head_lines = blob(head, path).decode().splitlines()
+        require(base_lines.count(before) == 1 and head_lines.count(before) == 0
+                and head_lines.count(after) == 1 and base_lines.count(after) == 0,
+                "assertion correction not uniquely applied")
+        verified[path][before] = after
+    return verified
+
+
 def scope(doc, changed, head):
     allowed = doc["paths"]
     require(type(allowed) is list and len(allowed) == len(set(allowed)) and set(allowed) == changed,
@@ -142,12 +202,22 @@ def scope(doc, changed, head):
             require(f'const CARD_VERSION = "{revision}"' in blob(head, CARD).decode(), "card version mismatch")
     else:
         require("native_regressions" not in doc, "native regression register is product-only")
+        require("assertion_corrections" not in doc, "assertion correction register is product-only")
+    corrections = assertion_register(doc, changed, head)
     for path in changed:
         if path.startswith(("tests/", "tests_ha/", "tests_js/", "tests_parity/")):
             diff = git("diff", "--no-renames", "--unified=0", doc["base"], head, "--", path).decode()
-            for line in diff.splitlines():
+            expected = corrections.get(path, {})
+            lines = diff.splitlines()
+            # Require replacement in the same zero-context hunk, not deletion
+            # from one test and insertion into another.
+            for before, after in expected.items():
+                require(any(lines[i:i + 2] == ["-" + before, "+" + after]
+                            for i in range(len(lines) - 1)), "assertion correction not adjacent in diff")
+            for line in lines:
                 if line.startswith("-") and not line.startswith("--- "):
-                    require(not re.search(r"assert|expect\(|\btest[_ (]", line), "removed test or assertion")
+                    require(line[1:] in expected or not re.search(r"assert|expect\(|\btest[_ (]", line),
+                            "removed test or assertion")
                 if line.startswith("+"):
                     require(not re.search(r"\b(skip|skipif|xfail|todo|only)\b", line, re.I), "new test exclusion")
     mutation = doc["mutation"]
