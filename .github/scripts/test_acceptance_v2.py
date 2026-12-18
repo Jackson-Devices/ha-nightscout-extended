@@ -171,6 +171,8 @@ class AcceptanceControls(unittest.TestCase):
         before, after = '    assert direction == "Flat"', '    assert direction == "flat"'
         doc["paths"] = gate.spec_files(42) + [path, product, "README.md", "CHANGELOG.md", gate.MANIFEST]
         doc["mutation"]["path"] = product
+        doc["required_junit"] = {name: [] for name in ("api", "ha", "mgdl-default", "mgdl-custom", "mmol-custom")}
+        doc["required_junit"]["api"] = [{"classname": "test_direction", "name": "test_value"}]
         doc["assertion_corrections"] = [{"path": path, "before": before, "after": after,
             "source": f"https://github.com/nightscout/cgm-remote-monitor/blob/{gate.STOCK}/lib/direction.js#L1"}]
 
@@ -189,6 +191,10 @@ class AcceptanceControls(unittest.TestCase):
             with patch.object(gate, "git", return_value=moved.encode()):
                 with self.assertRaisesRegex(ValueError, "not adjacent"):
                     gate.scope(doc, set(doc["paths"]), HEAD)
+            required = doc.pop("required_junit")
+            with self.assertRaisesRegex(ValueError, "JUnit profiles"):
+                gate.scope(doc, set(doc["paths"]), HEAD)
+            doc["required_junit"] = required
             del doc["assertion_corrections"]
             with self.assertRaisesRegex(ValueError, "removed test or assertion"):
                 gate.scope(doc, set(doc["paths"]), HEAD)
@@ -208,6 +214,37 @@ class AcceptanceControls(unittest.TestCase):
                 doc["assertion_corrections"] = [invalid]
                 with self.assertRaises(ValueError):
                     gate.assertion_register(doc, {invalid["path"]}, HEAD)
+
+    def test_native_product_requires_each_profile(self):
+        path = "tests_parity/test_regression.py"
+        content = b"def test_value():\n    assert 1 == 1\n"
+        product = "custom_components/example.py"
+        doc = specification()
+        doc["paths"] = gate.spec_files(42) + [path, product, "README.md", "CHANGELOG.md", gate.MANIFEST]
+        doc["mutation"]["path"] = product
+        doc["native_regressions"] = {path: gate.sha256(content).hexdigest()}
+        doc["required_junit"] = {name: [] for name in ("api", "ha", "mgdl-default", "mgdl-custom", "mmol-custom")}
+        row = {"classname": "test_regression", "name": "test_value"}
+        for name in ("mgdl-default", "mgdl-custom", "mmol-custom"):
+            doc["required_junit"][name] = [row]
+
+        def git(*args):
+            if args[0] == "diff":
+                return b"+def test_value():\n+    assert 1 == 1"
+            if args[1] == "-r":
+                return b""
+            return f"100644 blob {'a' * 40}\t{path}\n".encode()
+
+        def blob(sha, name):
+            if name == gate.MANIFEST:
+                return b'{"version":"1"}' if sha == BASE else b'{"version":"2"}'
+            return content
+
+        with patch.object(gate, "git", side_effect=git), patch.object(gate, "blob", side_effect=blob):
+            self.assertTrue(gate.scope(doc, set(doc["paths"]), HEAD))
+            doc["required_junit"]["mmol-custom"] = []
+            with self.assertRaisesRegex(ValueError, "mmol-custom"):
+                gate.scope(doc, set(doc["paths"]), HEAD)
 
     def test_native_regression_does_not_relax_policy(self):
         path = "tests_parity/test_regression.py"

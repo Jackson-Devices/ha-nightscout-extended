@@ -5,6 +5,10 @@ Call from the same trusted job that runs pytest, on its newly created report.
 The independent review must freeze the contract before implementation.
 """
 from collections import Counter
+import json
+import os
+from pathlib import Path
+import sys
 import re
 import xml.etree.ElementTree as ET
 
@@ -58,3 +62,40 @@ def verify_report(data: bytes, required: frozenset[tuple[str, str]]) -> None:
     missing = {key for key in required if counts[key] != 1}
     if missing or failed:
         raise ValueError(f"Missing/non-unique: {sorted(missing)}; unsuccessful: {sorted(failed)}")
+
+
+def check_current_report(profile: str, report: Path, root: Path) -> None:
+    """Check the PR contract of the event whose fresh report is being checked."""
+    if profile not in PROFILES:
+        raise ValueError("Unknown JUnit profile")
+    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
+        return
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    pr = event["pull_request"]
+    number = pr["number"]
+    if type(number) is not int or number < 1:
+        raise ValueError("Invalid event PR identity")
+    path = root / f"acceptance/pr-{number}/contract.json"
+    if not path.exists():
+        # The independent pinned acceptance verifier rejects missing contracts
+        # on covered PRs. Unprotected diagnostic PRs need not declare one.
+        return
+    if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
+        raise ValueError("Invalid contract file")
+    doc = json.loads(path.read_bytes())
+    if doc["pr"] != number or doc["base"] != pr["base"]["sha"]:
+        raise ValueError("Stale or foreign JUnit contract")
+    if "required_junit" not in doc:
+        return
+    required = inventory(doc["required_junit"])[profile]
+    if not report.is_file() or report.is_symlink():
+        raise ValueError("Missing fresh JUnit report")
+    verify_report(report.read_bytes(), required)
+    print(f"{profile}: {len(required)} frozen additional JUnit cases passed")
+
+
+if __name__ == "__main__":
+    try:
+        check_current_report(sys.argv[1], Path(sys.argv[2]), Path.cwd())
+    except (ValueError, OSError, KeyError, IndexError) as exc:
+        sys.exit(f"Contract JUnit gate failed: {exc}")

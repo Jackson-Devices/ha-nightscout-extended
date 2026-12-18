@@ -55,11 +55,17 @@ HA_INSTALL = (
 )
 TYPING_AFTER_INSTALL = "!cancelled() && steps.ha_toolchain.outcome == 'success'"
 CURRENT_PARITY = (
-    "set +e\n"
+    'set +e\n'
+    'report="$(mktemp -d "$RUNNER_TEMP/native-junit.XXXXXX")/current.xml"\n'
     'PARITY_SUBJECT=current PARITY_REQUIRE_V3=1 PARITY_REPORT="$RUNNER_TEMP/parity-report/current.json" \\\n'
     '  "$RUNNER_TEMP/parity-venv/bin/python" -m pytest tests_parity --ignore=tests_parity/test_stock_contract.py \\\n'
-    "  -c tests_parity/pytest.ini -p no:cacheprovider --show-capture=no --tb=short -v\n"
-    'echo "$?" > "$RUNNER_TEMP/current-exit"'
+    '  -c tests_parity/pytest.ini -p no:cacheprovider --show-capture=no --tb=short -v --junitxml="$report"\n'
+    'status=$?\n'
+    'if [ "$status" -eq 0 ]; then\n'
+    '  python3 tools/quality/contract_junit.py "${{ matrix.site }}" "$report"\n'
+    '  status=$?\n'
+    'fi\n'
+    'echo "$status" > "$RUNNER_TEMP/current-exit"'
 )
 RELEASE_CHECK = (
     'commit=$(git rev-parse --verify HEAD)\n'
@@ -105,7 +111,7 @@ def check_lint_job(job, error, has_parity):
         error("preflight runner must be the unconditional hosted Ubuntu lint job")
     timeout = job.get("timeout-minutes")
     if type(timeout) is not int or not 1 <= timeout <= 5:
-        error("preflight timeout must be 1â€“5 minutes")
+        error("preflight timeout must be 1ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“5 minutes")
     steps = job.get("steps")
     step_keys = [
         "actions/checkout", "actions/setup-python", "Check workflow gates",
@@ -301,7 +307,11 @@ def require_command(jobs, job_id, command, error):
 
 def check_validate_commands(jobs, error):
     require_command(
-        jobs, "tests", "uv run --python 3.13 --with-requirements tests/requirements.txt pytest tests -q", error
+        jobs, "tests", (
+            'report="$(mktemp -d "$RUNNER_TEMP/api-junit.XXXXXX")/current.xml"\n'
+            'uv run --python 3.13 --with-requirements tests/requirements.txt pytest tests -q --junitxml="$report"\n'
+            'uv run --python 3.13 python tools/quality/contract_junit.py api "$report"'
+        ), error
     )
     require_command(jobs, "tests-card", "node --test tests_js/*.test.mjs", error)
     for job_id, action, inputs in (

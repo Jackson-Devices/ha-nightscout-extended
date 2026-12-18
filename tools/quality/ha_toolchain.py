@@ -84,6 +84,7 @@ def check_coverage(sources: list[str], enforce: bool) -> int:
     """Combine two fresh branch-coverage runs from the same package checkout."""
     print_environment("homeassistant", "pytest", "coverage")
     from coverage import Coverage, CoverageData
+    from contract_junit import check_current_report
 
     suites = {
         # The standalone package aliases these same production files by path.
@@ -96,12 +97,14 @@ def check_coverage(sources: list[str], enforce: bool) -> int:
         for suite, flags in suites.items():
             print(f"Collecting branch coverage from {suite}.", flush=True)
             data_file = str(Path(scratch) / f".coverage.{suite}")
+            junit = Path(scratch) / f"{suite}.xml"
             status = run_module(
                 "coverage", "run", f"--rcfile={COVERAGE_CONFIG}", f"--data-file={data_file}",
-                "-m", "pytest", suite, "-q", "-p", "no:cacheprovider", *flags,
+                "-m", "pytest", suite, "-q", "-p", "no:cacheprovider", *flags, f"--junitxml={junit}",
             )
             if status:
                 return status
+            check_current_report("api" if suite == "tests" else "ha", junit, ROOT)
             data = CoverageData(basename=data_file)
             data.read()
             if not data.has_arcs() or not any(data.arcs(path) for path in data.measured_files()):

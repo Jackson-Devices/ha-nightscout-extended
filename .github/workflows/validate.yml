@@ -58,7 +58,10 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           prune-cache: true
-      - run: uv run --python 3.13 --with-requirements tests/requirements.txt pytest tests -q
+      - run: |
+          report="$(mktemp -d "$RUNNER_TEMP/api-junit.XXXXXX")/current.xml"
+          uv run --python 3.13 --with-requirements tests/requirements.txt pytest tests -q --junitxml="$report"
+          uv run --python 3.13 python tools/quality/contract_junit.py api "$report"
 
   tests-card:
     needs: preflight

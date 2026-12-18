@@ -11,8 +11,9 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tools/qualification"), str(ROOT / ".github/scripts")]
+sys.path[:0] = [str(ROOT / "tools/qualification"), str(ROOT / ".github/scripts"), str(ROOT / "tools/quality")]
 from eligibility import decision, digest, encode, expand, keys, meaningful, parse, require, verdict  # noqa: E402
+from contract_junit import inventory  # noqa: E402
 from merge_policy import REPO, REPO_ID, blocking_reviews, read_api, verify_jobs, verify_subject  # noqa: E402
 
 STOCK = "9cd304f78a5c12401c9711cbd56d2a12eaca0632"
@@ -79,7 +80,7 @@ def contract(pr, check_base=True):
     require(len(raw) <= 2_000_000 and len(oracle) <= 500_000, "oversized specification")
     doc = parse(raw)
     fields = "pr target base stock image paths rollback assertions criteria universal mutation"
-    for optional in ("native_regressions", "assertion_corrections"):
+    for optional in ("native_regressions", "assertion_corrections", "required_junit"):
         if optional in doc:
             fields += " " + optional
     keys(doc, fields)
@@ -89,6 +90,8 @@ def contract(pr, check_base=True):
             "wrong PR, target or base")
     require(doc["stock"] == STOCK and doc["image"] == IMAGE, "wrong parity pins")
     require(meaningful(doc["rollback"]) and meaningful(doc["assertions"]), "rollback and assertion register required")
+    if "required_junit" in doc:
+        inventory(doc["required_junit"])
     expected = expand(doc["criteria"])
     enforce_history(doc)
     spec_hash = digest([REPO_ID, sha256(raw).hexdigest(), sha256(oracle).hexdigest()])
@@ -204,6 +207,17 @@ def scope(doc, changed, head):
         require("native_regressions" not in doc, "native regression register is product-only")
         require("assertion_corrections" not in doc, "assertion correction register is product-only")
     corrections = assertion_register(doc, changed, head)
+    if product and (native or corrections):
+        cases = inventory(doc.get("required_junit", {}))
+        for path in native:
+            module = Path(path).stem
+            for profile in ("mgdl-default", "mgdl-custom", "mmol-custom"):
+                require(any(cls.split(".")[-1] == module for cls, _ in cases[profile]),
+                        "missing new native module JUnit inventory for " + profile)
+        for path in corrections:
+            module = Path(path).stem
+            require(any(cls.split(".")[-1] == module for cls, _ in cases["api"]),
+                    "missing assertion correction API JUnit inventory")
     for path in changed:
         if path.startswith(("tests/", "tests_ha/", "tests_js/", "tests_parity/")):
             diff = git("diff", "--no-renames", "--unified=0", doc["base"], head, "--", path).decode()
