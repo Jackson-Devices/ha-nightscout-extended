@@ -1,0 +1,1825 @@
+{
+  "pr": 20,
+  "base": "890d605b80ab93eb4bd0ffe2f73f6fcb0f12d840",
+  "target": "qa/handback-evidence",
+  "stock": "9cd304f78a5c12401c9711cbd56d2a12eaca0632",
+  "image": "sha256:868f024f0aaf746aa9c6f639b4add7a78b07bcf4382f9955c5af61d413cad989",
+  "paths": [
+    ".github/rulesets/acceptance-v2.json",
+    ".github/rulesets/merge-policy-v1.json",
+    ".github/scripts/acceptance_minima.json",
+    ".github/scripts/acceptance_v2.py",
+    ".github/scripts/check_pr_policy.py",
+    ".github/scripts/check_workflow_gates.py",
+    ".github/scripts/merge_policy.py",
+    ".github/scripts/test_acceptance_v2.py",
+    ".github/scripts/test_merge_policy.py",
+    ".github/scripts/test_policy_checks.py",
+    ".github/scripts/test_workflow_gates.py",
+    ".github/workflows/acceptance-landing.yml",
+    ".github/workflows/pr-policy.yml",
+    ".github/workflows/validate.yml",
+    ".github/workflows/workflow-lint.yml",
+    "AGENTS.md",
+    "acceptance/pr-20/contract.json",
+    "acceptance/pr-20/oracle.py",
+    "docs/qualification/ACCEPTANCE.md",
+    "docs/qualification/MERGE-POLICY.md",
+    "tools/qualification/eligibility.py",
+    "tools/qualification/test_eligibility.py"
+  ],
+  "rollback": "Keep drafts blocked and forward-fix the verifier under independent review if any case fails.",
+  "assertions": "AC-1 through AC-5 preserve v1 controls. AC-4 expands the guarded steps. AC-6 through AC-11 add scope, live evidence, review, landing, mutation and matrix controls. AC-7 replaces dummy success fixtures with concrete criteria and checks every empty section.",
+  "criteria": [
+    {
+      "id": "AC-1",
+      "claim": "All Validate dependencies and explicitly expanded cases must pass in the same complete attempt.",
+      "oracle": "The existing Validate job graph defines the required direct jobs and matrix leaves.",
+      "axes": {
+        "node": [
+          "test_merge_policy.AttemptTests.test_bad_attempt_or_job_is_rejected",
+          "test_merge_policy.AttemptTests.test_direct_result_and_gate_membership",
+          "test_merge_policy.AttemptTests.test_every_leaf_must_be_present_once",
+          "test_merge_policy.AttemptTests.test_full_attempt_with_pending_aggregate_and_branch_proof",
+          "test_merge_policy.AttemptTests.test_only_the_inapplicable_dependency_step_may_skip",
+          "test_merge_policy.AttemptTests.test_success_with_skipped_step_fails"
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_bad_attempt_or_job_is_rejected",
+          "inputs": {
+            "node": "test_merge_policy.AttemptTests.test_bad_attempt_or_job_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_direct_result_and_gate_membership",
+          "inputs": {
+            "node": "test_merge_policy.AttemptTests.test_direct_result_and_gate_membership"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_every_leaf_must_be_present_once",
+          "inputs": {
+            "node": "test_merge_policy.AttemptTests.test_every_leaf_must_be_present_once"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_full_attempt_with_pending_aggregate_and_branch_proof",
+          "inputs": {
+            "node": "test_merge_policy.AttemptTests.test_full_attempt_with_pending_aggregate_and_branch_proof"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_only_the_inapplicable_dependency_step_may_skip",
+          "inputs": {
+            "node": "test_merge_policy.AttemptTests.test_only_the_inapplicable_dependency_step_may_skip"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_success_with_skipped_step_fails",
+          "inputs": {
+            "node": "test_merge_policy.AttemptTests.test_success_with_skipped_step_fails"
+          },
+          "expected": true
+        }
+      ]
+    },
+    {
+      "id": "AC-2",
+      "claim": "Reject stale head, moved base, undeclared target and incorrect ordered merge parents.",
+      "oracle": "The event subject must match the live pull request and tested Git commit.",
+      "axes": {
+        "node": [
+          "test_merge_policy.SubjectTests.test_current_main_and_named_stack_only",
+          "test_merge_policy.SubjectTests.test_stale_head_or_base_and_wrong_parents"
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_current_main_and_named_stack_only",
+          "inputs": {
+            "node": "test_merge_policy.SubjectTests.test_current_main_and_named_stack_only"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_stale_head_or_base_and_wrong_parents",
+          "inputs": {
+            "node": "test_merge_policy.SubjectTests.test_stale_head_or_base_and_wrong_parents"
+          },
+          "expected": true
+        }
+      ]
+    },
+    {
+      "id": "AC-3",
+      "claim": "Preserve formal change requests and explicit blocking comments until correctly resolved.",
+      "oracle": "The shared-account convention in CONTRIBUTING applies before independent approval.",
+      "axes": {
+        "node": [
+          "test_merge_policy.ReviewTests.test_formal_request_cannot_be_cleared_by_comment",
+          "test_merge_policy.ReviewTests.test_markdown_marker_survives_push_and_unrelated_review",
+          "test_merge_policy.ReviewTests.test_resolution_needs_same_reviewer_exact_head_and_explicit_id"
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_formal_request_cannot_be_cleared_by_comment",
+          "inputs": {
+            "node": "test_merge_policy.ReviewTests.test_formal_request_cannot_be_cleared_by_comment"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_markdown_marker_survives_push_and_unrelated_review",
+          "inputs": {
+            "node": "test_merge_policy.ReviewTests.test_markdown_marker_survives_push_and_unrelated_review"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_resolution_needs_same_reviewer_exact_head_and_explicit_id",
+          "inputs": {
+            "node": "test_merge_policy.ReviewTests.test_resolution_needs_same_reviewer_exact_head_and_explicit_id"
+          },
+          "expected": true
+        }
+      ]
+    },
+    {
+      "id": "AC-4",
+      "claim": "Reject removed gates, narrowed commands, incorrect triggers and stale release proof.",
+      "oracle": "Validate and release topology plus the pinned acceptance entry points are mandatory.",
+      "axes": {
+        "node": [
+          "test_workflow_gates.ReleaseEvidenceTests.test_attempt_with_missing_or_skipped_job_is_rejected",
+          "test_workflow_gates.ReleaseEvidenceTests.test_exact_push_and_dispatch_from_main_are_accepted",
+          "test_workflow_gates.ReleaseEvidenceTests.test_foreign_job_for_same_run_or_stale_commit_is_rejected",
+          "test_workflow_gates.ReleaseEvidenceTests.test_no_eligible_run_fails_closed",
+          "test_workflow_gates.ReleaseEvidenceTests.test_old_green_cannot_override_newer_failed_or_pending_run",
+          "test_workflow_gates.ReleaseEvidenceTests.test_release_run_is_looked_up_by_its_own_attempt",
+          "test_workflow_gates.WorkflowGateTests.test_card_test_glob_cannot_be_narrowed",
+          "test_workflow_gates.WorkflowGateTests.test_codeql_cannot_assert_preflight_via_input",
+          "test_workflow_gates.WorkflowGateTests.test_codeql_cannot_skip_analysis_inside_a_successful_job",
+          "test_workflow_gates.WorkflowGateTests.test_codeql_enabled_check_cannot_be_removed",
+          "test_workflow_gates.WorkflowGateTests.test_current_workflows_are_accepted",
+          "test_workflow_gates.WorkflowGateTests.test_draft_skips_are_rejected",
+          "test_workflow_gates.WorkflowGateTests.test_duplicate_yaml_keys_are_rejected",
+          "test_workflow_gates.WorkflowGateTests.test_ha_rules_inventory_cannot_be_removed_from_preflight",
+          "test_workflow_gates.WorkflowGateTests.test_ha_strict_coverage_cannot_be_replaced_with_diagnostics",
+          "test_workflow_gates.WorkflowGateTests.test_ha_strict_typing_cannot_be_replaced_with_diagnostics",
+          "test_workflow_gates.WorkflowGateTests.test_job_cannot_override_failed_preflight",
+          "test_workflow_gates.WorkflowGateTests.test_landing_requires_actual_evidence",
+          "test_workflow_gates.WorkflowGateTests.test_merge_policy_cannot_be_replaced",
+          "test_workflow_gates.WorkflowGateTests.test_merge_policy_cannot_skip_after_a_failure",
+          "test_workflow_gates.WorkflowGateTests.test_merge_policy_must_check_qualification",
+          "test_workflow_gates.WorkflowGateTests.test_new_automatic_entrance_is_rejected",
+          "test_workflow_gates.WorkflowGateTests.test_new_ungated_job_is_rejected",
+          "test_workflow_gates.WorkflowGateTests.test_parity_cannot_remove_a_site",
+          "test_workflow_gates.WorkflowGateTests.test_path_filters_are_rejected",
+          "test_workflow_gates.WorkflowGateTests.test_preflight_cannot_skip",
+          "test_workflow_gates.WorkflowGateTests.test_preflight_failure_cannot_be_ignored",
+          "test_workflow_gates.WorkflowGateTests.test_proof_cannot_drop_dependency",
+          "test_workflow_gates.WorkflowGateTests.test_qualification_cannot_be_conditional",
+          "test_workflow_gates.WorkflowGateTests.test_qualification_cannot_be_narrowed",
+          "test_workflow_gates.WorkflowGateTests.test_qualification_is_required",
+          "test_workflow_gates.WorkflowGateTests.test_receipt_controls_cannot_be_removed",
+          "test_workflow_gates.WorkflowGateTests.test_release_cannot_skip_evidence",
+          "test_workflow_gates.WorkflowGateTests.test_release_evidence_cannot_be_replaced_with_an_echo",
+          "test_workflow_gates.WorkflowGateTests.test_release_evidence_must_verify_that_checkout_matches_event_commit",
+          "test_workflow_gates.WorkflowGateTests.test_release_readiness_must_consume_the_checkout_commit",
+          "test_workflow_gates.WorkflowGateTests.test_release_rules_must_stay_strict",
+          "test_workflow_gates.WorkflowGateTests.test_reusable_job_cannot_drop_the_caller_requirement",
+          "test_workflow_gates.WorkflowGateTests.test_reusable_job_cannot_gain_a_schedule",
+          "test_workflow_gates.WorkflowGateTests.test_review_and_pr_preflight_guards_cannot_skip",
+          "test_workflow_gates.WorkflowGateTests.test_review_events_cannot_be_removed",
+          "test_workflow_gates.WorkflowGateTests.test_runner_controls_cannot_be_removed",
+          "test_workflow_gates.WorkflowGateTests.test_stock_cannot_turn_current_product_failure_into_a_report_only_result",
+          "test_workflow_gates.WorkflowGateTests.test_v2_cannot_be_removed_or_replaced"
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_attempt_with_missing_or_skipped_job_is_rejected",
+          "inputs": {
+            "node": "test_workflow_gates.ReleaseEvidenceTests.test_attempt_with_missing_or_skipped_job_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_exact_push_and_dispatch_from_main_are_accepted",
+          "inputs": {
+            "node": "test_workflow_gates.ReleaseEvidenceTests.test_exact_push_and_dispatch_from_main_are_accepted"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_foreign_job_for_same_run_or_stale_commit_is_rejected",
+          "inputs": {
+            "node": "test_workflow_gates.ReleaseEvidenceTests.test_foreign_job_for_same_run_or_stale_commit_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_no_eligible_run_fails_closed",
+          "inputs": {
+            "node": "test_workflow_gates.ReleaseEvidenceTests.test_no_eligible_run_fails_closed"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_old_green_cannot_override_newer_failed_or_pending_run",
+          "inputs": {
+            "node": "test_workflow_gates.ReleaseEvidenceTests.test_old_green_cannot_override_newer_failed_or_pending_run"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_release_run_is_looked_up_by_its_own_attempt",
+          "inputs": {
+            "node": "test_workflow_gates.ReleaseEvidenceTests.test_release_run_is_looked_up_by_its_own_attempt"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_card_test_glob_cannot_be_narrowed",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_card_test_glob_cannot_be_narrowed"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_codeql_cannot_assert_preflight_via_input",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_codeql_cannot_assert_preflight_via_input"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_codeql_cannot_skip_analysis_inside_a_successful_job",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_codeql_cannot_skip_analysis_inside_a_successful_job"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_codeql_enabled_check_cannot_be_removed",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_codeql_enabled_check_cannot_be_removed"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_current_workflows_are_accepted",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_current_workflows_are_accepted"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_draft_skips_are_rejected",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_draft_skips_are_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_duplicate_yaml_keys_are_rejected",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_duplicate_yaml_keys_are_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_ha_rules_inventory_cannot_be_removed_from_preflight",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_ha_rules_inventory_cannot_be_removed_from_preflight"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_ha_strict_coverage_cannot_be_replaced_with_diagnostics",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_ha_strict_coverage_cannot_be_replaced_with_diagnostics"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_ha_strict_typing_cannot_be_replaced_with_diagnostics",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_ha_strict_typing_cannot_be_replaced_with_diagnostics"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_job_cannot_override_failed_preflight",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_job_cannot_override_failed_preflight"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_landing_requires_actual_evidence",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_landing_requires_actual_evidence"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_merge_policy_cannot_be_replaced",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_merge_policy_cannot_be_replaced"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_merge_policy_cannot_skip_after_a_failure",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_merge_policy_cannot_skip_after_a_failure"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_merge_policy_must_check_qualification",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_merge_policy_must_check_qualification"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_new_automatic_entrance_is_rejected",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_new_automatic_entrance_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_new_ungated_job_is_rejected",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_new_ungated_job_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_parity_cannot_remove_a_site",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_parity_cannot_remove_a_site"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_path_filters_are_rejected",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_path_filters_are_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_preflight_cannot_skip",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_preflight_cannot_skip"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_preflight_failure_cannot_be_ignored",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_preflight_failure_cannot_be_ignored"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_proof_cannot_drop_dependency",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_proof_cannot_drop_dependency"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_qualification_cannot_be_conditional",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_qualification_cannot_be_conditional"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_qualification_cannot_be_narrowed",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_qualification_cannot_be_narrowed"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_qualification_is_required",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_qualification_is_required"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_receipt_controls_cannot_be_removed",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_receipt_controls_cannot_be_removed"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_release_cannot_skip_evidence",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_release_cannot_skip_evidence"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_release_evidence_cannot_be_replaced_with_an_echo",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_release_evidence_cannot_be_replaced_with_an_echo"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_release_evidence_must_verify_that_checkout_matches_event_commit",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_release_evidence_must_verify_that_checkout_matches_event_commit"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_release_readiness_must_consume_the_checkout_commit",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_release_readiness_must_consume_the_checkout_commit"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_release_rules_must_stay_strict",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_release_rules_must_stay_strict"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_reusable_job_cannot_drop_the_caller_requirement",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_reusable_job_cannot_drop_the_caller_requirement"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_reusable_job_cannot_gain_a_schedule",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_reusable_job_cannot_gain_a_schedule"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_review_and_pr_preflight_guards_cannot_skip",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_review_and_pr_preflight_guards_cannot_skip"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_review_events_cannot_be_removed",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_review_events_cannot_be_removed"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_runner_controls_cannot_be_removed",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_runner_controls_cannot_be_removed"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_stock_cannot_turn_current_product_failure_into_a_report_only_result",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_stock_cannot_turn_current_product_failure_into_a_report_only_result"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_v2_cannot_be_removed_or_replaced",
+          "inputs": {
+            "node": "test_workflow_gates.WorkflowGateTests.test_v2_cannot_be_removed_or_replaced"
+          },
+          "expected": true
+        }
+      ]
+    },
+    {
+      "id": "AC-5",
+      "claim": "Require the full v1 protection payload with GitHub Actions identity and CodeQL thresholds.",
+      "oracle": "The initial repository policy preserves all legacy controls and adds both v1 gates.",
+      "axes": {
+        "node": [
+          "test_merge_policy.RulesetTests.test_install_payload_requires_every_context_on_the_actions_app"
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_install_payload_requires_every_context_on_the_actions_app",
+          "inputs": {
+            "node": "test_merge_policy.RulesetTests.test_install_payload_requires_every_context_on_the_actions_app"
+          },
+          "expected": true
+        }
+      ]
+    },
+    {
+      "id": "AC-6",
+      "claim": "Reject invalid live rules, missing or stale evidence, unauthorised approvals, scope drift and unproven landing.",
+      "oracle": "The independent acceptance and actual destination requirements are recorded in issue 21.",
+      "axes": {
+        "node": [
+          "test_acceptance_v2.AcceptanceControls.test_attempt_identity_and_scan",
+          "test_acceptance_v2.AcceptanceControls.test_bound_description",
+          "test_acceptance_v2.AcceptanceControls.test_independent_reviews",
+          "test_acceptance_v2.AcceptanceControls.test_landing_rejects_drift_and_wrong_target",
+          "test_acceptance_v2.AcceptanceControls.test_live_rules",
+          "test_acceptance_v2.AcceptanceControls.test_scope"
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_attempt_identity_and_scan",
+          "inputs": {
+            "node": "test_acceptance_v2.AcceptanceControls.test_attempt_identity_and_scan"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_bound_description",
+          "inputs": {
+            "node": "test_acceptance_v2.AcceptanceControls.test_bound_description"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_independent_reviews",
+          "inputs": {
+            "node": "test_acceptance_v2.AcceptanceControls.test_independent_reviews"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_landing_rejects_drift_and_wrong_target",
+          "inputs": {
+            "node": "test_acceptance_v2.AcceptanceControls.test_landing_rejects_drift_and_wrong_target"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_live_rules",
+          "inputs": {
+            "node": "test_acceptance_v2.AcceptanceControls.test_live_rules"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_scope",
+          "inputs": {
+            "node": "test_acceptance_v2.AcceptanceControls.test_scope"
+          },
+          "expected": true
+        }
+      ]
+    },
+    {
+      "id": "AC-7",
+      "claim": "Reject template filler, unregistered exceptions and missing change records.",
+      "oracle": "Universal rules U-7, U-8 and U-14 require scoped contributions and explicit exceptions.",
+      "axes": {
+        "node": [
+          "test_policy_checks.ExceptionRegisterTests.test_bad_id_and_unknown_section_are_rejected",
+          "test_policy_checks.ExceptionRegisterTests.test_bare_string_entry_is_rejected",
+          "test_policy_checks.ExceptionRegisterTests.test_duplicate_across_sections_is_rejected",
+          "test_policy_checks.ExceptionRegisterTests.test_missing_decision_text_is_rejected",
+          "test_policy_checks.ExceptionRegisterTests.test_other_repository_comment_is_rejected",
+          "test_policy_checks.ExceptionRegisterTests.test_out_of_repository_approval_is_rejected",
+          "test_policy_checks.ExceptionRegisterTests.test_repository_register_passes",
+          "test_policy_checks.ExceptionRegisterTests.test_valid_entry_passes",
+          "test_policy_checks.PullRequestPolicyTests.test_comment_only_section_is_rejected",
+          "test_policy_checks.PullRequestPolicyTests.test_empty_section_is_rejected",
+          "test_policy_checks.PullRequestPolicyTests.test_false_acceptances_are_rejected",
+          "test_policy_checks.PullRequestPolicyTests.test_filled_template_passes",
+          "test_policy_checks.PullRequestPolicyTests.test_heading_text_must_match_the_whole_heading",
+          "test_policy_checks.PullRequestPolicyTests.test_headings_only_is_rejected",
+          "test_policy_checks.PullRequestPolicyTests.test_missing_section_is_rejected",
+          "test_policy_checks.PullRequestPolicyTests.test_not_applicable_counts_as_content",
+          "test_policy_checks.PullRequestPolicyTests.test_placeholder_is_rejected",
+          "test_policy_checks.PullRequestPolicyTests.test_product_change_needs_a_changelog_entry",
+          "test_policy_checks.PullRequestPolicyTests.test_the_template_itself_is_not_accepted_unfilled"
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_bad_id_and_unknown_section_are_rejected",
+          "inputs": {
+            "node": "test_policy_checks.ExceptionRegisterTests.test_bad_id_and_unknown_section_are_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_bare_string_entry_is_rejected",
+          "inputs": {
+            "node": "test_policy_checks.ExceptionRegisterTests.test_bare_string_entry_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_duplicate_across_sections_is_rejected",
+          "inputs": {
+            "node": "test_policy_checks.ExceptionRegisterTests.test_duplicate_across_sections_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_missing_decision_text_is_rejected",
+          "inputs": {
+            "node": "test_policy_checks.ExceptionRegisterTests.test_missing_decision_text_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_other_repository_comment_is_rejected",
+          "inputs": {
+            "node": "test_policy_checks.ExceptionRegisterTests.test_other_repository_comment_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_out_of_repository_approval_is_rejected",
+          "inputs": {
+            "node": "test_policy_checks.ExceptionRegisterTests.test_out_of_repository_approval_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_repository_register_passes",
+          "inputs": {
+            "node": "test_policy_checks.ExceptionRegisterTests.test_repository_register_passes"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_valid_entry_passes",
+          "inputs": {
+            "node": "test_policy_checks.ExceptionRegisterTests.test_valid_entry_passes"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_comment_only_section_is_rejected",
+          "inputs": {
+            "node": "test_policy_checks.PullRequestPolicyTests.test_comment_only_section_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_empty_section_is_rejected",
+          "inputs": {
+            "node": "test_policy_checks.PullRequestPolicyTests.test_empty_section_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_false_acceptances_are_rejected",
+          "inputs": {
+            "node": "test_policy_checks.PullRequestPolicyTests.test_false_acceptances_are_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_filled_template_passes",
+          "inputs": {
+            "node": "test_policy_checks.PullRequestPolicyTests.test_filled_template_passes"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_heading_text_must_match_the_whole_heading",
+          "inputs": {
+            "node": "test_policy_checks.PullRequestPolicyTests.test_heading_text_must_match_the_whole_heading"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_headings_only_is_rejected",
+          "inputs": {
+            "node": "test_policy_checks.PullRequestPolicyTests.test_headings_only_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_missing_section_is_rejected",
+          "inputs": {
+            "node": "test_policy_checks.PullRequestPolicyTests.test_missing_section_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_not_applicable_counts_as_content",
+          "inputs": {
+            "node": "test_policy_checks.PullRequestPolicyTests.test_not_applicable_counts_as_content"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_placeholder_is_rejected",
+          "inputs": {
+            "node": "test_policy_checks.PullRequestPolicyTests.test_placeholder_is_rejected"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_product_change_needs_a_changelog_entry",
+          "inputs": {
+            "node": "test_policy_checks.PullRequestPolicyTests.test_product_change_needs_a_changelog_entry"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_the_template_itself_is_not_accepted_unfilled",
+          "inputs": {
+            "node": "test_policy_checks.PullRequestPolicyTests.test_the_template_itself_is_not_accepted_unfilled"
+          },
+          "expected": true
+        }
+      ]
+    },
+    {
+      "id": "AC-8",
+      "claim": "Reject gaps, hidden duplicates, Boolean coercion and claims of landing from eligibility alone.",
+      "oracle": "The frozen negative controls cover the four offline obligations in issue 21.",
+      "axes": {
+        "node": [
+          "tools.qualification.test_eligibility.EligibilityTests.test_boundaries",
+          "tools.qualification.test_eligibility.EligibilityTests.test_decision_table",
+          "tools.qualification.test_eligibility.EligibilityTests.test_required_cases",
+          "tools.qualification.test_eligibility.EligibilityTests.test_verdicts"
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_boundaries",
+          "inputs": {
+            "node": "tools.qualification.test_eligibility.EligibilityTests.test_boundaries"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_decision_table",
+          "inputs": {
+            "node": "tools.qualification.test_eligibility.EligibilityTests.test_decision_table"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_required_cases",
+          "inputs": {
+            "node": "tools.qualification.test_eligibility.EligibilityTests.test_required_cases"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_verdicts",
+          "inputs": {
+            "node": "tools.qualification.test_eligibility.EligibilityTests.test_verdicts"
+          },
+          "expected": true
+        }
+      ]
+    },
+    {
+      "id": "AC-9",
+      "claim": "Exactly one of 64 predicate combinations is eligible and every missing predicate holds promotion.",
+      "oracle": "Issue 21 requires the conjunction of six separately derived predicates.",
+      "axes": {
+        "r": [
+          false,
+          true
+        ],
+        "s": [
+          false,
+          true
+        ],
+        "c": [
+          false,
+          true
+        ],
+        "v": [
+          false,
+          true
+        ],
+        "i": [
+          false,
+          true
+        ],
+        "u": [
+          false,
+          true
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_flags_000000",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": false,
+            "v": false,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_000001",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": false,
+            "v": false,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_000010",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": false,
+            "v": false,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_000011",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": false,
+            "v": false,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_000100",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": false,
+            "v": true,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_000101",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": false,
+            "v": true,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_000110",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": false,
+            "v": true,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_000111",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": false,
+            "v": true,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_001000",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": true,
+            "v": false,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_001001",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": true,
+            "v": false,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_001010",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": true,
+            "v": false,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_001011",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": true,
+            "v": false,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_001100",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": true,
+            "v": true,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_001101",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": true,
+            "v": true,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_001110",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": true,
+            "v": true,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_001111",
+          "inputs": {
+            "r": false,
+            "s": false,
+            "c": true,
+            "v": true,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_010000",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": false,
+            "v": false,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_010001",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": false,
+            "v": false,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_010010",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": false,
+            "v": false,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_010011",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": false,
+            "v": false,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_010100",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": false,
+            "v": true,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_010101",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": false,
+            "v": true,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_010110",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": false,
+            "v": true,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_010111",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": false,
+            "v": true,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_011000",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": true,
+            "v": false,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_011001",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": true,
+            "v": false,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_011010",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": true,
+            "v": false,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_011011",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": true,
+            "v": false,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_011100",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": true,
+            "v": true,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_011101",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": true,
+            "v": true,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_011110",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": true,
+            "v": true,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_011111",
+          "inputs": {
+            "r": false,
+            "s": true,
+            "c": true,
+            "v": true,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_100000",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": false,
+            "v": false,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_100001",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": false,
+            "v": false,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_100010",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": false,
+            "v": false,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_100011",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": false,
+            "v": false,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_100100",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": false,
+            "v": true,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_100101",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": false,
+            "v": true,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_100110",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": false,
+            "v": true,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_100111",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": false,
+            "v": true,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_101000",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": true,
+            "v": false,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_101001",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": true,
+            "v": false,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_101010",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": true,
+            "v": false,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_101011",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": true,
+            "v": false,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_101100",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": true,
+            "v": true,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_101101",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": true,
+            "v": true,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_101110",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": true,
+            "v": true,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_101111",
+          "inputs": {
+            "r": true,
+            "s": false,
+            "c": true,
+            "v": true,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_110000",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": false,
+            "v": false,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_110001",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": false,
+            "v": false,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_110010",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": false,
+            "v": false,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_110011",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": false,
+            "v": false,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_110100",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": false,
+            "v": true,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_110101",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": false,
+            "v": true,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_110110",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": false,
+            "v": true,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_110111",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": false,
+            "v": true,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_111000",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": true,
+            "v": false,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_111001",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": true,
+            "v": false,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_111010",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": true,
+            "v": false,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_111011",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": true,
+            "v": false,
+            "i": true,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_111100",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": true,
+            "v": true,
+            "i": false,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_111101",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": true,
+            "v": true,
+            "i": false,
+            "u": true
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_111110",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": true,
+            "v": true,
+            "i": true,
+            "u": false
+          },
+          "expected": "HOLD"
+        },
+        {
+          "test": "test_flags_111111",
+          "inputs": {
+            "r": true,
+            "s": true,
+            "c": true,
+            "v": true,
+            "i": true,
+            "u": true
+          },
+          "expected": "ELIGIBLE"
+        }
+      ]
+    },
+    {
+      "id": "AC-10",
+      "claim": "Exercise both sides and equality for a synthetic strict threshold in two modes with both availability states.",
+      "oracle": "Issue 21 synthetic comparison has twelve independently enumerated inputs.",
+      "axes": {
+        "x": [
+          9,
+          10,
+          11
+        ],
+        "mode": [
+          "legacy",
+          "v3"
+        ],
+        "available": [
+          false,
+          true
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_boundary_legacy_missing_9",
+          "inputs": {
+            "x": 9,
+            "available": false,
+            "mode": "legacy"
+          },
+          "expected": "PASS"
+        },
+        {
+          "test": "test_boundary_v3_missing_9",
+          "inputs": {
+            "x": 9,
+            "available": false,
+            "mode": "v3"
+          },
+          "expected": "PASS"
+        },
+        {
+          "test": "test_boundary_legacy_available_9",
+          "inputs": {
+            "x": 9,
+            "available": true,
+            "mode": "legacy"
+          },
+          "expected": "PASS"
+        },
+        {
+          "test": "test_boundary_v3_available_9",
+          "inputs": {
+            "x": 9,
+            "available": true,
+            "mode": "v3"
+          },
+          "expected": "PASS"
+        },
+        {
+          "test": "test_boundary_legacy_missing_10",
+          "inputs": {
+            "x": 10,
+            "available": false,
+            "mode": "legacy"
+          },
+          "expected": "PASS"
+        },
+        {
+          "test": "test_boundary_v3_missing_10",
+          "inputs": {
+            "x": 10,
+            "available": false,
+            "mode": "v3"
+          },
+          "expected": "PASS"
+        },
+        {
+          "test": "test_boundary_legacy_available_10",
+          "inputs": {
+            "x": 10,
+            "available": true,
+            "mode": "legacy"
+          },
+          "expected": "PASS"
+        },
+        {
+          "test": "test_boundary_v3_available_10",
+          "inputs": {
+            "x": 10,
+            "available": true,
+            "mode": "v3"
+          },
+          "expected": "PASS"
+        },
+        {
+          "test": "test_boundary_legacy_missing_11",
+          "inputs": {
+            "x": 11,
+            "available": false,
+            "mode": "legacy"
+          },
+          "expected": "PASS"
+        },
+        {
+          "test": "test_boundary_v3_missing_11",
+          "inputs": {
+            "x": 11,
+            "available": false,
+            "mode": "v3"
+          },
+          "expected": "PASS"
+        },
+        {
+          "test": "test_boundary_legacy_available_11",
+          "inputs": {
+            "x": 11,
+            "available": true,
+            "mode": "legacy"
+          },
+          "expected": "PASS"
+        },
+        {
+          "test": "test_boundary_v3_available_11",
+          "inputs": {
+            "x": 11,
+            "available": true,
+            "mode": "v3"
+          },
+          "expected": "PASS"
+        }
+      ]
+    },
+    {
+      "id": "AC-11",
+      "claim": "Require all 74 historical obligations and 1081 combinations across fourteen existing PRs and check contract-specific owner decisions.",
+      "oracle": "The five blocking reviews and nine later descriptions establish the minimum matrix in acceptance_minima.json.",
+      "axes": {
+        "node": [
+          "test_acceptance_v2.AcceptanceControls.test_history_is_mandatory",
+          "test_acceptance_v2.AcceptanceControls.test_owner_decisions_are_contract_specific"
+        ]
+      },
+      "cases": [
+        {
+          "test": "test_history_is_mandatory",
+          "inputs": {
+            "node": "test_acceptance_v2.AcceptanceControls.test_history_is_mandatory"
+          },
+          "expected": true
+        },
+        {
+          "test": "test_owner_decisions_are_contract_specific",
+          "inputs": {
+            "node": "test_acceptance_v2.AcceptanceControls.test_owner_decisions_are_contract_specific"
+          },
+          "expected": true
+        }
+      ]
+    }
+  ],
+  "universal": {
+    "U-1": {
+      "ac": "AC-1",
+      "reason": "Invalid inputs and absent evidence return a failing decision."
+    },
+    "U-2": {
+      "ac": "AC-8",
+      "reason": "Unknown types and unknown case identifiers are rejected."
+    },
+    "U-3": {
+      "ac": "AC-7",
+      "reason": "The existing stock pin and image digest are unchanged."
+    },
+    "U-4": {
+      "ac": "AC-4",
+      "reason": "Hosted parity against all three stock profiles remains required."
+    },
+    "U-5": {
+      "ac": "AC-9",
+      "reason": "The one-missing-predicate mutant must fail the named negative case."
+    },
+    "U-6": {
+      "ac": "AC-4",
+      "reason": "New rejection assertions and preserved preflight obligations are enumerated."
+    },
+    "U-7": {
+      "ac": "AC-6",
+      "reason": "The exact reviewed delta includes only CI tooling and its documentation."
+    },
+    "U-8": {
+      "ac": "AC-7",
+      "reason": "The exception register cannot be modified by this proposal."
+    },
+    "U-9": {
+      "ac": "AC-6",
+      "reason": "The PR summary and review receipt bind the current head and workflow attempt."
+    },
+    "U-10": {
+      "ac": "AC-6",
+      "reason": "No entity identifier or storage format changes occur in the tooling paths."
+    },
+    "U-11": {
+      "ac": "AC-6",
+      "reason": "Oracle subprocesses receive no repository token and use synthetic observations."
+    },
+    "U-12": {
+      "ac": "AC-8",
+      "reason": "Matrix expansion, test duration and output sizes have explicit limits."
+    },
+    "U-13": {
+      "ac": "AC-10",
+      "reason": "Fixtures use fixed timestamps and local synthetic combinations."
+    },
+    "U-14": {
+      "ac": "AC-6",
+      "reason": "Only tooling and policy files change so the product version remains unchanged."
+    }
+  },
+  "mutation": {
+    "test": "test_flags_011111",
+    "path": "tools/qualification/eligibility.py",
+    "before": "if missing else (\"ELIGIBLE\", [])",
+    "after": "if len(missing) > 1 else (\"ELIGIBLE\", [])"
+  }
+}

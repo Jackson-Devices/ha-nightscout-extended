@@ -1,0 +1,1407 @@
+{
+  "2": {
+    "original_head": "555848b1337c62a366b22622375e2556201c8b4c",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/2#pullrequestreview-6014744698",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "Runs in CI on every push and PR",
+        "axes": {
+          "trigger": [
+            "push",
+            "pull-request"
+          ],
+          "result": [
+            "passed",
+            "failed",
+            "missing",
+            "skipped",
+            "cancelled"
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "Request conformance.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "access": [
+            "allowed",
+            "forbidden"
+          ],
+          "part": [
+            "path",
+            "query",
+            "headers",
+            "body"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "Response routes without a schema",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "profile": [
+            "mgdl-default",
+            "mgdl-custom",
+            "mmol-custom"
+          ]
+        }
+      },
+      {
+        "id": "AC-4",
+        "requirement": "No committed evidence.",
+        "axes": {
+          "tracked": [
+            false,
+            true
+          ]
+        }
+      },
+      {
+        "id": "AC-5",
+        "requirement": "No product changes.",
+        "axes": {
+          "product_diff": [
+            false,
+            true
+          ]
+        }
+      },
+      {
+        "id": "AC-6",
+        "requirement": "One suite.",
+        "axes": {
+          "suite": [
+            "parity",
+            "request-contract"
+          ]
+        }
+      }
+    ]
+  },
+  "3": {
+    "original_head": "9edfad5eff5d75ab8609af853780d9e8d3762668",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/3#pullrequestreview-6014582292",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "Nightscout's coercion rule, one function.",
+        "axes": {
+          "field": [
+            "carbs",
+            "insulin",
+            "duration"
+          ],
+          "raw": [
+            "null",
+            "false",
+            "true",
+            "zero",
+            "negative",
+            "fraction",
+            "empty",
+            "spaces",
+            "decimal",
+            "exponent",
+            "hex",
+            "Infinity",
+            "-Infinity",
+            "text",
+            "empty-array",
+            "single-number-array",
+            "multi-array",
+            "object",
+            "missing",
+            "fraction-string",
+            "invalid-time",
+            "0b101",
+            "0o17",
+            "-0",
+            "+5",
+            ".5",
+            "5.",
+            "string-array-6.5",
+            "nested-array-6.5"
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "Zero equals absent for carbs and insulin, on every visible surface.",
+        "axes": {
+          "field": [
+            "carbs",
+            "insulin"
+          ],
+          "raw": [
+            "0",
+            "empty-string",
+            "string-zero",
+            "empty-array",
+            "null",
+            "absent"
+          ],
+          "surface": [
+            "state",
+            "calendar",
+            "last-treatment",
+            "diagnostics"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "What \"last\" means.",
+        "axes": {
+          "field": [
+            "carbs",
+            "insulin"
+          ],
+          "latest": [
+            "0",
+            "string-zero",
+            "string-fraction",
+            "true",
+            "invalid",
+            "future"
+          ]
+        }
+      },
+      {
+        "id": "AC-4",
+        "requirement": "Differential oracle (U-4).",
+        "axes": {
+          "field": [
+            "carbs",
+            "insulin",
+            "duration"
+          ],
+          "raw": [
+            "null",
+            "false",
+            "true",
+            "zero",
+            "negative",
+            "fraction",
+            "empty",
+            "spaces",
+            "decimal",
+            "exponent",
+            "hex",
+            "Infinity",
+            "-Infinity",
+            "text",
+            "empty-array",
+            "single-number-array",
+            "multi-array",
+            "object",
+            "missing",
+            "fraction-string",
+            "invalid-time",
+            "0b101",
+            "0o17",
+            "-0",
+            "+5",
+            ".5",
+            "5.",
+            "string-array-6.5",
+            "nested-array-6.5"
+          ]
+        }
+      },
+      {
+        "id": "AC-5",
+        "requirement": "No silent drops (U-1, U-11).",
+        "axes": {
+          "cause": [
+            "invalid-quantity",
+            "invalid-time",
+            "both",
+            "recovery"
+          ],
+          "signal": [
+            "diagnostics",
+            "redaction",
+            "repairs",
+            "count",
+            "warning"
+          ]
+        }
+      },
+      {
+        "id": "AC-6",
+        "requirement": "One parser across PRs.",
+        "axes": {
+          "field": [
+            "carbs",
+            "insulin",
+            "duration"
+          ]
+        }
+      },
+      {
+        "id": "AC-7",
+        "requirement": "Events and siblings survive.",
+        "axes": {
+          "field": [
+            "carbs",
+            "insulin",
+            "duration"
+          ],
+          "raw": [
+            "null",
+            "false",
+            "true",
+            "zero",
+            "negative",
+            "fraction",
+            "empty",
+            "spaces",
+            "decimal",
+            "exponent",
+            "hex",
+            "Infinity",
+            "-Infinity",
+            "text",
+            "empty-array",
+            "single-number-array",
+            "multi-array",
+            "object",
+            "missing",
+            "fraction-string",
+            "invalid-time",
+            "0b101",
+            "0o17",
+            "-0",
+            "+5",
+            ".5",
+            "5.",
+            "string-array-6.5",
+            "nested-array-6.5"
+          ]
+        }
+      },
+      {
+        "id": "AC-8",
+        "requirement": "No regressions.",
+        "axes": {
+          "revision": [
+            "base",
+            "head"
+          ]
+        }
+      }
+    ]
+  },
+  "4": {
+    "original_head": "44f4e7c2809ee00d43a9642e875efd8fb2157478",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/4#pullrequestreview-6014737626",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "Current glucose = `bgnow` on v1.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "source": [
+            "raw",
+            "native",
+            "mmol-labelled",
+            "no-eligible-row"
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "Staleness (after DoR-3).",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "warn": [
+            false,
+            true
+          ],
+          "urgent": [
+            false,
+            true
+          ],
+          "boundary": [
+            "warn",
+            "urgent"
+          ],
+          "offset_ms": [
+            -1,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "Treatment numbers.",
+        "axes": {
+          "field": [
+            "carbs",
+            "insulin",
+            "duration"
+          ],
+          "mode": [
+            "legacy",
+            "v3"
+          ]
+        }
+      },
+      {
+        "id": "AC-4",
+        "requirement": "Direction.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "direction": [
+            "TripleUp",
+            "DoubleUp",
+            "SingleUp",
+            "FortyFiveUp",
+            "Flat",
+            "FortyFiveDown",
+            "SingleDown",
+            "DoubleDown",
+            "TripleDown",
+            "NOT COMPUTABLE",
+            "RATE OUT OF RANGE",
+            "unmapped",
+            "unavailable"
+          ]
+        }
+      },
+      {
+        "id": "AC-5",
+        "requirement": "No silent fallbacks (U-1).",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "error": [
+            "denied",
+            "malformed",
+            "missing",
+            "timeout"
+          ]
+        }
+      }
+    ],
+    "decision": "E-4a retain stale stock reading"
+  },
+  "5": {
+    "original_head": "fbd9b4c23758c32e4419627e6df0055322765887",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/5#pullrequestreview-6014591881",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "Nightscout's overlap rule.",
+        "axes": {
+          "start": [
+            "S-2y",
+            "S-13h",
+            "S-12h",
+            "S-12h+1ms",
+            "S-5min",
+            "S",
+            "E-1ms",
+            "E"
+          ],
+          "duration": [
+            "absent",
+            0,
+            4,
+            5,
+            6,
+            60,
+            720,
+            721,
+            525600
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "Spec-only query keys.",
+        "axes": {
+          "key": [
+            "gte",
+            "lte",
+            "count",
+            "unsupported"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "Bounded paging.",
+        "axes": {
+          "rows": [
+            999,
+            1000,
+            1001,
+            9999,
+            10000,
+            10001,
+            "stalled"
+          ]
+        }
+      },
+      {
+        "id": "AC-4",
+        "requirement": "No silent fallback.",
+        "axes": {
+          "failure": [
+            "read",
+            "invalid",
+            "truncated",
+            "stalled"
+          ],
+          "cached": [
+            false,
+            true
+          ]
+        }
+      },
+      {
+        "id": "AC-5",
+        "requirement": "Bound format.",
+        "axes": {
+          "instant": [
+            "utc",
+            "offset",
+            "millisecond",
+            "microsecond",
+            "day-rollover"
+          ]
+        }
+      },
+      {
+        "id": "AC-6",
+        "requirement": "Duration.",
+        "axes": {
+          "duration": [
+            "absent",
+            "invalid",
+            "negative",
+            "zero",
+            "positive",
+            "fraction",
+            "numeric-string",
+            "overflow",
+            "null"
+          ]
+        }
+      },
+      {
+        "id": "AC-7",
+        "requirement": "Stock-server oracle (U-4).",
+        "axes": {
+          "seed": [
+            "v1-post",
+            "mongo"
+          ],
+          "rule": [
+            "overlap",
+            "paging",
+            "duration"
+          ]
+        }
+      },
+      {
+        "id": "AC-8",
+        "requirement": "The realistic worst case stays correct and bounded.",
+        "axes": {
+          "dataset": [
+            "36500-plus-old-target"
+          ]
+        }
+      },
+      {
+        "id": "AC-9",
+        "requirement": "No regression.",
+        "axes": {
+          "revision": [
+            "base",
+            "head"
+          ]
+        }
+      }
+    ],
+    "decision": "12-hour stock calendar overlap"
+  },
+  "7": {
+    "original_head": "89ca37ee58912f51791c4aef724e4b5814cd31f8",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/7#pullrequestreview-6014721967",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "camelCase only.",
+        "axes": {
+          "key": [
+            "bgLow",
+            "bgTargetBottom",
+            "bgTargetTop",
+            "bgHigh"
+          ],
+          "spelling": [
+            "camel",
+            "snake",
+            "both-conflict"
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "As served.",
+        "axes": {
+          "key": [
+            "bgLow",
+            "bgTargetBottom",
+            "bgTargetTop",
+            "bgHigh"
+          ],
+          "value": [
+            "zero",
+            "negative",
+            "fraction",
+            "positive"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "No silent defaults.",
+        "axes": {
+          "key": [
+            "bgLow",
+            "bgTargetBottom",
+            "bgTargetTop",
+            "bgHigh"
+          ],
+          "invalid": [
+            "missing",
+            "string",
+            "nonfinite",
+            "boolean",
+            "wrong-container"
+          ]
+        }
+      },
+      {
+        "id": "AC-4",
+        "requirement": "Units.",
+        "axes": {
+          "units": [
+            "mg/dl",
+            "MG/DL",
+            "mmol",
+            "MMOL",
+            "missing",
+            "nonstring",
+            "unknown"
+          ]
+        }
+      },
+      {
+        "id": "AC-5",
+        "requirement": "Parity gate.",
+        "axes": {
+          "profile": [
+            "mgdl-default",
+            "mgdl-custom",
+            "mmol-custom",
+            "bg-low-zero"
+          ]
+        }
+      },
+      {
+        "id": "AC-6",
+        "requirement": "Status refresh.",
+        "axes": {
+          "minute": [
+            59,
+            61,
+            121
+          ],
+          "success": [
+            false,
+            true
+          ]
+        }
+      },
+      {
+        "id": "AC-7",
+        "requirement": "Unit changes",
+        "axes": {
+          "transition": [
+            "mgdl-to-mmol",
+            "mmol-to-mgdl"
+          ]
+        }
+      }
+    ]
+  },
+  "11": {
+    "original_head": "d9bab050ab651adb99faf6c6c91498ba0f8054eb",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/11",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "Legacy and v3 collection modes read the same supplemental v2 properties route. Use the native whole-hour value and timestamp, including a zero age.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "hours": [
+            0,
+            1,
+            24
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "A valid report provides `source_plugin=iage` and `source_time`. An absent report leaves the sensor unknown. A failed request leaves it unavailable while glucose remains readable. The next valid zero restores the same entity.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "report": [
+            "value",
+            "zero",
+            "missing",
+            "not-found",
+            "malformed",
+            "http-503",
+            "recovered"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "Extend the strict paired core probe established by cut 05 to require the authenticated v2 ages route. Legacy uses the subject digest. V3 uses the subject query for v2 and retains bearer authentication for protected collections. The separate device proof checks all five installed device states.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "route": [
+            "properties",
+            "protected-collection"
+          ]
+        }
+      },
+      {
+        "id": "AC-4",
+        "requirement": "The existing alarm Configure test expects the preserved `api_version: auto` option when it saves independent alarm overrides.",
+        "axes": {
+          "option": [
+            "auto",
+            "legacy",
+            "v3"
+          ]
+        }
+      }
+    ]
+  },
+  "12": {
+    "original_head": "568fb93b9242e13b1e76c18c0e17ab75679360bb",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/12",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "Both collection modes register the cannula sensor separately from insulin age. The native source instant is shown in UTC and `source_plugin` is `cage`.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "source": [
+            "iage",
+            "cage"
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "A changed `iage` value does not move `cage`. Omitting `cage` leaves its sensor unknown while insulin age remains numeric.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "report": [
+            "value",
+            "zero",
+            "missing",
+            "not-found",
+            "malformed",
+            "http-503",
+            "recovered"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "The grouped parser preserves different reported whole-hour values and timestamps for `iage` and `cage`.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "clocks": [
+            "equal",
+            "different"
+          ]
+        }
+      }
+    ]
+  },
+  "13": {
+    "original_head": "0f8b5c860cb369ed467d435ec28094bbf64bd727",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/13",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "Follow the native `sage.min` key and retain its exact reported clock and whole-hour age. Preserve both native START selection and the CHANGE result for an exact-clock tie.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "selected": [
+            "start",
+            "stop",
+            "missing"
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "Legacy and v3 show the same native CGM event label, timestamp and plugin. A new SGV and an older backfilled treatment do not change the source event.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "report": [
+            "value",
+            "zero",
+            "missing",
+            "not-found",
+            "malformed",
+            "http-503",
+            "recovered"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "An impossible reported Sensor Stop selection is malformed. Ordinary unreported or unfound ages remain unknown.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "event": [
+            "impossible-stop",
+            "absent",
+            "recovery"
+          ]
+        }
+      }
+    ]
+  },
+  "14": {
+    "original_head": "57a29936785c6aa7169a0caca07a344091863163",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/14",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "Both collection modes preserve the native `bage` whole-hour values and original timestamp when a new battery status arrives. A battery percentage does not replace the event clock.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "upload": [
+            "original",
+            "newer-percentage"
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "A missing or unfound native report gives unknown. A 503 gives unavailable. Subsequent reports restore the numeric age without stale source attributes.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "report": [
+            "value",
+            "zero",
+            "missing",
+            "not-found",
+            "malformed",
+            "http-503",
+            "recovered"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "The complete age registry yields the same grouped v2 route order and all four authoritative values, including a valid zero.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "plugin": [
+            "iage",
+            "cage",
+            "sage",
+            "bage"
+          ]
+        }
+      }
+    ]
+  },
+  "15": {
+    "original_head": "27e251a1761b8e919d0adababf63ab2307ef21c7",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/15",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "Preserve canonical precision, measurement timestamps, source-unit-independent alarm boundaries and per-observation history.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "unit": [
+            "mgdl",
+            "mmol"
+          ],
+          "boundary": [
+            "below",
+            "equal",
+            "above"
+          ],
+          "history": [
+            "first",
+            "repeated",
+            "late"
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "Compare the current integration with the actual stock site, installed HA and rendered card using both display units. record the historical integration independently.",
+        "axes": {
+          "mode": [
+            "legacy",
+            "v3"
+          ],
+          "profile": [
+            "mgdl-default",
+            "mgdl-custom",
+            "mmol-custom"
+          ],
+          "surface": [
+            "native",
+            "ha",
+            "card"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "Reject missing official rules, stale evidence, a missing preflight edge, absent exact-commit CI, and unmet typing/coverage targets.",
+        "axes": {
+          "fault": [
+            "missing-rule",
+            "stale-proof",
+            "missing-preflight",
+            "wrong-sha",
+            "typing",
+            "coverage"
+          ]
+        }
+      }
+    ]
+  },
+  "16": {
+    "original_head": "4c88f0b77c042a02dc874231b402a0e954a9b123",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/16",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "Isolate the original 23 documentation files from subsequent governance changes and account separately for every new path.",
+        "axes": {
+          "scope": [
+            "exact",
+            "missing",
+            "extra"
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "Queue consistency check finds 15 unique worker packets, 49 distinct cases, four independent starts, an acyclic dependency graph and a control for each packet.",
+        "axes": {
+          "case_id": [
+            "Q01-1",
+            "Q01-2",
+            "Q01-3",
+            "Q02-1",
+            "Q02-2",
+            "Q02-3",
+            "Q02-4",
+            "Q03-1",
+            "Q03-2",
+            "Q03-3",
+            "Q03-4",
+            "Q04-1",
+            "Q04-2",
+            "Q04-3",
+            "Q04-4",
+            "Q05-1",
+            "Q05-2",
+            "Q05-3",
+            "Q06-1",
+            "Q06-2",
+            "Q06-3",
+            "Q07-1",
+            "Q07-2",
+            "Q07-3",
+            "Q07-4",
+            "Q08-1",
+            "Q08-2",
+            "Q08-3",
+            "Q09-1",
+            "Q09-2",
+            "Q09-3",
+            "Q10-1",
+            "Q10-2",
+            "Q10-3",
+            "Q11-1",
+            "Q11-2",
+            "Q11-3",
+            "Q12-1",
+            "Q12-2",
+            "Q12-3",
+            "Q13-1",
+            "Q13-2",
+            "Q13-3",
+            "Q14-1",
+            "Q14-2",
+            "Q14-3",
+            "Q15-1",
+            "Q15-2",
+            "Q15-3"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "Snapshot and link check resolves the 15 PR records, pinned candidate, worker inputs, receipt and handoff documents.",
+        "axes": {
+          "record": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ]
+        }
+      },
+      {
+        "id": "AC-4",
+        "requirement": "Validate, PR policy, parity and CodeQL results are verified at the documentation head.",
+        "axes": {
+          "check": [
+            "validate",
+            "pr-policy",
+            "parity",
+            "codeql"
+          ]
+        }
+      },
+      {
+        "id": "AC-5",
+        "requirement": "Environment runbook links resolve and the coordinator, independent verifier, disposable runner and hosted CI roles each have explicit evidence requirements. E1–E5 are proposed follow-ups.",
+        "axes": {
+          "role": [
+            "coordinator",
+            "verifier",
+            "worker"
+          ]
+        }
+      }
+    ]
+  },
+  "17": {
+    "original_head": "14271092261acab95e74305160f534f840ff4eb4",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/17",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "Two independent capable hosts agree on pins and collected IDs in cold and cached runs. Node 22 cannot satisfy Node 24.",
+        "axes": {
+          "host": [
+            "independent-a",
+            "independent-b"
+          ],
+          "cache": [
+            "cold",
+            "warm"
+          ],
+          "node": [
+            22,
+            24
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "Changing one requirements file or fixture rebuilds only that group, and the cache does not store fixture secrets",
+        "axes": {
+          "change": [
+            "requirements",
+            "fixture",
+            "none"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "Two synthetic runs keep separate containers, networks and ports. a wrong run label is refused. cancelling one leaves the other. the cancelled run starts again",
+        "axes": {
+          "run": [
+            "first",
+            "second"
+          ],
+          "operation": [
+            "start",
+            "retarget",
+            "cancel",
+            "restart"
+          ]
+        }
+      },
+      {
+        "id": "AC-4",
+        "requirement": "Receipt checks reject duplicate or missing cases, a mismatched tree, a stale dependency digest, a claim without command, evidence, and observation, and an invalid control, and resume does not dispatch twice",
+        "axes": {
+          "fault": [
+            "duplicate",
+            "missing",
+            "wrong-tree",
+            "stale"
+          ]
+        }
+      },
+      {
+        "id": "AC-5",
+        "requirement": "A broken qualification fixture fails and passes again after restoration",
+        "axes": {
+          "fixture": [
+            "baseline",
+            "broken",
+            "restored"
+          ]
+        }
+      },
+      {
+        "id": "AC-6",
+        "requirement": "A second run that would publish an in-use loopback port fails, the first run remains, and a state directory cannot be retargeted to another run id",
+        "axes": {
+          "port": [
+            "free",
+            "collision"
+          ]
+        }
+      },
+      {
+        "id": "AC-7",
+        "requirement": "A missing representative capability or a failed API, card, or HA check makes the bootstrap exit non-zero",
+        "axes": {
+          "suite": [
+            "api",
+            "card",
+            "ha"
+          ],
+          "result": [
+            "passed",
+            "failed",
+            "missing",
+            "skipped",
+            "cancelled"
+          ]
+        }
+      },
+      {
+        "id": "AC-8",
+        "requirement": "PASS, FAIL, and GAP need command, evidence, and observation. PASS cannot carry a gap. evidence cannot be a local path or contain a secret",
+        "axes": {
+          "status": [
+            "PASS",
+            "FAIL",
+            "GAP"
+          ],
+          "command": [
+            false,
+            true
+          ],
+          "evidence": [
+            false,
+            true
+          ],
+          "observation": [
+            false,
+            true
+          ]
+        }
+      }
+    ]
+  },
+  "18": {
+    "original_head": "9169689cd978533835195ebde2d55baa39a2fb04",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/18",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "No provider and a previously unseen label run without edits. Missing required probes, failed collection and zero completed tests are failures. See RunnerContract and BootstrapAcceptanceTest.",
+        "axes": {
+          "label": [
+            "omitted",
+            "arbitrary"
+          ],
+          "result": [
+            "passed",
+            "failed",
+            "missing",
+            "skipped",
+            "cancelled"
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "Cold, warm, compatibility aliases and independent metadata on the same host produce equal fingerprints for equal workloads. Require the measured API, HA alarm and card results in test_providers_agree_on_cold_and_cached_runs.",
+        "axes": {
+          "cache": [
+            "cold",
+            "warm"
+          ],
+          "label": [
+            "omitted",
+            "alias",
+            "arbitrary"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "Exercise the real provisioner with a changed requirements file, interrupted installation and changed cached package metadata. Rebuild only the affected group. Exercise an offline install into a second, empty API environment. See RunnerContract and CacheAcceptanceTest.",
+        "axes": {
+          "fault": [
+            "dependency",
+            "interrupted",
+            "drift",
+            "offline"
+          ]
+        }
+      },
+      {
+        "id": "AC-4",
+        "requirement": "The complete qualification job and offline preflight controls are mandatory. Reject deleted, narrowed, conditional, skipped or stale qualification evidence. See WorkflowGateTests, ReleaseEvidenceTests and test_empty_skipped_or_incomplete_suites_fail.",
+        "axes": {
+          "job": [
+            "qualification",
+            "preflight"
+          ],
+          "result": [
+            "passed",
+            "failed",
+            "missing",
+            "skipped",
+            "cancelled"
+          ]
+        }
+      },
+      {
+        "id": "AC-5",
+        "requirement": "The qualification job must pass alongside all three current stock comparisons and existing quality and security jobs. Check the independent code scanning result for new alerts.",
+        "axes": {
+          "profile": [
+            "mgdl-default",
+            "mgdl-custom",
+            "mmol-custom"
+          ]
+        }
+      }
+    ]
+  },
+  "19": {
+    "original_head": "890d605b80ab93eb4bd0ffe2f73f6fcb0f12d840",
+    "source": "https://github.com/Jackson-Devices/ha-nightscout-extended/pull/19",
+    "minimum": [
+      {
+        "id": "AC-1",
+        "requirement": "The live packet matches 15 jobs, 49 cases, prerequisite ordering, no write scope and matching brief controls. A missing edge, extra write permission, changed case list or absent initial job fails test_packet_drift_rejected.",
+        "axes": {
+          "case_id": [
+            "Q01-1",
+            "Q01-2",
+            "Q01-3",
+            "Q02-1",
+            "Q02-2",
+            "Q02-3",
+            "Q02-4",
+            "Q03-1",
+            "Q03-2",
+            "Q03-3",
+            "Q03-4",
+            "Q04-1",
+            "Q04-2",
+            "Q04-3",
+            "Q04-4",
+            "Q05-1",
+            "Q05-2",
+            "Q05-3",
+            "Q06-1",
+            "Q06-2",
+            "Q06-3",
+            "Q07-1",
+            "Q07-2",
+            "Q07-3",
+            "Q07-4",
+            "Q08-1",
+            "Q08-2",
+            "Q08-3",
+            "Q09-1",
+            "Q09-2",
+            "Q09-3",
+            "Q10-1",
+            "Q10-2",
+            "Q10-3",
+            "Q11-1",
+            "Q11-2",
+            "Q11-3",
+            "Q12-1",
+            "Q12-2",
+            "Q12-3",
+            "Q13-1",
+            "Q13-2",
+            "Q13-3",
+            "Q14-1",
+            "Q14-2",
+            "Q14-3",
+            "Q15-1",
+            "Q15-2",
+            "Q15-3"
+          ]
+        }
+      },
+      {
+        "id": "AC-2",
+        "requirement": "Reject missing identity, impersonated approval, malformed field types and unsupported permalinks. See test_rejects_placeholder_evidence_and_moving_links and test_no_unbound_or_self_approved_receipt.",
+        "axes": {
+          "fault": [
+            "missing-id",
+            "impersonation",
+            "wrong-type",
+            "mutable-url",
+            "null-command",
+            "null-observation"
+          ]
+        }
+      },
+      {
+        "id": "AC-3",
+        "requirement": "Require matching bytes for private evidence digests, a reviewed prerequisite chain and a separate reviewer. Changing Q01 after Q05 must invalidate Q10. See test_digest_must_match_actual_bytes and test_transitive_receipts_and_review_binding.",
+        "axes": {
+          "digest": [
+            "valid",
+            "changed"
+          ],
+          "review": [
+            "independent",
+            "self",
+            "absent"
+          ],
+          "depth": [
+            "direct",
+            "transitive"
+          ]
+        }
+      },
+      {
+        "id": "AC-4",
+        "requirement": "An observed failure remains distinguishable from a blocked probe. A report never grants its own review. Preserve the last saved attempt on failed replacement. See test_reportable_failure_and_blocker_never_grant_review and test_invalid_json_and_interrupted_ledger.",
+        "axes": {
+          "state": [
+            "PASS",
+            "FAIL",
+            "GAP",
+            "BLOCKED"
+          ],
+          "self_approved": [
+            false,
+            true
+          ]
+        }
+      },
+      {
+        "id": "AC-5",
+        "requirement": "Require the packet tests in preflight and complete qualification. Verify test_receipt_controls_cannot_be_removed and hosted checks on this head.",
+        "axes": {
+          "stage": [
+            "preflight",
+            "qualification"
+          ],
+          "result": [
+            "passed",
+            "failed",
+            "missing",
+            "skipped",
+            "cancelled"
+          ]
+        }
+      }
+    ]
+  }
+}

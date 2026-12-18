@@ -29,7 +29,7 @@ from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOM
 
 from .conftest import BASE_URL, HERE, ROOT, approved_exceptions, node, note_exception, report
 from .stock_contract import StockContract
-from .version_stock import named_read_subject, read_subject
+from .version_stock import named_read_subject, read_subject, request as stock_request, require
 
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
 MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
@@ -744,11 +744,21 @@ def test_v3_direction_matches_native_plugin(native_lib, direction):
     ])
 
 
-async def _read_raw_v3_sample(stock, native_lib):
+@pytest.fixture(scope="module")
+def raw_v3_contract(native_lib):
+    """Keep the digest-pinned source and live Swagger equality gate, before any raw test writes."""
+    contract = StockContract.from_stock_lib(native_lib)
+    status, media, published = stock_request("/swagger.json")
+    require(status == 200 and media.split(";")[0] == "application/json", "raw v3 stock Swagger")
+    contract.verify_served_v1(published)
+    return contract
+
+
+async def _read_raw_v3_sample(stock, contract):
     from custom_components.nightscout_extended import api
 
     with named_read_subject(stock) as name:
-        reader = read_subject(stock, name, StockContract.from_stock_lib(native_lib))
+        reader = read_subject(stock, name, contract)
         async with aiohttp.ClientSession() as session:
             client = api.NightscoutClient(session, BASE_URL, reader.access, api_version="v3")
             await client.async_get_status()
@@ -770,7 +780,9 @@ async def _read_raw_v3_sample(stock, native_lib):
 
 
 @pytest.mark.parametrize("direction", DIRECTION_SPELLINGS)
-async def test_v3_direction_matches_stock_http(stock, seeded, native_lib, stock_seed_result, direction):
+async def test_v3_direction_matches_stock_http(
+    stock, seeded, native_lib, raw_v3_contract, stock_seed_result, direction,
+):
     """Every spelling is witnessed on live stock HTTP and by the real raw-only v3 reader."""
     from custom_components.nightscout_extended import api
 
@@ -799,7 +811,7 @@ async def test_v3_direction_matches_stock_http(stock, seeded, native_lib, stock_
         assert prop["value"] == direction
         native_plugin = node(HERE / "js" / "native_direction.mjs", {"lib": str(native_lib), "direction": direction})
         assert prop == native_plugin
-        data = await _read_raw_v3_sample(stock, native_lib)
+        data = await _read_raw_v3_sample(stock, raw_v3_contract)
         assert data.glucose == 146 and data.glucose_time == when and data.cgm_error_code is None
         assert data.direction == prop["value"]
     finally:
@@ -831,7 +843,7 @@ async def test_v3_direction_matches_stock_http(stock, seeded, native_lib, stock_
          "direction-canonical", "direction-lower", "direction-upper"],
 )
 async def test_v3_raw_only_glucose_matches_stock_bgnow(
-    stock, seeded, native_lib, stock_seed_result, raw, units, expected, error, direction,
+    stock, seeded, native_lib, raw_v3_contract, stock_seed_result, raw, units, expected, error, direction,
 ):
     """Original AC-4.1: actual stock v3 reads select the same sample as native bgnow, without v2 fallback."""
     from custom_components.nightscout_extended import api
@@ -895,7 +907,7 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(
             assert native.get("last") is None
             assert any(r.get("mills") == selected_ms and r.get("mgdl") == error for r in native["errors"])
 
-        data = await _read_raw_v3_sample(stock, native_lib)
+        data = await _read_raw_v3_sample(stock, raw_v3_contract)
         assert data.glucose == expected
         assert data.glucose_time == selected
         assert data.cgm_error_code == error

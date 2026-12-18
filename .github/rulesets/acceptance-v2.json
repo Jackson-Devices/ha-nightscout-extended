@@ -1,0 +1,56 @@
+{
+  "name": "Require independent acceptance v2",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": [
+        "~DEFAULT_BRANCH",
+        "refs/heads/cursor/qualification-tooling-e7ca",
+        "refs/heads/docs/qualification-handoff-27e251a",
+        "refs/heads/qa/handback-evidence",
+        "refs/heads/qa/math-review",
+        "refs/heads/qa/platinum-medical-gates",
+        "refs/heads/qa/runner-conformance",
+        "refs/heads/stage/dec04-06-policy-require-v3",
+        "refs/heads/stage/dec04-07-insulin-age",
+        "refs/heads/stage/dec04-08-cannula-age",
+        "refs/heads/stage/dec04-09-cgm-age",
+        "refs/heads/stage/dec04-12-native-device-proof",
+        "refs/heads/work/join-all"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "type": "pull_request",
+      "parameters": {
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": true,
+        "required_approving_review_count": 1,
+        "required_review_thread_resolution": true,
+        "allowed_merge_methods": [
+          "merge",
+          "squash",
+          "rebase"
+        ]
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "acceptance-v2",
+            "integration_id": 15368
+          }
+        ]
+      }
+    }
+  ]
+}

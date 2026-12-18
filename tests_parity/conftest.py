@@ -17,7 +17,7 @@ import urllib.request
 import pytest
 import pytest_socket
 
-from . import support
+from . import runtime, support
 from .support import _ACTIVE, _RESULTS, _entry
 
 pytest_plugins = ["pytest_homeassistant_custom_component"]
@@ -26,10 +26,18 @@ ROOT = Path(__file__).resolve().parents[1]
 HERE = support.HERE
 node = support.node
 report = support.report
-BASE_URL = "http://127.0.0.1:1337"
-NS_CONTAINER = "parity-ns"
-MONGO_CONTAINER = "parity-mongo"
-STATE_DIR = Path(os.environ.get("PARITY_STATE_DIR") or Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "ns-parity")
+STATE_DIR = runtime.state_dir()
+try:
+    _HARNESS = runtime.load(STATE_DIR)
+except FileNotFoundError as exc:
+    _HARNESS = None
+    _HARNESS_ERROR = str(exc)
+else:
+    _HARNESS_ERROR = ""
+BASE_URL = str(_HARNESS["base_url"]) if _HARNESS else ""
+NS_CONTAINER = str(_HARNESS["nightscout"]) if _HARNESS else ""
+MONGO_CONTAINER = str(_HARNESS["mongo"]) if _HARNESS else ""
+RUN_ID = str(_HARNESS["run_id"]) if _HARNESS else ""
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +56,8 @@ class Stock:
     """Access to the running stock server, its database and its source files."""
 
     def __init__(self) -> None:
+        if not _HARNESS:
+            raise RuntimeError(_HARNESS_ERROR)
         secret_file = STATE_DIR / "secret"
         if not secret_file.exists():
             raise RuntimeError(f"No stock server state in {STATE_DIR}; run tests_parity/stock.sh start <profile>")

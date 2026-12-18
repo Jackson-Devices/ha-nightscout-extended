@@ -57,6 +57,20 @@ def template_errors(body: str) -> list[str]:
         elif not sections[heading]:
             errors.append(f"empty section (write the content, or N/A with a reason): {required}")
     errors += [f"unfilled template placeholder: {text}" for text in PLACEHOLDERS if text in body]
+    ac = sections.get("## Acceptance criteria", "")
+    if ac:
+        rows = [line for line in ac.splitlines() if line.strip()]
+        for i, line in enumerate(rows, 1):
+            if not re.fullmatch(
+                rf"- \[x\] AC-{i} .{{16,}} https://github\.com/Jackson-Devices/"
+                r"ha-nightscout-extended/actions/runs/[1-9]\d*", line,
+            ):
+                errors.append("each criterion needs a sequential ID, full claim and CI evidence")
+                break
+    if len([key for key in sections if re.fullmatch("## Verification at head [a-f0-9]{40}", key)]) != 1:
+        errors.append("verification requires one exact head SHA")
+    if len(re.findall(r"^## Acceptance criteria\s*$", body, re.M)) != 1:
+        errors.append("exactly one acceptance section required")
     return errors
 
 

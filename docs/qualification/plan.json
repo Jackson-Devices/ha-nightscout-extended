@@ -1,0 +1,394 @@
+{
+  "format": "nightscout-qualification/1",
+  "repository": "Jackson-Devices/ha-nightscout-extended",
+  "candidate": "27e251a1761b8e919d0adababf63ab2307ef21c7",
+  "contract": "WORKER.md",
+  "signal_map": "SIGNALS.md",
+  "receipt": "receipt.json",
+  "initial_ready": [
+    "Q01",
+    "Q02",
+    "Q03",
+    "Q04"
+  ],
+  "write_scope": [],
+  "stock": {
+    "commit": "9cd304f78a5c12401c9711cbd56d2a12eaca0632",
+    "image": "sha256:868f024f0aaf746aa9c6f639b4add7a78b07bcf4382f9955c5af61d413cad989",
+    "version": "15.0.6",
+    "profiles": [
+      "mgdl-default",
+      "mgdl-custom",
+      "mmol-custom"
+    ]
+  },
+  "jobs": [
+    {
+      "id": "Q01",
+      "title": "Reconcile the contribution stack",
+      "priority": "P0",
+      "after": [],
+      "brief": "Q01.md",
+      "inputs": [
+        "CONTRIBUTING.md",
+        "CHANGELOG.md",
+        "tests_parity/exceptions.json",
+        "docs/quality/ha-rules.json"
+      ],
+      "cases": [
+        "Q01-1",
+        "Q01-2",
+        "Q01-3"
+      ],
+      "deliver": "Return the ancestry graph, per-feature survival matrix, outstanding objections and recommended landing sequence."
+    },
+    {
+      "id": "Q02",
+      "title": "Audit the tests independently",
+      "priority": "P0",
+      "after": [],
+      "brief": "Q02.md",
+      "inputs": [
+        "CONTRIBUTING.md",
+        ".github/workflows/workflow-lint.yml",
+        ".github/workflows/parity.yml",
+        "tests_parity/conftest.py",
+        "tests_parity/stock_contract.py",
+        "tests_parity/three_way_report.py",
+        "tests_parity/wire_trace.py",
+        "tests_parity/exceptions.json"
+      ],
+      "cases": [
+        "Q02-1",
+        "Q02-2",
+        "Q02-3",
+        "Q02-4"
+      ],
+      "deliver": "Return an assertion provenance ledger, mutation results, unexecuted claims and minimal missing tests."
+    },
+    {
+      "id": "Q03",
+      "title": "Prove temporal correctness",
+      "priority": "P0",
+      "after": [],
+      "brief": "Q03.md",
+      "inputs": [
+        "custom_components/nightscout_extended/coordinator.py",
+        "custom_components/nightscout_extended/sensor.py",
+        "custom_components/nightscout_extended/sgv_source.py",
+        "tests_ha/test_glucose_alarm.py",
+        "tests_ha/test_coordinator_contracts.py",
+        "tests_parity/test_ar2_forecast.py",
+        "tests_parity/test_simple_alarm.py"
+      ],
+      "cases": [
+        "Q03-1",
+        "Q03-2",
+        "Q03-3",
+        "Q03-4"
+      ],
+      "deliver": "Return a chronological trace of IDs, measurement, arrival, poll, HA state and attributes, scheduled timer, card, alarms and emitted events."
+    },
+    {
+      "id": "Q04",
+      "title": "Prove numerical fidelity",
+      "priority": "P0",
+      "after": [],
+      "brief": "Q04.md",
+      "inputs": [
+        "custom_components/nightscout_extended/api.py",
+        "custom_components/nightscout_extended/sensor.py",
+        "custom_components/nightscout_extended/www/nightscout-glucose-card.js",
+        "tests_ha/test_glucose_precision.py",
+        "tests_js/glucose_precision.test.mjs",
+        "tests_parity/js/precision_oracle.mjs",
+        "tests_parity/test_glucose_precision.py",
+        "docs/quality/README.md"
+      ],
+      "cases": [
+        "Q04-1",
+        "Q04-2",
+        "Q04-3",
+        "Q04-4"
+      ],
+      "deliver": "Return the input generator, per-layer table, mismatch counts, exact first counterexample and approved divergences."
+    },
+    {
+      "id": "Q05",
+      "title": "Verify API selection and renewal",
+      "priority": "P0",
+      "after": [
+        "Q01"
+      ],
+      "brief": "Q05.md",
+      "inputs": [
+        "custom_components/nightscout_extended/api.py",
+        "custom_components/nightscout_extended/config_flow.py",
+        "tests/test_api_read_modes.py",
+        "tests/test_api_transport_contracts.py",
+        "tests_parity/test_candidate_modes.py",
+        "tests_parity/wire_trace.py"
+      ],
+      "cases": [
+        "Q05-1",
+        "Q05-2",
+        "Q05-3"
+      ],
+      "deliver": "Return the mode, credential class, route, response, request count and HA outcome matrix. Redact all secrets."
+    },
+    {
+      "id": "Q06",
+      "title": "Prove failure containment",
+      "priority": "P0",
+      "after": [
+        "Q01",
+        "Q03"
+      ],
+      "brief": "Q06.md",
+      "inputs": [
+        "custom_components/nightscout_extended/entity.py",
+        "custom_components/nightscout_extended/coordinator.py",
+        "custom_components/nightscout_extended/sensor.py",
+        "custom_components/nightscout_extended/calendar.py",
+        "tests_ha/test_outage_logging.py",
+        "tests_ha/test_integration.py",
+        "tests_ha/test_threshold_settings.py"
+      ],
+      "cases": [
+        "Q06-1",
+        "Q06-2",
+        "Q06-3"
+      ],
+      "deliver": "Return a source-to-entity transition matrix with state, attributes, reason, log severity, Repairs and recovery."
+    },
+    {
+      "id": "Q07",
+      "title": "Verify age, reservoir and forecast sources",
+      "priority": "P0",
+      "after": [
+        "Q03",
+        "Q04"
+      ],
+      "brief": "Q07.md",
+      "inputs": [
+        "custom_components/nightscout_extended/age.py",
+        "custom_components/nightscout_extended/api.py",
+        "custom_components/nightscout_extended/sensor.py",
+        "tests_ha/signal_site.py",
+        "tests_ha/test_insulin_age.py",
+        "tests_ha/test_cannula_age.py",
+        "tests_ha/test_cgm_sensor_age_ha.py",
+        "tests_ha/test_pump_battery_age.py",
+        "tests_ha/test_reservoir_integration.py",
+        "tests_parity/test_ar2_forecast.py"
+      ],
+      "cases": [
+        "Q07-1",
+        "Q07-2",
+        "Q07-3",
+        "Q07-4"
+      ],
+      "deliver": "Return plugin-by-mode results and a troubleshooting decision tree for unknown 15 and 30 minute forecasts."
+    },
+    {
+      "id": "Q08",
+      "title": "Audit cache integrity and backfill",
+      "priority": "P1",
+      "after": [
+        "Q03",
+        "Q06"
+      ],
+      "brief": "Q08.md",
+      "inputs": [
+        "custom_components/nightscout_extended/sgv_history.py",
+        "custom_components/nightscout_extended/sgv_source.py",
+        "custom_components/nightscout_extended/__init__.py",
+        "tests_ha/test_sgv_ingestion.py",
+        "tests_ha/test_sgv_store.py",
+        "tests_ha/test_history_contracts.py",
+        "tests_ha/test_sgv_wiring.py"
+      ],
+      "cases": [
+        "Q08-1",
+        "Q08-2",
+        "Q08-3"
+      ],
+      "deliver": "Return before and after rows, committed coverage, HA events, restart outcomes and storage versions."
+    },
+    {
+      "id": "Q09",
+      "title": "Validate installed HA support",
+      "priority": "P1",
+      "after": [
+        "Q01",
+        "Q06"
+      ],
+      "brief": "Q09.md",
+      "inputs": [
+        "hacs.json",
+        "custom_components/nightscout_extended/manifest.json",
+        "custom_components/nightscout_extended/__init__.py",
+        "custom_components/nightscout_extended/config_flow.py",
+        "tests_ha/requirements.txt",
+        "tests_ha/test_lifecycle_contracts.py",
+        "tests_ha/test_reconfigure_quality.py",
+        "tests_ha/test_flow_contracts.py"
+      ],
+      "cases": [
+        "Q09-1",
+        "Q09-2",
+        "Q09-3"
+      ],
+      "deliver": "Return an installed behaviour matrix with exact environments and executed test IDs."
+    },
+    {
+      "id": "Q10",
+      "title": "Verify treatment quantities and intervals",
+      "priority": "P1",
+      "after": [
+        "Q01",
+        "Q05"
+      ],
+      "brief": "Q10.md",
+      "inputs": [
+        "custom_components/nightscout_extended/treatment_time.py",
+        "custom_components/nightscout_extended/calendar.py",
+        "tests/test_treatment_time_contracts.py",
+        "tests/test_api_calendar_contracts.py",
+        "tests_parity/test_treatment_calendar_native.py",
+        "tests_parity/test_treatment_calendar_range.py"
+      ],
+      "cases": [
+        "Q10-1",
+        "Q10-2",
+        "Q10-3"
+      ],
+      "deliver": "Return a versioned interval truth table, native quantities, event identities, requests, live and range outcomes."
+    },
+    {
+      "id": "Q11",
+      "title": "Review privacy boundaries",
+      "priority": "P1",
+      "after": [
+        "Q01"
+      ],
+      "brief": "Q11.md",
+      "inputs": [
+        "custom_components/nightscout_extended/diagnostics.py",
+        "custom_components/nightscout_extended/__init__.py",
+        "custom_components/nightscout_extended/config_flow.py",
+        "tests_ha/test_diagnostics_privacy.py",
+        "tests_ha/test_outage_logging.py",
+        "tests_ha/test_sgv_ingestion.py"
+      ],
+      "cases": [
+        "Q11-1",
+        "Q11-2",
+        "Q11-3"
+      ],
+      "deliver": "Return only sanitised data-flow, intended reader, persistence, deletion scope and test evidence."
+    },
+    {
+      "id": "Q12",
+      "title": "Verify release gates and evidence",
+      "priority": "P1",
+      "after": [
+        "Q02"
+      ],
+      "brief": "Q12.md",
+      "inputs": [
+        ".github/workflows/validate.yml",
+        ".github/workflows/workflow-lint.yml",
+        ".github/workflows/parity.yml",
+        ".github/workflows/pr-policy.yml",
+        ".github/workflows/release.yml",
+        ".github/scripts/check_workflow_gates.py",
+        "tools/quality/check_ha_rules.py"
+      ],
+      "cases": [
+        "Q12-1",
+        "Q12-2",
+        "Q12-3"
+      ],
+      "deliver": "Return a job graph, matrix counts, actual required contexts and false-pass table."
+    },
+    {
+      "id": "Q13",
+      "title": "Check rendered card behaviour",
+      "priority": "P1",
+      "after": [
+        "Q03",
+        "Q04"
+      ],
+      "brief": "Q13.md",
+      "inputs": [
+        "custom_components/nightscout_extended/card.py",
+        "custom_components/nightscout_extended/www/nightscout-glucose-card.js",
+        "tests_js/card.test.mjs",
+        "tests_js/glucose_precision.test.mjs",
+        "tests_parity/js/card_render.mjs",
+        "tests_ha/test_card_stock_regressions.py"
+      ],
+      "cases": [
+        "Q13-1",
+        "Q13-2",
+        "Q13-3"
+      ],
+      "deliver": "Return a rendered state matrix, browser details and synthetic screenshots or DOM assertions."
+    },
+    {
+      "id": "Q14",
+      "title": "Establish resource bounds and durability",
+      "priority": "P2",
+      "after": [
+        "Q06",
+        "Q08",
+        "Q10"
+      ],
+      "brief": "Q14.md",
+      "inputs": [
+        "custom_components/nightscout_extended/coordinator.py",
+        "custom_components/nightscout_extended/api.py",
+        "custom_components/nightscout_extended/sgv_history.py",
+        "custom_components/nightscout_extended/calendar.py",
+        "tests_ha/test_history_contracts.py",
+        "tests/test_api_transport_contracts.py"
+      ],
+      "cases": [
+        "Q14-1",
+        "Q14-2",
+        "Q14-3"
+      ],
+      "deliver": "Return bound calculations, actual maxima, environment, resource samples and first divergent cycle."
+    },
+    {
+      "id": "Q15",
+      "title": "Reassess HA quality evidence",
+      "priority": "P2",
+      "after": [
+        "Q01",
+        "Q02",
+        "Q09",
+        "Q11",
+        "Q12"
+      ],
+      "brief": "Q15.md",
+      "inputs": [
+        "docs/quality/ha-rules.json",
+        "docs/quality/ha-official-rules.json",
+        "docs/quality/rule-review.md",
+        "docs/quality/open-applicability.md",
+        "docs/quality/review-bronze.md",
+        "docs/quality/review-silver.md",
+        "docs/quality/review-gold.md",
+        "tools/quality/check_ha_rules.py"
+      ],
+      "cases": [
+        "Q15-1",
+        "Q15-2",
+        "Q15-3"
+      ],
+      "deliver": "Return 54 rows with tier, source scope, proof, reviewer, remaining gap and owner question where necessary."
+    }
+  ]
+}

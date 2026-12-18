@@ -1,0 +1,38 @@
+{
+  "task": "Qxx",
+  "candidate": "27e251a1761b8e919d0adababf63ab2307ef21c7",
+  "packet_commit": "",
+  "product_tree": "",
+  "worker": "",
+  "environment": {
+    "versions": [],
+    "profile": "",
+    "clock": "",
+    "seed": ""
+  },
+  "dependencies": [],
+  "results": [
+    {
+      "case": "Qxx-1",
+      "status": "BLOCKED",
+      "expected": "",
+      "authority": "",
+      "observed": "",
+      "command": "",
+      "evidence": "",
+      "gap": ""
+    }
+  ],
+  "control": {
+    "change": "",
+    "baseline": "",
+    "failure": "",
+    "restored": "",
+    "gap": "",
+    "status": "BLOCKED"
+  },
+  "findings": [],
+  "unexecuted": ["Qxx-1"],
+  "next_action": "",
+  "independent_review": "pending"
+}
