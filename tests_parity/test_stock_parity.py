@@ -29,7 +29,7 @@ from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOM
 
 from .conftest import BASE_URL, HERE, ROOT, approved_exceptions, node, note_exception, report
 from .stock_contract import StockContract
-from .version_stock import named_read_subject, read_subject
+from .version_stock import named_read_subject, read_subject, request as stock_request, require
 
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
 MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
@@ -713,6 +713,10 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(stock, seeded, native_lib
 
     if not hasattr(api.NightscoutClient, "_v3_glucose") or not hasattr(api, "_apply_v3_glucose"):
         pytest.fail("installed product does not implement the v3 raw selection path")
+    contract = StockContract.from_stock_lib(native_lib)
+    status, media, published = stock_request("/swagger.json")
+    require(status == 200 and media.split(";")[0] == "application/json", "raw v3 stock Swagger")
+    contract.verify_served_v1(published)
     device = "parity-v3-raw-only"
     selector = json.dumps({"device": device})
     collection = "/api/v1/entries.json?" + urlencode({"find[device]": device, "count": 10})
@@ -767,7 +771,7 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(stock, seeded, native_lib
             assert any(r.get("mills") == selected_ms and r.get("mgdl") == error for r in native["errors"])
 
         with named_read_subject(stock) as name:
-            reader = read_subject(stock, name, StockContract.from_stock_lib(native_lib))
+            reader = read_subject(stock, name, contract)
             async with aiohttp.ClientSession() as session:
                 client = api.NightscoutClient(session, BASE_URL, reader.access, api_version="v3")
                 await client.async_get_status()
