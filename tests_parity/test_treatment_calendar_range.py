@@ -19,8 +19,9 @@ from custom_components.nightscout_extended.api import (
     NightscoutAuthError,
     NightscoutClient,
     NightscoutConnectionError,
+    Treatment,
 )
-from custom_components.nightscout_extended.calendar import NightscoutTreatmentsCalendar
+from custom_components.nightscout_extended.calendar import NightscoutTreatmentsCalendar, to_event
 
 START = datetime(2026, 1, 12, 13, tzinfo=timezone.utc)
 END = START + timedelta(days=2)
@@ -117,14 +118,30 @@ async def test_calendar_read_failure_is_red(mode, code, caplog):
                 "bad_row": AsyncMock(return_value=[{"_id": "malformed"}]),
             }[mode]
 
-    # Omit coordinator.data so accidental use of the cached poll fails.
-    entity = SimpleNamespace(coordinator=SimpleNamespace(client=client))
+    # An actual overlapping cached treatment makes a silent fallback look plausible.
+    cached = Treatment("cached-poll", START, "Note")
+    entity = SimpleNamespace(coordinator=SimpleNamespace(client=client, data=SimpleNamespace(treatments=[cached])))
     with pytest.raises(HomeAssistantError) as err:
         await NightscoutTreatmentsCalendar.async_get_events(entity, None, START, END)
     assert err.value.translation_key == code
     assert "synthetic-private-fixture" not in str(err.value)
     lines = [entry.message for entry in caplog.records if entry.levelname == "WARNING"]
     assert lines == [f"Nightscout calendar read failed ({code})"]
+
+
+async def test_calendar_cached_poll_fallback_mutation_is_rejected(monkeypatch, caplog):
+    """A successful-looking fallback to stale poll data must fail the red-path test."""
+    original = NightscoutTreatmentsCalendar.async_get_events
+
+    async def bad_fallback(self, hass, start_date, end_date):
+        try:
+            return await original(self, hass, start_date, end_date)
+        except HomeAssistantError:
+            return [to_event(t) for t in self.coordinator.data.treatments]
+
+    monkeypatch.setattr(NightscoutTreatmentsCalendar, "async_get_events", bad_fallback)
+    with pytest.raises(pytest.fail.Exception, match="DID NOT RAISE"):
+        await test_calendar_read_failure_is_red("connection", "calendar_read_failed", caplog)
 
 
 async def test_calendar_bounds_match_native_iso():

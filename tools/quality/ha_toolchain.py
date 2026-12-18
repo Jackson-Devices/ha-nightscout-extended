@@ -99,16 +99,14 @@ def check_coverage(sources: list[str], enforce: bool) -> int:
             print(f"Collecting branch coverage from {suite}.", flush=True)
             data_file = str(Path(scratch) / f".coverage.{suite}")
             junit = Path(scratch) / f"{suite}.xml"
-            if suite == "tests_ha":
-                flags = (*flags, f"--junitxml={junit}")
+            flags = (*flags, f"--junitxml={junit}")
             status = run_module(
                 "coverage", "run", f"--rcfile={COVERAGE_CONFIG}", f"--data-file={data_file}",
                 "-m", "pytest", suite, "-q", "-p", "no:cacheprovider", *flags,
             )
             if status:
                 return status
-            if suite == "tests_ha":
-                verify_required_cases("ha", junit)
+            verify_required_cases("ha" if suite == "tests_ha" else "api", junit)
             data = CoverageData(basename=data_file)
             data.read()
             if not data.has_arcs() or not any(data.arcs(path) for path in data.measured_files()):

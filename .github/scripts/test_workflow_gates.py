@@ -206,15 +206,30 @@ class WorkflowGateTests(unittest.TestCase):
 class RequiredCaseTests(unittest.TestCase):
     def test_required_case_gate_rejects_missing_duplicate_and_unsuccessful_cases(self):
         """The exact CLI used by CI must reject missing, skipped, failed and duplicate cases."""
+        flags = ("neither", "urgent-only", "warn-only", "both")
         suites = {
-            "ha": ("test_sgv_wiring", "test_timeago_all_flag_combinations_and_boundaries"),
-            "parity": ("test_stock_parity", "test_card_timeago_all_flags_native_matrix"),
+            "ha": [("test_sgv_wiring", f"test_timeago_all_flag_combinations_and_boundaries[{flag}]")
+                   for flag in flags],
+            "api": [("test_api_calendar_contracts", f"test_calendar_transport_mutation_controls[{name}]")
+                    for name in ("margin-13-hours", "sort-key", "eleventh-page")],
+            "parity": [
+                *(("test_stock_parity", f"test_card_timeago_all_flags_native_matrix[{flag}]") for flag in flags),
+                *(("test_treatment_calendar_range", f"test_calendar_read_failure_is_red[{case}]") for case in (
+                    "auth-calendar_read_failed", "connection-calendar_read_failed",
+                    "non_json-calendar_response_invalid",
+                    "bad_list-calendar_response_invalid", "bad_row-calendar_response_invalid",
+                    "stalled-calendar_cursor_stalled", "truncated-calendar_range_truncated",
+                )),
+                ("test_treatment_calendar_range", "test_calendar_cached_poll_fallback_mutation_is_rejected"),
+                ("test_treatment_calendar_range", "test_calendar_stock_window"),
+                ("test_treatment_calendar_range", "test_calendar_stock_busy_history_is_bounded"),
+                ("test_treatment_calendar_native", "test_shared_inputs_match_native_stock"),
+            ],
         }
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "report.xml"
-            for suite, (module, test) in suites.items():
-                cases = [f'<testcase classname="{module}" name="{test}[{flag}]"/>'
-                         for flag in ("neither", "urgent-only", "warn-only", "both")]
+            for suite, inventory in suites.items():
+                cases = [f'<testcase classname="{module}" name="{test}"/>' for module, test in inventory]
                 for label, contents, success in (
                     ("complete", cases, True),
                     ("missing", cases[:-1], False),
@@ -222,7 +237,7 @@ class RequiredCaseTests(unittest.TestCase):
                     ("skipped", cases[:-1] + [cases[-1][:-2] + "><skipped/></testcase>"], False),
                     ("failed", cases[:-1] + [cases[-1][:-2] + "><failure/></testcase>"], False),
                     ("error", cases[:-1] + [cases[-1][:-2] + "><error/></testcase>"], False),
-                    ("wrong module", [case.replace(module, "other") for case in cases], False),
+                    ("wrong module", [case.replace('classname="', 'classname="other_') for case in cases], False),
                     ("empty", [], False),
                 ):
                     with self.subTest(suite=suite, scenario=label):

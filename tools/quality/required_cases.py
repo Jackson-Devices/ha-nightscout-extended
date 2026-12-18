@@ -7,35 +7,56 @@ import xml.etree.ElementTree as ET
 
 
 FLAGS = ("neither", "urgent-only", "warn-only", "both")
+MUTANTS = ("margin-13-hours", "sort-key", "eleventh-page")
+RED_PATHS = (
+    "auth-calendar_read_failed", "connection-calendar_read_failed", "non_json-calendar_response_invalid",
+    "bad_list-calendar_response_invalid", "bad_row-calendar_response_invalid", "stalled-calendar_cursor_stalled",
+    "truncated-calendar_range_truncated",
+)
+
+
+def cases(module, test, ids):
+    return {(module, f"{test}[{item}]") for item in ids}
+
+
 SUITES = {
-    "ha": ("test_sgv_wiring", "test_timeago_all_flag_combinations_and_boundaries"),
-    "parity": ("test_stock_parity", "test_card_timeago_all_flags_native_matrix"),
+    "ha": cases("test_sgv_wiring", "test_timeago_all_flag_combinations_and_boundaries", FLAGS),
+    "api": cases("test_api_calendar_contracts", "test_calendar_transport_mutation_controls", MUTANTS),
+    "parity": (
+        cases("test_stock_parity", "test_card_timeago_all_flags_native_matrix", FLAGS)
+        | cases("test_treatment_calendar_range", "test_calendar_read_failure_is_red", RED_PATHS)
+        | {
+            ("test_treatment_calendar_range", "test_calendar_cached_poll_fallback_mutation_is_rejected"),
+            ("test_treatment_calendar_range", "test_calendar_stock_window"),
+            ("test_treatment_calendar_range", "test_calendar_stock_busy_history_is_bounded"),
+            ("test_treatment_calendar_native", "test_shared_inputs_match_native_stock"),
+        }
+    ),
 }
 
 
 def verify(suite: str, path: Path) -> None:
     """Read the fresh, local JUnit report from the real pytest invocation."""
-    module, test = SUITES[suite]
-    required = {f"{test}[{flag}]" for flag in FLAGS}
+    required = SUITES[suite]
     data = path.read_bytes()
     if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
         raise ValueError("Unexpected XML declaration in pytest report")
     root = ET.fromstring(data)
     if root.tag not in {"testsuite", "testsuites"}:
         raise ValueError("Expected a pytest JUnit report")
-    counts: Counter[str] = Counter()
+    counts: Counter[tuple[str, str]] = Counter()
     invalid = []
     for case in root.iter("testcase"):
-        name = case.get("name", "")
-        if case.get("classname", "").split(".")[-1] != module or name not in required:
+        key = (case.get("classname", "").split(".")[-1], case.get("name", ""))
+        if key not in required:
             continue
-        counts[name] += 1
+        counts[key] += 1
         if any(child.tag in {"skipped", "error", "failure"} for child in case):
-            invalid.append(name)
+            invalid.append(key)
     missing = sorted(name for name in required if counts[name] != 1)
     if missing or invalid:
         raise ValueError(f"{suite}: missing/non-unique cases: {missing}; unsuccessful cases: {invalid}")
-    print(f"{suite}: all {len(required)} required Time Ago cases passed exactly once.")
+    print(f"{suite}: all {len(required)} required cases passed exactly once.")
 
 
 if __name__ == "__main__":
