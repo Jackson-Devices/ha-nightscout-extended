@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import re
 import time
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 import aiohttp
@@ -27,6 +28,8 @@ from custom_components.nightscout_extended.api import NightscoutClient
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
 from .conftest import BASE_URL, HERE, ROOT, approved_exceptions, node, note_exception, report
+from .stock_contract import StockContract
+from .version_stock import named_read_subject, read_subject
 
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
 MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
@@ -690,6 +693,92 @@ async def test_card_timeago_all_flags_native_matrix(
             mismatches.append({"age_ms": age, "what": "freshness paint", "nightscout": expected_paint,
                                "card": actual_paint})
     assert not mismatches, report(mismatches)
+
+
+@pytest.mark.parametrize(
+    ("raw", "units", "expected", "error"),
+    [
+        (146, None, 146, None),
+        (10, "mmol/L", None, 10),
+        (39, None, 39, None),
+        (38, None, None, 38),
+        ("155", None, 155, None),
+        (0, None, 120, None),
+    ],
+    ids=["normal", "mmol-labelled", "39", "38", "numeric-string", "numeric-zero"],
+)
+async def test_v3_raw_only_glucose_matches_stock_bgnow(stock, seeded, native_lib, raw, units, expected, error):
+    """Original AC-4.1: actual stock v3 reads select the same sample as native bgnow, without v2 fallback."""
+    from custom_components.nightscout_extended import api
+
+    if not hasattr(api.NightscoutClient, "_v3_glucose") or not hasattr(api, "_apply_v3_glucose"):
+        pytest.fail("installed product does not implement the v3 raw selection path")
+    device = "parity-v3-raw-only"
+    selector = json.dumps({"device": device})
+    collection = "/api/v1/entries.json?" + urlencode({"find[device]": device, "count": 10})
+    assert not stock.get(collection), "raw v3 test rows already present"
+    newest = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+    control = newest - timedelta(minutes=5)
+    rows = [
+        {"type": "sgv", "sgv": value, "date": int(when.timestamp() * 1000), "dateString": _iso(when),
+         "direction": "Flat", "device": device}
+        for value, when in ((120, control), (raw, newest))
+    ]
+    if units is not None:
+        rows[-1]["units"] = units
+    selected = control if raw == 0 else newest
+    selected_ms = int(selected.timestamp() * 1000)
+    try:
+        # Direct storage preserves the string, numeric zero and unit label which the v1 writer might normalise.
+        saved_selector = json.dumps({"device": device, "date": rows[-1]["date"]})
+        expected_type = "string" if isinstance(raw, str) else "number"
+        stock.mongo(f"assert(db.entries.insertMany({json.dumps(rows, indent=2)}).acknowledged);\n"
+                    f"assert.eq(db.entries.countDocuments({selector}), 2);\n"
+                    f"var saved = db.entries.findOne({saved_selector});\n"
+                    f"assert.eq(typeof saved.sgv, {json.dumps(expected_type)});\n"
+                    f"assert.eq(saved.sgv, {json.dumps(raw)});\n"
+                    f"assert.eq(saved.units || null, {json.dumps(units)});")
+        if error is None:
+            native = _wait_for_bgnow(stock, lambda bg: bg.get("mills") == selected_ms,
+                                     "report the raw v3 case's expected reading")
+            assert float(native["last"]) == expected
+        else:
+            native = _wait_for_bgnow(
+                stock, lambda bg: any(r.get("mills") == selected_ms for r in bg.get("errors", [])),
+                "report the raw v3 case's CGM error",
+            )
+            assert native.get("last") is None
+            assert any(r.get("mills") == selected_ms and r.get("mgdl") == error for r in native["errors"])
+
+        with named_read_subject(stock) as name:
+            reader = read_subject(stock, name, StockContract.from_stock_lib(native_lib))
+            async with aiohttp.ClientSession() as session:
+                client = api.NightscoutClient(session, BASE_URL, reader.access, api_version="v3")
+                await client.async_get_status()
+                assert client.uses_v3, "explicit v3 bootstrap was not selected"
+                request = client._request
+                raw_only = []
+
+                async def observe(path, *args, **kwargs):
+                    # Record booleans only, never a credential or the authorization request URL.
+                    raw_only.append(path == "/api/v3/entries")
+                    return await request(path, *args, **kwargs)
+
+                with patch.object(client, "_request", observe):
+                    sample = await client._v3_glucose(datetime.now(timezone.utc), None, None)
+                assert raw_only and all(raw_only), "raw selection attempted a non-v3-entries route"
+                data = api.NightscoutData()
+                api._apply_v3_glucose(data, sample)
+        assert data.glucose == expected
+        assert data.glucose_time == selected
+        assert data.cgm_error_code == error
+        assert data.alarm_glucose == (expected if error is None else error)
+        assert data.direction == "Flat"
+    finally:
+        stock.mongo(f"assert(db.entries.deleteMany({selector}).acknowledged);")
+        assert not stock.get(collection)
+        baseline = seeded["readings"][-1]["date"]
+        _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore bgnow after the raw v3 case")
 
 
 async def test_cgm_error_codes_show_what_nightscout_shows(hass: HomeAssistant, stock, seeded, native_lib):

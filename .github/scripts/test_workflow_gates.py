@@ -221,6 +221,9 @@ class RequiredCaseTests(unittest.TestCase):
                     for name in ("margin-13-hours", "sort-key", "eleventh-page")],
             "parity": [
                 *(("test_stock_parity", f"test_card_timeago_all_flags_native_matrix[{flag}]") for flag in flags),
+                *(("test_stock_parity", f"test_v3_raw_only_glucose_matches_stock_bgnow[{case}]") for case in (
+                    "normal", "mmol-labelled", "39", "38", "numeric-string", "numeric-zero",
+                )),
                 *(("test_treatment_calendar_range", f"test_calendar_read_failure_is_red[{case}]") for case in (
                     "auth-calendar_read_failed", "connection-calendar_read_failed",
                     "non_json-calendar_response_invalid",
