@@ -145,7 +145,8 @@ class WorkflowGateTests(unittest.TestCase):
         self.change(
             "parity.yml",
             lambda document: next(
-                step for step in document["jobs"]["stock"]["steps"] if step.get("name") == "Current product against native (gate)"
+                step for step in document["jobs"]["stock"]["steps"]
+                if step.get("name") == "Current product against native (gate)"
             ).update(run="exit 0"),
         )
         self.assert_rejected("stock must run the mandatory current-product parity suite and propagate failures")
