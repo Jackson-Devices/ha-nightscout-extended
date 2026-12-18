@@ -223,6 +223,20 @@ class RequiredCaseTests(unittest.TestCase):
                 *(("test_stock_parity", f"test_card_timeago_all_flags_native_matrix[{flag}]") for flag in flags),
                 *(("test_stock_parity", f"test_v3_raw_only_glucose_matches_stock_bgnow[{case}]") for case in (
                     "normal", "mmol-labelled", "39", "38", "numeric-string", "numeric-zero",
+                    "direction-canonical", "direction-lower", "direction-upper",
+                )),
+                *(("test_stock_parity", f"test_v3_direction_matches_native_plugin[{case}]") for case in (
+                    "TripleUp", "tripleup", "TRIPLEUP",
+                    "DoubleUp", "doubleup", "DOUBLEUP",
+                    "SingleUp", "singleup", "SINGLEUP",
+                    "FortyFiveUp", "fortyfiveup", "FORTYFIVEUP",
+                    "Flat", "flat", "FLAT",
+                    "FortyFiveDown", "fortyfivedown", "FORTYFIVEDOWN",
+                    "SingleDown", "singledown", "SINGLEDOWN",
+                    "DoubleDown", "doubledown", "DOUBLEDOWN",
+                    "TripleDown", "tripledown", "TRIPLEDOWN",
+                    "NONE", "none", "NOT COMPUTABLE",
+                    "not computable", "RATE OUT OF RANGE", "rate out of range",
                 )),
                 *(("test_treatment_calendar_range", f"test_calendar_read_failure_is_red[{case}]") for case in (
                     "auth-calendar_read_failed", "connection-calendar_read_failed",

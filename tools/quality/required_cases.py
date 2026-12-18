@@ -8,7 +8,21 @@ import xml.etree.ElementTree as ET
 
 FLAGS = ("neither", "urgent-only", "warn-only", "both")
 MUTANTS = ("margin-13-hours", "sort-key", "eleventh-page")
-V3_RAW = ("normal", "mmol-labelled", "39", "38", "numeric-string", "numeric-zero")
+V3_RAW = ("normal", "mmol-labelled", "39", "38", "numeric-string", "numeric-zero",
+          "direction-canonical", "direction-lower", "direction-upper")
+DIRECTIONS = (
+    "TripleUp", "tripleup", "TRIPLEUP",
+    "DoubleUp", "doubleup", "DOUBLEUP",
+    "SingleUp", "singleup", "SINGLEUP",
+    "FortyFiveUp", "fortyfiveup", "FORTYFIVEUP",
+    "Flat", "flat", "FLAT",
+    "FortyFiveDown", "fortyfivedown", "FORTYFIVEDOWN",
+    "SingleDown", "singledown", "SINGLEDOWN",
+    "DoubleDown", "doubledown", "DOUBLEDOWN",
+    "TripleDown", "tripledown", "TRIPLEDOWN",
+    "NONE", "none", "NOT COMPUTABLE",
+    "not computable", "RATE OUT OF RANGE", "rate out of range",
+)
 RED_PATHS = (
     "auth-calendar_read_failed", "connection-calendar_read_failed", "non_json-calendar_response_invalid",
     "bad_list-calendar_response_invalid", "bad_row-calendar_response_invalid", "stalled-calendar_cursor_stalled",
@@ -26,6 +40,7 @@ SUITES = {
     "parity": (
         cases("test_stock_parity", "test_card_timeago_all_flags_native_matrix", FLAGS)
         | cases("test_stock_parity", "test_v3_raw_only_glucose_matches_stock_bgnow", V3_RAW)
+        | cases("test_stock_parity", "test_v3_direction_matches_native_plugin", DIRECTIONS)
         | cases("test_treatment_calendar_range", "test_calendar_read_failure_is_red", RED_PATHS)
         | {
             ("test_treatment_calendar_range", "test_calendar_cached_poll_fallback_mutation_is_rejected"),

@@ -695,19 +695,50 @@ async def test_card_timeago_all_flags_native_matrix(
     assert not mismatches, report(mismatches)
 
 
+# Every exact stock direction and its upper/lower spellings, deduplicated.
+DIRECTION_SPELLINGS = tuple(dict.fromkeys(
+    variant
+    for canonical in (
+        "TripleUp", "DoubleUp", "SingleUp", "FortyFiveUp", "Flat", "FortyFiveDown",
+        "SingleDown", "DoubleDown", "TripleDown", "NONE", "NOT COMPUTABLE", "RATE OUT OF RANGE",
+    )
+    for variant in (canonical, canonical.lower(), canonical.upper())
+))
+
+
+@pytest.mark.parametrize("direction", DIRECTION_SPELLINGS)
+def test_v3_direction_matches_native_plugin(native_lib, direction):
+    """Stock directions are case-sensitive, including the unknown-direction fallback."""
+    from custom_components.nightscout_extended import api
+
+    native = node(HERE / "js" / "native_direction.mjs", {"lib": str(native_lib), "direction": direction})
+    assert native["value"] == direction, "stock direction oracle did not preserve the supplied case"
+    data = api.NightscoutData()
+    api._apply_v3_glucose(data, (datetime(2025, 1, 1, tzinfo=timezone.utc), 120.0, direction))
+    assert data.direction == native["value"], report([
+        {"what": "v3 direction case", "stock": native["value"], "integration": data.direction},
+    ])
+
+
 @pytest.mark.parametrize(
-    ("raw", "units", "expected", "error"),
+    ("raw", "units", "expected", "error", "direction"),
     [
-        (146, None, 146, None),
-        (10, "mmol/L", None, 10),
-        (39, None, 39, None),
-        (38, None, None, 38),
-        ("155", None, 155, None),
-        (0, None, 120, None),
+        (146, None, 146, None, "Flat"),
+        (10, "mmol/L", None, 10, "Flat"),
+        (39, None, 39, None, "Flat"),
+        (38, None, None, 38, "Flat"),
+        ("155", None, 155, None, "Flat"),
+        (0, None, 120, None, "Flat"),
+        (146, None, 146, None, "TripleUp"),
+        (146, None, 146, None, "tripleup"),
+        (146, None, 146, None, "TRIPLEUP"),
     ],
-    ids=["normal", "mmol-labelled", "39", "38", "numeric-string", "numeric-zero"],
+    ids=["normal", "mmol-labelled", "39", "38", "numeric-string", "numeric-zero",
+         "direction-canonical", "direction-lower", "direction-upper"],
 )
-async def test_v3_raw_only_glucose_matches_stock_bgnow(stock, seeded, native_lib, raw, units, expected, error):
+async def test_v3_raw_only_glucose_matches_stock_bgnow(
+    stock, seeded, native_lib, raw, units, expected, error, direction,
+):
     """Original AC-4.1: actual stock v3 reads select the same sample as native bgnow, without v2 fallback."""
     from custom_components.nightscout_extended import api
 
@@ -721,7 +752,7 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(stock, seeded, native_lib
     control = newest - timedelta(minutes=5)
     rows = [
         {"type": "sgv", "sgv": value, "date": int(when.timestamp() * 1000), "dateString": _iso(when),
-         "direction": "Flat", "device": device}
+         "direction": direction, "device": device}
         for value, when in ((120, control), (raw, newest))
     ]
     if units is not None:
@@ -737,7 +768,8 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(stock, seeded, native_lib
                     f"var saved = db.entries.findOne({saved_selector});\n"
                     f"assert.eq(typeof saved.sgv, {json.dumps(expected_type)});\n"
                     f"assert.eq(saved.sgv, {json.dumps(raw)});\n"
-                    f"assert.eq(saved.units || null, {json.dumps(units)});")
+                    f"assert.eq(saved.units || null, {json.dumps(units)});\n"
+                    f"assert.eq(saved.direction, {json.dumps(direction)});")
         if error is None:
             native = _wait_for_bgnow(stock, lambda bg: bg.get("mills") == selected_ms,
                                      "report the raw v3 case's expected reading")
@@ -773,7 +805,11 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(stock, seeded, native_lib
         assert data.glucose_time == selected
         assert data.cgm_error_code == error
         assert data.alarm_glucose == (expected if error is None else error)
-        assert data.direction == "Flat"
+        if error is None and direction != "Flat":
+            direction_property = stock.get("/api/v2/properties/direction")["direction"]
+            assert direction_property["value"] == direction
+            assert data.direction == direction_property["value"]
+        assert data.direction == direction
     finally:
         stock.mongo(f"assert(db.entries.deleteMany({selector}).acknowledged);")
         assert not stock.get(collection)
