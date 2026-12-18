@@ -42,7 +42,65 @@ class RunnerContract(unittest.TestCase):
     def test_daemon_is_not_a_native_result(self):
         with patch.object(runner, "probe_docker", return_value=runner.capability("docker", True, "ready")):
             _, report = self.cli()
+        self.assertEqual(report["native"]["status"], "missing")
+        with patch.object(runner, "probe_docker", return_value=runner.capability("docker", True, "ready")), \
+                patch.object(runner, "probe_bash", return_value=runner.capability("bash", True, "ready")):
+            _, report = self.cli()
         self.assertEqual(report["native"]["status"], "unverified")
+
+    def test_platform_venv_paths_and_private_uv_directories(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertEqual(runner.venv_python(root, system="Windows"), root / "Scripts/python.exe")
+            self.assertEqual(runner.venv_python(root, system="Linux"), root / "bin/python")
+            self.assertEqual(runner.venv_python(root, system="Darwin"), root / "bin/python")
+            with patch.dict(runner.os.environ, {"UV_CACHE_DIR": "shared", "UV_PYTHON_INSTALL_DIR": "shared",
+                                               "UV_OFFLINE": "1"}):
+                env = runner.private_uv_environment(root)
+            self.assertEqual(env["UV_CACHE_DIR"], str(root / "uv-cache"))
+            self.assertEqual(env["UV_PYTHON_INSTALL_DIR"], str(root / "uv-python"))
+            self.assertEqual(env["UV_OFFLINE"], "1")
+
+    def test_explicit_interpreter_is_verified_not_inferred(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            binary = str(Path(temporary) / "python")
+            with patch.dict(runner.os.environ, {"QUAL_PYTHON_313": binary}), patch.object(
+                runner, "_version", return_value=(True, "3.13.12")
+            ) as version:
+                self.assertEqual(runner.probe_python("3.13")["status"], "present")
+                self.assertEqual(version.call_args.args[0][0], binary)
+                for wrong in ("3.12.10", "3.13.fake", "3.13.0rc1"):
+                    version.return_value = (True, wrong)
+                    self.assertEqual(runner.probe_python("3.13")["status"], "missing")
+            with patch.dict(runner.os.environ, {"QUAL_PYTHON_313": "relative/python"}):
+                self.assertEqual(runner.probe_python("3.13")["status"], "missing")
+
+    def test_bash_probe_checks_execution_not_just_path(self):
+        for code, output, status in ((0, "qualification-bash-ok", "present"), (0, "wrong", "missing"),
+                                     (1, "qualification-bash-ok", "missing"), (127, "OSError", "missing")):
+            with self.subTest(code=code, output=output), patch.object(
+                runner.shutil, "which", return_value="bash"
+            ), patch.object(runner, "_run", return_value=(code, output)):
+                self.assertEqual(runner.probe_bash()["status"], status)
+        code, report = self.cli("--require", "bash")
+        self.assertNotEqual(code, 0)
+        self.assertIn("bash", report["missing_required"])
+
+    def test_node_version_requires_actual_semver(self):
+        for detail, expected in (("v24.18.0", "present"), ("v22.24.0", "missing"), ("v24.fake", "missing"),
+                                 ("v24.1.2-rc", "missing"), ("v24.1", "missing")):
+            with patch.object(runner.shutil, "which", return_value="node"), patch.object(
+                runner, "_version", return_value=(True, detail)
+            ):
+                self.assertEqual(runner.probe_node()["status"], expected)
+
+    def test_cache_must_be_outside_product_checkout(self):
+        with tempfile.TemporaryDirectory() as temporary, redirect_stdout(io.StringIO()) as out:
+            root = Path(temporary)
+            code = runner.main(["--root", str(root), "--cache", str(root / "cache")])
+            self.assertNotEqual(code, 0)
+            self.assertIn("outside", json.loads(out.getvalue())["error"])
+            self.assertFalse((root / "cache").exists())
 
     def test_fingerprint_detects_changed_workload(self):
         _, report = self.cli()
@@ -67,13 +125,16 @@ class RunnerContract(unittest.TestCase):
     def test_provision_consumes_group_keys_and_checks_warm_install(self):
         calls = []
 
-        def command(argv):
-            calls.append(argv)
+        def command(argv, **kwargs):
+            calls.append((argv, kwargs))
             return 0, ""
 
-        with tempfile.TemporaryDirectory() as temp, patch.object(runner.shutil, "which", return_value="uv"), \
+        with tempfile.TemporaryDirectory() as temp, patch.dict(runner.os.environ, {}), \
+                patch.object(runner.shutil, "which", return_value="uv"), \
                 patch.object(runner, "_run", side_effect=command), \
                 patch.object(runner, "_installed", return_value="measured") as measure:
+            for name in ("QUAL_PYTHON_313", "QUAL_PYTHON_314"):
+                runner.os.environ.pop(name, None)
             root = Path(temp)
             for group in ("api", "ha"):
                 for name in runner.GROUPS[group]["requirements"]:
@@ -86,6 +147,10 @@ class RunnerContract(unittest.TestCase):
 
             cold, _ = run()
             self.assertEqual(len(calls), 4)
+            self.assertEqual([args[3] for args, _ in calls if args[1] == "venv"], ["3.13.1", "3.14.1"])
+            for _, kwargs in calls:
+                self.assertEqual(kwargs["env"]["UV_CACHE_DIR"], str(root / "cache/uv-cache"))
+                self.assertEqual(kwargs["env"]["UV_PYTHON_INSTALL_DIR"], str(root / "cache/uv-python"))
             self.assertEqual(run()[0], cold)
             self.assertEqual(len(calls), 4)
             (root / "tests/requirements.txt").write_text("changed", encoding="utf-8")

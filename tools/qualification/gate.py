@@ -20,6 +20,13 @@ REQUIRED = {
     "HarnessAcceptanceTest.test_shared_port_and_retarget_fail_closed",
     "QueueAcceptanceTest.test_interrupt_and_resume_does_not_dispatch_twice",
     "RunnerContract.test_provision_consumes_group_keys_and_checks_warm_install",
+    "RunnerContract.test_platform_venv_paths_and_private_uv_directories",
+    "RunnerContract.test_explicit_interpreter_is_verified_not_inferred",
+    "RunnerContract.test_bash_probe_checks_execution_not_just_path",
+    "RunnerContract.test_cache_must_be_outside_product_checkout",
+    "RunnerContract.test_node_version_requires_actual_semver",
+    "BootstrapAcceptanceTest.test_node_22_is_not_accepted_as_node_24",
+    "RunnerContract.test_daemon_is_not_a_native_result",
 }
 
 

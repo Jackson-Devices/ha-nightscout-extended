@@ -33,9 +33,9 @@ PINS = {
 }
 
 
-def _run(command: list[str], cwd: Path | None = None) -> tuple[int, str]:
+def _run(command: list[str], cwd: Path | None = None, *, env: dict[str, str] | None = None) -> tuple[int, str]:
     try:
-        done = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False, timeout=600)
+        done = subprocess.run(command, cwd=cwd, env=env, text=True, capture_output=True, check=False, timeout=600)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 127, type(exc).__name__
     text = (done.stdout or "") + (done.stderr or "")
@@ -53,11 +53,14 @@ def capability(name: str, present: bool, detail: str) -> dict[str, str]:
 
 
 def probe_python(major_minor: str) -> dict[str, str]:
-    binary = shutil.which(f"python{major_minor}")
+    override = os.environ.get(f"QUAL_PYTHON_{major_minor.replace('.', '')}")
+    if override is not None and not Path(override).is_absolute():
+        return capability(f"python{major_minor}", False, "explicit interpreter must be an absolute path")
+    binary = override if override is not None else shutil.which(f"python{major_minor}")
     if binary is None:
         return capability(f"python{major_minor}", False, f"python{major_minor} is not on PATH")
     ok, detail = _version([binary, "-c", "import sys; print(sys.version.split()[0])"])
-    if not ok or not detail.startswith(major_minor + "."):
+    if not ok or not re.fullmatch(re.escape(major_minor) + r"\.[0-9]+", detail):
         return capability(f"python{major_minor}", False, detail or f"{binary} is not {major_minor}")
     return capability(f"python{major_minor}", True, detail)
 
@@ -67,7 +70,7 @@ def probe_node() -> dict[str, str]:
     if binary is None:
         return capability("node24", False, "node is not on PATH")
     ok, detail = _version([binary, "--version"])
-    if not ok or not detail.startswith("v24."):
+    if not ok or not re.fullmatch(r"v24\.[0-9]+\.[0-9]+", detail):
         return capability("node24", False, f"reported {detail or 'no version'}")
     return capability("node24", True, detail)
 
@@ -91,6 +94,28 @@ def probe_command(name: str, command: list[str]) -> dict[str, str]:
     if not ok:
         return capability(name, False, detail or f"{command[0]} failed")
     return capability(name, True, detail)
+
+
+def probe_bash() -> dict[str, str]:
+    """Require an executing shell, not a WSL launcher or an inaccessible executable."""
+    binary = shutil.which("bash")
+    if binary is None:
+        return capability("bash", False, "bash is not on PATH")
+    marker = "qualification-bash-ok"
+    code, output = _run([binary, "--noprofile", "--norc", "-c", f"printf %s {marker}"])
+    if code or output != marker:
+        return capability("bash", False, f"shell execution failed or returned unexpected output (exit {code})")
+    return capability("bash", True, "shell execution succeeded")
+
+
+def venv_python(path: Path, *, system: str | None = None) -> Path:
+    """Virtual-environment executable layout is a host property, not a provider property."""
+    return path / ("Scripts/python.exe" if (system or platform.system()) == "Windows" else "bin/python")
+
+
+def private_uv_environment(cache: Path) -> dict[str, str]:
+    """Keep uv package and interpreter state in the same task-owned cache."""
+    return dict(os.environ, UV_CACHE_DIR=str(cache / "uv-cache"), UV_PYTHON_INSTALL_DIR=str(cache / "uv-python"))
 
 
 def requirement_pins(root: Path) -> dict[str, str]:
@@ -179,6 +204,7 @@ def provision(root: Path, cache: Path, versions: dict[str, str]) -> tuple[dict, 
     if uv is None:
         raise RuntimeError("uv is not on PATH")
     pythons, groups = {}, {}
+    env = private_uv_environment(cache)
     for name in ("api", "ha"):
         spec = GROUPS[name]
         version = versions[spec["python"]]
@@ -197,13 +223,14 @@ def provision(root: Path, cache: Path, versions: dict[str, str]) -> tuple[dict, 
         else:
             path = Path(tempfile.mkdtemp(prefix="env-", dir=parent))
             args = [arg for rel in spec["requirements"] for arg in ("-r", str(root / rel))]
+            interpreter = os.environ.get(f"QUAL_PYTHON_{spec['python'].replace('.', '')}", version)
             for command in (
-                [uv, "venv", "--python", f"python{spec['python']}", str(path)],
-                [uv, "pip", "install", "--python", str(path / "bin/python"), *args],
+                [uv, "venv", "--python", interpreter, str(path)],
+                [uv, "pip", "install", "--python", str(venv_python(path)), *args],
             ):
-                if _run(command)[0]:
+                if _run(command, env=env)[0]:
                     raise RuntimeError(f"{name}: provisioning failed at uv {command[1]}")
-        binary = path / "bin/python"
+        binary = venv_python(path)
         digest = _installed(binary, name, version)
         if hit:
             if saved.get("packages") != digest:
@@ -219,7 +246,7 @@ def provision(root: Path, cache: Path, versions: dict[str, str]) -> tuple[dict, 
 
 def build_report(root: Path, provider: str, cache: Path, *, collect: bool) -> dict:
     capabilities = [
-        probe_python("3.13"), probe_python("3.14"), probe_node(),
+        probe_python("3.13"), probe_python("3.14"), probe_node(), probe_bash(),
         probe_command("uv", ["uv", "--version"]),
         probe_command("shellcheck", ["shellcheck", "--version"]),
         probe_command("git", ["git", "--version"]), probe_docker(),
@@ -244,6 +271,7 @@ def build_report(root: Path, provider: str, cache: Path, *, collect: bool) -> di
     hits = sum(group["reused"] for group in groups.values())
     git_code, head = _run(["git", "rev-parse", "HEAD"], cwd=root)
     status_code, status = _run(["git", "status", "--porcelain"], cwd=root)
+    missing_native = [name for name in ("docker", "bash") if by_name[name]["status"] != "present"]
     return {
         "format": "qualification-runner/2",
         "provider": provider,
@@ -253,7 +281,7 @@ def build_report(root: Path, provider: str, cache: Path, *, collect: bool) -> di
         "capabilities": capabilities,
         "pins": {"requirements": requirement_pins(root), **PINS},
         "test_ids": test_ids,
-        "native": {"status": "unverified" if by_name["docker"]["status"] == "present" else "missing"},
+        "native": {"status": "missing" if missing_native else "unverified", "missing": missing_native},
         "pythons": pythons,
     }
 
@@ -306,7 +334,10 @@ def main(argv: list[str] | None = None) -> int:
         return check_fixture(args.check_fixture)
     collect = args.collect or args.representative or os.environ.get("QUAL_PROVISION") == "1"
     try:
-        report = build_report(args.root.resolve(), args.provider, args.cache.resolve(), collect=collect)
+        root, cache = args.root.resolve(), args.cache.resolve()
+        if cache.is_relative_to(root):
+            raise ValueError("qualification cache must be outside the product checkout")
+        report = build_report(root, args.provider, cache, collect=collect)
         pythons = report.pop("pythons")
         if args.representative and pythons and node_is_24():
             report["representative"] = representative(args.root, pythons["api"], pythons["ha"], "node")

@@ -138,6 +138,35 @@ Read [the harness contract](HARNESS.md) before interpreting a report. When using
 
 `--provider` is an optional descriptive string. Omit it freely. Existing shell aliases only supply this metadata. It cannot grant access, select tests or change agreement. Repeat `--require` for tool probes such as `git`, `docker` or `shellcheck`. Unknown names and missing requested tools fail. Docker availability never grants native parity. A browser probe recognises the configured Chrome executable only. Document an independent browser check when appropriate.
 
+### Native Windows and restricted hosts
+
+The complete shell/Docker lifecycle still requires a working Linux-compatible environment; Windows or a
+provider label is neither an exemption nor an automatic failure. Inventory and standalone Python/Node
+checks may run natively. The actual Bash probe executes a sentinel command: an inaccessible WSL launcher
+or Git Bash fails. Require it explicitly with `--require bash --require docker` for native work, and still
+run the native stock comparisons separately. Docker availability alone does not earn native credit.
+
+For a Windows runner with CPython 3.13 and 3.14 installed at explicit paths, set
+`QUAL_PYTHON_313` and `QUAL_PYTHON_314` to their absolute executable paths (PowerShell example below).
+The version probe executes those binaries and rejects a mismatched or prerelease version; the provisioner
+uses the measured exact version or explicit path. It selects `Scripts/python.exe` on Windows and
+`bin/python` on POSIX. uv package and managed-interpreter directories are private children of the
+task-owned cache, not implicit shared AppData. `UV_OFFLINE=1` is preserved. A cache located inside the
+target checkout is rejected before provisioning.
+
+```powershell
+$env:QUAL_PYTHON_313 = 'C:\Python313\python.exe'
+$env:QUAL_PYTHON_314 = 'C:\Python314\python.exe'
+python -B -m tools.qualification.bootstrap --cache C:\workspace\private-ns-run-cache
+# Add --representative only when both interpreters, Node 24 and uv are reported present.
+# Full qualification additionally requires the shell/Docker lifecycle tests.
+```
+
+The paths above are examples, not installed-interpreter claims. A missing shell or interpreter is an
+explicit blocker: do not skip its acceptance test or substitute mocked observations for full qualification.
+The Node-22 rejection fixture uses a real platform-correct launcher. The full gate continues to require
+every test, including the cold/warm and shell isolation controls.
+
 ## Engineering status
 
 | Work | Enforced here | Remaining proof |

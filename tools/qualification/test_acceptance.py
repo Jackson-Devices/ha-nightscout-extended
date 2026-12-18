@@ -9,11 +9,14 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
 from tests_parity.runtime import allocate, port_for
-from tools.qualification.bootstrap import check_fixture, comparable, probe_node, representative_status
+from tools.qualification.bootstrap import (
+    check_fixture, comparable, private_uv_environment, probe_bash, probe_node, representative_status, venv_python,
+)
 from tools.qualification.cache import cache_is_clean, fixture_digest, keys_for, rebuilds
 from tools.qualification.queue import dispatch, load_ledger, save_ledger, validate_receipt
 
@@ -171,7 +174,7 @@ class CacheAcceptanceTest(unittest.TestCase):
             self.fail("uv is required to prove offline installation")
         with tempfile.TemporaryDirectory() as temporary:
             cache = Path(temporary)
-            env = dict(os.environ, UV_CACHE_DIR=str(cache / "uv"))
+            env = private_uv_environment(cache)
             # Use a new environment. Reinstalling an already satisfied package proves nothing.
             for mode in ("online", "offline"):
                 path = cache / mode
@@ -179,8 +182,8 @@ class CacheAcceptanceTest(unittest.TestCase):
                     env["UV_OFFLINE"] = "1"
                 for args in (
                     ["venv", "--python", "python3.13", str(path)],
-                    ["pip", "install", "--python", str(path / "bin/python"), "-r", "tests/requirements.txt"],
-                    ["pip", "check", "--python", str(path / "bin/python")],
+                    ["pip", "install", "--python", str(venv_python(path)), "-r", "tests/requirements.txt"],
+                    ["pip", "check", "--python", str(venv_python(path))],
                 ):
                     done = subprocess.run([uv, *args], cwd=ROOT, check=False, text=True, capture_output=True, env=env)
                     self.assertEqual(done.returncode, 0, done.stderr)
@@ -188,11 +191,15 @@ class CacheAcceptanceTest(unittest.TestCase):
 
 
 class HarnessAcceptanceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        capability = probe_bash()
+        self.assertEqual(capability["status"], "present", capability["detail"])
+
     def test_python_and_shell_ports_match_and_runs_stay_isolated(self) -> None:
         ids = ["0000000a", "0000000b", "abcdef10"]
         for run_id in ids:
             python_port = subprocess.check_output(
-                ["python3", str(ROOT / "tests_parity/runtime.py"), "port", "--run-id", run_id],
+                [sys.executable, str(ROOT / "tests_parity/runtime.py"), "port", "--run-id", run_id],
                 text=True,
             ).strip()
             shell_port = subprocess.check_output(
@@ -201,10 +208,10 @@ class HarnessAcceptanceTest(unittest.TestCase):
             ).strip()
             self.assertEqual(python_port, shell_port)
         first = subprocess.check_output(
-            ["python3", str(ROOT / "tests_parity/runtime.py"), "port", "--run-id", ids[0]], text=True,
+            [sys.executable, str(ROOT / "tests_parity/runtime.py"), "port", "--run-id", ids[0]], text=True,
         )
         second = subprocess.check_output(
-            ["python3", str(ROOT / "tests_parity/runtime.py"), "port", "--run-id", ids[1]], text=True,
+            [sys.executable, str(ROOT / "tests_parity/runtime.py"), "port", "--run-id", ids[1]], text=True,
         )
         self.assertNotEqual(first, second)
         with tempfile.TemporaryDirectory() as temporary:
@@ -340,9 +347,13 @@ class HarnessAcceptanceTest(unittest.TestCase):
 class BootstrapAcceptanceTest(unittest.TestCase):
     def test_node_22_is_not_accepted_as_node_24(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            binary = Path(temporary) / "node"
-            binary.write_text("#!/bin/sh\necho v22.24.0\n")
-            binary.chmod(0o755)
+            if os.name == "nt":
+                binary = Path(temporary) / "node.cmd"
+                binary.write_text("@echo off\necho v22.24.0\n")
+            else:
+                binary = Path(temporary) / "node"
+                binary.write_text("#!/bin/sh\necho v22.24.0\n")
+                binary.chmod(0o755)
             previous = os.environ.get("PATH")
             os.environ["PATH"] = temporary + os.pathsep + (previous or "")
             try:
@@ -382,6 +393,8 @@ class BootstrapAcceptanceTest(unittest.TestCase):
 
     def test_providers_agree_on_cold_and_cached_runs(self) -> None:
         # All invocations here share one host. Labels cannot attest to different providers.
+        capability = probe_bash()
+        self.assertEqual(capability["status"], "present", capability["detail"])
         with tempfile.TemporaryDirectory() as temporary:
             reports = []
             bootstrap = ROOT / "tools/qualification/bootstrap.py"
@@ -389,7 +402,7 @@ class BootstrapAcceptanceTest(unittest.TestCase):
                 if index < 2:
                     command = ["bash", str(bootstrap.with_name(f"{label}.sh"))]
                 else:
-                    command = ["python3", str(bootstrap)]
+                    command = [sys.executable, str(bootstrap)]
                     if label:
                         command.extend(["--provider", label])
                 for expected in ("cold", "cached"):
