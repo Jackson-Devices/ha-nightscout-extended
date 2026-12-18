@@ -77,7 +77,10 @@ def contract(pr, check_base=True):
     raw, oracle = (blob(head, path) for path in files)
     require(len(raw) <= 2_000_000 and len(oracle) <= 500_000, "oversized specification")
     doc = parse(raw)
-    keys(doc, "pr target base stock image paths rollback assertions criteria universal mutation")
+    fields = "pr target base stock image paths rollback assertions criteria universal mutation"
+    if "native_regressions" in doc:
+        fields += " native_regressions"
+    keys(doc, fields)
     require(type(doc["pr"]) is int and doc["pr"] == pr["number"]
             and doc["target"] == pr["base"]["ref"]
             and (not check_base or doc["base"] == pr["base"]["sha"]),
@@ -88,6 +91,31 @@ def contract(pr, check_base=True):
     enforce_history(doc)
     spec_hash = digest([REPO_ID, sha256(raw).hexdigest(), sha256(oracle).hexdigest()])
     return doc, expected, spec_hash
+
+
+def native_regression_scope(doc, changed, head):
+    """Permit frozen, new test modules, never existing harness edits.
+
+    The independent READY/DONE reviews bind the complete new module bytes via
+    the contract digest. This does not make execution of candidate tests trusted.
+    """
+    declared = doc.get("native_regressions", {})
+    require(type(declared) is dict, "invalid native regression register")
+    native = {p for p in changed if p.startswith("tests_parity/")}
+    require(set(declared) == native, "native regression scope must be exact")
+    for path, expected in declared.items():
+        require(re.fullmatch(r"tests_parity/test_[a-z0-9_]+[.]py", path) is not None,
+                "native regression must be a new flat test module")
+        require(type(expected) is str and re.fullmatch(r"[a-f0-9]{64}", expected) is not None,
+                "native regression digest must be SHA256")
+        require(not git("ls-tree", "-r", "--name-only", doc["base"], "--", path).strip(),
+                "existing native tests and harness must not change")
+        tree = git("ls-tree", head, "--", path).decode().split()
+        require(len(tree) == 4 and tree[:2] == ["100644", "blob"] and tree[3] == path,
+                "native regression must be a regular file")
+        require(sha256(blob(head, path)).hexdigest() == expected,
+                "native regression does not match frozen bytes")
+    return native
 
 
 def scope(doc, changed, head):
@@ -104,12 +132,16 @@ def scope(doc, changed, head):
     product = any(p.startswith("custom_components/") for p in changed)
     require("tests_parity/exceptions.json" not in changed, "exception changes require separate owner governance")
     if product:
-        require(not any(p.startswith(PROTECTED) for p in changed), "product and policy edits must be separate")
+        native = native_regression_scope(doc, changed, head)
+        require(not any(p.startswith(PROTECTED) for p in changed - native),
+                "product and policy edits must be separate")
         require({"CHANGELOG.md", "README.md", MANIFEST} <= changed, "missing product release metadata")
         revision = parse(blob(head, MANIFEST))["version"]
         require(revision and revision != parse(blob(doc["base"], MANIFEST))["version"], "version unchanged")
         if CARD in changed:
             require(f'const CARD_VERSION = "{revision}"' in blob(head, CARD).decode(), "card version mismatch")
+    else:
+        require("native_regressions" not in doc, "native regression register is product-only")
     for path in changed:
         if path.startswith(("tests/", "tests_ha/", "tests_js/", "tests_parity/")):
             diff = git("diff", "--no-renames", "--unified=0", doc["base"], head, "--", path).decode()

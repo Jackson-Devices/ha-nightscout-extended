@@ -121,6 +121,43 @@ class AcceptanceControls(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.scope(doc, set(doc["paths"]), HEAD)
 
+    def test_new_native_regression_scope(self):
+        path = "tests_parity/test_regression.py"
+        content = b"def test_real():\n    assert True\n"
+        doc = specification()
+        doc["native_regressions"] = {path: gate.sha256(content).hexdigest()}
+
+        def tree(*args):
+            if args[1] == "-r":
+                return b""
+            return f"100644 blob {'a' * 40}\t{path}\n".encode()
+
+        with patch.object(gate, "git", side_effect=tree), patch.object(gate, "blob", return_value=content):
+            self.assertEqual(gate.native_regression_scope(doc, {path}, HEAD), {path})
+            for actual in (set(), {path, "tests_parity/conftest.py"}):
+                with self.assertRaises(ValueError):
+                    gate.native_regression_scope(doc, actual, HEAD)
+            with patch.object(gate, "blob", return_value=content + b"# changed"):
+                with self.assertRaisesRegex(ValueError, "frozen bytes"):
+                    gate.native_regression_scope(doc, {path}, HEAD)
+        with patch.object(gate, "git", return_value=path.encode()):
+            with self.assertRaisesRegex(ValueError, "existing native"):
+                gate.native_regression_scope(doc, {path}, HEAD)
+        for unsafe in ("tests_parity/conftest.py", "tests_parity/exceptions.json",
+                       "tests_parity/sub/test_regression.py"):
+            doc["native_regressions"] = {unsafe: "a" * 64}
+            with self.assertRaisesRegex(ValueError, "new flat test module"):
+                gate.native_regression_scope(doc, {unsafe}, HEAD)
+
+    def test_native_regression_does_not_relax_policy(self):
+        path = "tests_parity/test_regression.py"
+        doc = specification()
+        doc["paths"] += ["custom_components/example.py", path, ".github/workflows/validate.yml"]
+        doc["native_regressions"] = {path: "a" * 64}
+        with patch.object(gate, "native_regression_scope", return_value={path}):
+            with self.assertRaisesRegex(ValueError, "product and policy"):
+                gate.scope(doc, set(doc["paths"]), HEAD)
+
     def test_live_rules(self):
         rules = [dict(gate.parse((gate.ROOT / ".github/rulesets" / name).read_bytes()),
                       source=gate.REPO, source_type="Repository", id=i)
