@@ -41,6 +41,7 @@ SUITES = {
         cases("test_stock_parity", "test_card_timeago_all_flags_native_matrix", FLAGS)
         | cases("test_stock_parity", "test_v3_raw_only_glucose_matches_stock_bgnow", V3_RAW)
         | cases("test_stock_parity", "test_v3_direction_matches_native_plugin", DIRECTIONS)
+        | cases("test_stock_parity", "test_v3_direction_matches_stock_http", DIRECTIONS)
         | cases("test_treatment_calendar_range", "test_calendar_read_failure_is_red", RED_PATHS)
         | {
             ("test_treatment_calendar_range", "test_calendar_cached_poll_fallback_mutation_is_rejected"),

@@ -720,6 +720,76 @@ def test_v3_direction_matches_native_plugin(native_lib, direction):
     ])
 
 
+async def _read_raw_v3_sample(stock, native_lib):
+    from custom_components.nightscout_extended import api
+
+    with named_read_subject(stock) as name:
+        reader = read_subject(stock, name, StockContract.from_stock_lib(native_lib))
+        async with aiohttp.ClientSession() as session:
+            client = api.NightscoutClient(session, BASE_URL, reader.access, api_version="v3")
+            await client.async_get_status()
+            assert client.uses_v3, "explicit v3 bootstrap was not selected"
+            request = client._request
+            raw_only = []
+
+            async def observe(path, *args, **kwargs):
+                # Record booleans only, never a credential or the authorization request URL.
+                raw_only.append(path == "/api/v3/entries")
+                return await request(path, *args, **kwargs)
+
+            with patch.object(client, "_request", observe):
+                sample = await client._v3_glucose(datetime.now(timezone.utc), None, None)
+            assert raw_only and all(raw_only), "raw selection attempted a non-v3-entries route"
+            data = api.NightscoutData()
+            api._apply_v3_glucose(data, sample)
+    return data
+
+
+@pytest.mark.parametrize("direction", DIRECTION_SPELLINGS)
+async def test_v3_direction_matches_stock_http(stock, seeded, native_lib, stock_seed_result, direction):
+    """Every spelling is witnessed on live stock HTTP and by the real raw-only v3 reader."""
+    from custom_components.nightscout_extended import api
+
+    if not hasattr(api.NightscoutClient, "_v3_glucose") or not hasattr(api, "_apply_v3_glucose"):
+        pytest.fail("installed product does not implement the v3 raw selection path")
+    assert not stock_seed_result.get("direction_cleanup_failed"), "previous direction fixture did not restore stock"
+    stock_seed_result["direction_cleanup_failed"] = True
+    device = "parity-v3-direction"
+    collection = "/api/v1/entries.json?" + urlencode({"find[device]": device, "count": 2})
+    assert not stock.get(collection), "direction rows already present"
+    baseline = seeded["readings"][-1]["date"]
+    _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "report the clean direction baseline")
+    when = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+    mills = int(when.timestamp() * 1000)
+    row = {"type": "sgv", "sgv": 146, "date": mills, "dateString": _iso(when),
+           "direction": direction, "device": device}
+    try:
+        # The HTTP write notifies stock immediately; verify the actual stored spelling, not the input alone.
+        stock.post("/api/v1/entries", [row])
+        [saved] = stock.get(collection)
+        assert saved["date"] == mills and saved["direction"] == direction and saved["sgv"] == 146
+        native = _wait_for_bgnow(stock, lambda bg: bg.get("mills") == mills, "report the direction case")
+        assert native["last"] == 146
+        assert any(r["mills"] == mills and r["direction"] == direction for r in native["sgvs"])
+        prop = stock.get("/api/v2/properties/direction")["direction"]
+        assert prop["value"] == direction
+        native_plugin = node(HERE / "js" / "native_direction.mjs", {"lib": str(native_lib), "direction": direction})
+        assert prop == native_plugin
+        data = await _read_raw_v3_sample(stock, native_lib)
+        assert data.glucose == 146 and data.glucose_time == when and data.cgm_error_code is None
+        assert data.direction == prop["value"]
+    finally:
+        stock_seed_result["direction_cleanup_failed"] = True
+        for saved in stock.get(collection):
+            assert saved["device"] == device and saved["date"] == mills
+            assert re.fullmatch("[0-9a-fA-F]{24}", saved["_id"])
+            stock.delete(f"/api/v1/entries/{saved['_id']}")
+        assert not stock.get(collection)
+        stock.mongo(f"assert.eq(db.entries.countDocuments({json.dumps({'device': device})}), 0);")
+        _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore the clean direction baseline")
+        stock_seed_result["direction_cleanup_failed"] = False
+
+
 @pytest.mark.parametrize(
     ("raw", "units", "expected", "error", "direction"),
     [
@@ -737,17 +807,22 @@ def test_v3_direction_matches_native_plugin(native_lib, direction):
          "direction-canonical", "direction-lower", "direction-upper"],
 )
 async def test_v3_raw_only_glucose_matches_stock_bgnow(
-    stock, seeded, native_lib, raw, units, expected, error, direction,
+    stock, seeded, native_lib, stock_seed_result, raw, units, expected, error, direction,
 ):
     """Original AC-4.1: actual stock v3 reads select the same sample as native bgnow, without v2 fallback."""
     from custom_components.nightscout_extended import api
 
     if not hasattr(api.NightscoutClient, "_v3_glucose") or not hasattr(api, "_apply_v3_glucose"):
         pytest.fail("installed product does not implement the v3 raw selection path")
+    assert not stock_seed_result.get("direction_cleanup_failed"), "direction fixture left a dirty stock baseline"
+    assert not stock_seed_result.get("raw_cleanup_failed"), "previous raw fixture did not restore stock"
+    stock_seed_result["raw_cleanup_failed"] = True
     device = "parity-v3-raw-only"
     selector = json.dumps({"device": device})
     collection = "/api/v1/entries.json?" + urlencode({"find[device]": device, "count": 10})
     assert not stock.get(collection), "raw v3 test rows already present"
+    baseline = seeded["readings"][-1]["date"]
+    _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "report a clean raw-v3 baseline")
     newest = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
     control = newest - timedelta(minutes=5)
     rows = [
@@ -770,7 +845,21 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(
                     f"assert.eq(saved.sgv, {json.dumps(raw)});\n"
                     f"assert.eq(saved.units || null, {json.dumps(units)});\n"
                     f"assert.eq(saved.direction, {json.dumps(direction)});")
-        if error is None:
+        if raw == 39:
+            # bgnow.analyzeBucket excludes exactly 39 from both last and errors.
+            # The raw reading is retained; the already-approved E-1d displays it numerically in HA.
+            native = _wait_for_bgnow(
+                stock, lambda bg: any(r.get("mills") == selected_ms for r in bg.get("sgvs", [])),
+                "report the exact 39 row in the native bucket",
+            )
+            assert native.get("last") is None and native.get("mills") is None
+            assert not native.get("errors")
+            assert any(r["mills"] == selected_ms and r["mgdl"] == 39 for r in native["sgvs"])
+            [display] = _native_display(stock, native_lib, [39])
+            assert display["text"] == "LOW"
+            approval = approved_exceptions()["E-1d"]
+            note_exception("E-1d", approval)
+        elif error is None:
             native = _wait_for_bgnow(stock, lambda bg: bg.get("mills") == selected_ms,
                                      "report the raw v3 case's expected reading")
             assert float(native["last"]) == expected
@@ -782,25 +871,7 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(
             assert native.get("last") is None
             assert any(r.get("mills") == selected_ms and r.get("mgdl") == error for r in native["errors"])
 
-        with named_read_subject(stock) as name:
-            reader = read_subject(stock, name, StockContract.from_stock_lib(native_lib))
-            async with aiohttp.ClientSession() as session:
-                client = api.NightscoutClient(session, BASE_URL, reader.access, api_version="v3")
-                await client.async_get_status()
-                assert client.uses_v3, "explicit v3 bootstrap was not selected"
-                request = client._request
-                raw_only = []
-
-                async def observe(path, *args, **kwargs):
-                    # Record booleans only, never a credential or the authorization request URL.
-                    raw_only.append(path == "/api/v3/entries")
-                    return await request(path, *args, **kwargs)
-
-                with patch.object(client, "_request", observe):
-                    sample = await client._v3_glucose(datetime.now(timezone.utc), None, None)
-                assert raw_only and all(raw_only), "raw selection attempted a non-v3-entries route"
-                data = api.NightscoutData()
-                api._apply_v3_glucose(data, sample)
+        data = await _read_raw_v3_sample(stock, native_lib)
         assert data.glucose == expected
         assert data.glucose_time == selected
         assert data.cgm_error_code == error
@@ -811,10 +882,15 @@ async def test_v3_raw_only_glucose_matches_stock_bgnow(
             assert data.direction == direction_property["value"]
         assert data.direction == direction
     finally:
-        stock.mongo(f"assert(db.entries.deleteMany({selector}).acknowledged);")
+        # The stock API emits data-update/remove and data-received; direct Mongo deletion leaves its cache stale.
+        for row in stock.get(collection):
+            assert row["device"] == device
+            assert re.fullmatch("[0-9a-fA-F]{24}", row["_id"]), "stock did not return a MongoDB entry ID"
+            stock.delete(f"/api/v1/entries/{row['_id']}")
+        stock.mongo(f"assert.eq(db.entries.countDocuments({selector}), 0);")
         assert not stock.get(collection)
-        baseline = seeded["readings"][-1]["date"]
         _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore bgnow after the raw v3 case")
+        stock_seed_result["raw_cleanup_failed"] = False
 
 
 async def test_cgm_error_codes_show_what_nightscout_shows(hass: HomeAssistant, stock, seeded, native_lib):
