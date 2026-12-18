@@ -1,6 +1,8 @@
 """Negative controls for the workflow gate checked by each preflight."""
 
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -139,6 +141,15 @@ class WorkflowGateTests(unittest.TestCase):
         )
         self.assert_rejected("stock must run the mandatory current-product parity suite and propagate failures")
 
+    def test_stock_cannot_remove_required_case_verification(self):
+        self.change(
+            "parity.yml",
+            lambda document: next(
+                step for step in document["jobs"]["stock"]["steps"] if step.get("name") == "Current product against native (gate)"
+            ).update(run="exit 0"),
+        )
+        self.assert_rejected("stock must run the mandatory current-product parity suite and propagate failures")
+
     def test_codeql_cannot_skip_analysis_inside_a_successful_job(self):
         self.change("codeql-scan.yml", lambda document: document["jobs"]["analyze"]["steps"][2].update({"if": False}))
         self.assert_rejected("analyze must initialize and run every mandatory CodeQL scan")
@@ -189,6 +200,39 @@ class WorkflowGateTests(unittest.TestCase):
     @staticmethod
     def replace_command(step, source, replacement=""):
         step["run"] = step["run"].replace(source, replacement)
+
+
+class RequiredCaseTests(unittest.TestCase):
+    def test_required_case_gate_rejects_missing_duplicate_and_unsuccessful_cases(self):
+        """The exact CLI used by CI must reject missing, skipped, failed and duplicate cases."""
+        suites = {
+            "ha": ("test_sgv_wiring", "test_timeago_all_flag_combinations_and_boundaries"),
+            "parity": ("test_stock_parity", "test_card_timeago_all_flags_native_matrix"),
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "report.xml"
+            for suite, (module, test) in suites.items():
+                cases = [f'<testcase classname="{module}" name="{test}[{flag}]"/>'
+                         for flag in ("neither", "urgent-only", "warn-only", "both")]
+                for label, contents, success in (
+                    ("complete", cases, True),
+                    ("missing", cases[:-1], False),
+                    ("duplicate", cases + [cases[0]], False),
+                    ("skipped", cases[:-1] + [cases[-1][:-2] + "><skipped/></testcase>"], False),
+                    ("failed", cases[:-1] + [cases[-1][:-2] + "><failure/></testcase>"], False),
+                    ("error", cases[:-1] + [cases[-1][:-2] + "><error/></testcase>"], False),
+                    ("wrong module", [case.replace(module, "other") for case in cases], False),
+                    ("empty", [], False),
+                ):
+                    with self.subTest(suite=suite, scenario=label):
+                        path.write_text("<testsuites><testsuite>" + "".join(contents) + "</testsuite></testsuites>",
+                                        encoding="utf-8")
+                        result = subprocess.run(
+                            [sys.executable, "tools/quality/required_cases.py", suite, str(path)],
+                            capture_output=True, text=True, check=False,
+                        )
+                        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+
 
 
 class ReleaseEvidenceTests(unittest.TestCase):

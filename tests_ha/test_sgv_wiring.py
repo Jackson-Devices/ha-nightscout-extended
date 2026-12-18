@@ -118,6 +118,31 @@ async def test_timeago_accepts_stock_numeric_settings_and_strict_boundaries(hass
     assert coordinator.timeago(READING, urgent + one_ms) == "current"
 
 
+@pytest.mark.parametrize(
+    ("warn", "urgent", "expected"),
+    [
+        (False, False, "current current current current current current current"),
+        (False, True, "current current current current current current urgent"),
+        (True, False, "current current current warn warn warn warn"),
+        (True, True, "current current current warn warn warn urgent"),
+    ],
+    ids=["neither", "urgent-only", "warn-only", "both"],
+)
+async def test_timeago_all_flag_combinations_and_boundaries(hass, freezer, warn, urgent, expected):
+    """Both independently enabled alarms have strict whole-millisecond thresholds."""
+    freezer.move_to(END)
+    entry = _entry(hass)
+    await _load(hass, entry)
+    coordinator = entry.runtime_data
+    coordinator.status["settings"].update(
+        alarmTimeagoWarn=warn, alarmTimeagoWarnMins=15,
+        alarmTimeagoUrgent=urgent, alarmTimeagoUrgentMins=30,
+    )
+    ages = (0, 899999, 900000, 900001, 1799999, 1800000, 1800001)
+    for age, status in zip(ages, expected.split(), strict=True):
+        assert coordinator.timeago(READING, READING + timedelta(milliseconds=age)) == status, age
+
+
 async def _history(hass: HomeAssistant, entity_id=PROJECTION, *, user_id=None, **bounds):
     return await hass.services.async_call(
         DOMAIN,

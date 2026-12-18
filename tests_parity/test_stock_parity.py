@@ -357,13 +357,16 @@ def _render_now(seeded) -> datetime:
     return seeded["now"].replace(hour=12, minute=0, second=0)
 
 
-async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None, *, wall_clock):
+async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None, *, wall_clock, settings_overrides=None):
     """Push each reading through the integration's coordinator and render the card from the resulting states.
 
     `ages_ms[i]` places reading i that many milliseconds before the observation time (default: taken now).
     """
     entry = await _setup(hass, stock)
     coordinator = entry.runtime_data
+    if settings_overrides is not None:
+        # Isolate flag combinations in this test's HA entry, not the shared stock site.
+        coordinator.status["settings"].update(settings_overrides)
     now = _render_now(seeded)
     # Time Ago is projected during entity updates. Match the card and stock oracle's observation clock.
     wall_clock.setattr(dt_util, "utcnow", lambda: now)
@@ -391,12 +394,15 @@ async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None, *, wal
     return node(HERE / "js" / "card_render.mjs", {"card": str(CARD), "now": now.isoformat(), "cases": cases})
 
 
-def _native_display(stock, native_lib, readings, *, paint=False, now=None):
+def _native_display(stock, native_lib, readings, *, paint=False, now=None, settings_overrides=None):
     """Nightscout's own current-reading display (updateCurrentSGV) for each reading, with its real timeago.
 
     A reading is a number (taken at `now`) or {"mgdl": ..., "ageMs": ...}.
     """
     settings = stock.get("/api/v1/status.json")["settings"]
+    if settings_overrides is not None:
+        # Run the pinned stock client functions against exactly the same synthetic settings.
+        settings = {**settings, **settings_overrides}
     payload = {
         "lib": str(native_lib),
         # The served settings as Nightscout's client receives them: units, thresholds, theme, Time Ago alarms.
@@ -641,6 +647,48 @@ async def test_card_freshness_matches_nightscout_timeago(hass: HomeAssistant, st
         actual = {name: _css_colour(colour) for name, colour in card["paint"].items()}
         if actual != expected:
             mismatches.append({"what": "freshness paint", "age_ms": age, "nightscout": expected, "card": actual})
+    assert not mismatches, report(mismatches)
+
+
+@pytest.mark.parametrize(
+    ("warn", "urgent", "expected"),
+    [
+        (False, False, "current current current current current current current"),
+        (False, True, "current current current current current current urgent"),
+        (True, False, "current current current warn warn warn warn"),
+        (True, True, "current current current warn warn warn urgent"),
+    ],
+    ids=["neither", "urgent-only", "warn-only", "both"],
+)
+async def test_card_timeago_all_flags_native_matrix(
+    hass: HomeAssistant, stock, seeded, native_lib, monkeypatch, warn, urgent, expected,
+):
+    """Check all flag combinations, including urgent-only, against the pinned stock client and card."""
+    overrides = {
+        "alarmTimeagoWarn": warn, "alarmTimeagoWarnMins": 15,
+        "alarmTimeagoUrgent": urgent, "alarmTimeagoUrgentMins": 30,
+    }
+    ages = (0, 899999, 900000, 900001, 1799999, 1800000, 1800001)
+    readings = [120] * len(ages)
+    with monkeypatch.context() as wall_clock:
+        shown = await _render_card_cases(
+            hass, stock, seeded, readings, ages_ms=ages, wall_clock=wall_clock, settings_overrides=overrides,
+        )
+    native = _native_display(
+        stock, native_lib, [{"mgdl": 120, "ageMs": age} for age in ages],
+        paint=True, now=_render_now(seeded), settings_overrides=overrides,
+    )
+    mismatches = []
+    for age, status, card, ns in zip(ages, expected.split(), shown, native, strict=True):
+        # A shared bug in both implementations must not satisfy the independent boundary table.
+        if ns["status"] != status or card["timeago"] != status:
+            mismatches.append({"age_ms": age, "expected": status, "nightscout": ns["status"],
+                               "card": card["timeago"]})
+        expected_paint = {name: _css_colour(colour) for name, colour in ns["paint"].items()}
+        actual_paint = {name: _css_colour(colour) for name, colour in card["paint"].items()}
+        if actual_paint != expected_paint:
+            mismatches.append({"age_ms": age, "what": "freshness paint", "nightscout": expected_paint,
+                               "card": actual_paint})
     assert not mismatches, report(mismatches)
 
 

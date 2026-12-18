@@ -11,6 +11,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from required_cases import verify as verify_required_cases
+
 
 TOOL_DIR = Path(__file__).resolve().parent
 ROOT = TOOL_DIR.parents[1]
@@ -96,12 +98,17 @@ def check_coverage(sources: list[str], enforce: bool) -> int:
         for suite, flags in suites.items():
             print(f"Collecting branch coverage from {suite}.", flush=True)
             data_file = str(Path(scratch) / f".coverage.{suite}")
+            junit = Path(scratch) / f"{suite}.xml"
+            if suite == "tests_ha":
+                flags = (*flags, f"--junitxml={junit}")
             status = run_module(
                 "coverage", "run", f"--rcfile={COVERAGE_CONFIG}", f"--data-file={data_file}",
                 "-m", "pytest", suite, "-q", "-p", "no:cacheprovider", *flags,
             )
             if status:
                 return status
+            if suite == "tests_ha":
+                verify_required_cases("ha", junit)
             data = CoverageData(basename=data_file)
             data.read()
             if not data.has_arcs() or not any(data.arcs(path) for path in data.measured_files()):
