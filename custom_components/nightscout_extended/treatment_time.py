@@ -17,8 +17,8 @@ _RADIX = (
 )
 
 
-def _finite_js_number(value: Any) -> float | None:
-    """Finite JavaScript Number() for the JSON values that can reach v1 duration fields."""
+def js_number(value: Any) -> float | None:
+    """Convert a JSON value as JavaScript Number does, omitting non-finite results."""
     while isinstance(value, list):
         if not value or value == [None]:
             return 0.0
@@ -50,7 +50,7 @@ def _from_mills(value: Any) -> datetime | None:
         return None
     if isinstance(value, str) and not value.strip(_JS_WHITESPACE):
         return None
-    number = _finite_js_number(value)
+    number = js_number(value)
     if number is None:
         return None
     try:
@@ -83,7 +83,7 @@ def treatment_end(
 ) -> tuple[float | None, datetime | None, list[str]]:
     """Resolve duration and the exact end, before HA applies its point display width."""
     invalid = []
-    minutes = _finite_js_number(item["duration"]) if "duration" in item else None
+    minutes = js_number(item["duration"]) if "duration" in item else None
     if "duration" in item and minutes is None:
         invalid.append("duration")
 
@@ -91,7 +91,7 @@ def treatment_end(
     milliseconds = None
     if "durationInMilliseconds" in item:
         field = "durationInMilliseconds"
-        milliseconds = _finite_js_number(item[field])
+        milliseconds = js_number(item[field])
         if milliseconds is None:
             invalid.append(field)
         elif milliseconds <= 0:

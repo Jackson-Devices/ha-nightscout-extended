@@ -11,6 +11,10 @@ Add a section here before tagging a release.
 - **Glucose card** displays Nightscout's `LOW` for native readings strictly between 39 and 40 mg/dL. Exactly
   39 mg/dL and readings above 400 mg/dL stay numeric. The alarm badge continues to follow the sensor's alarm state.
 - The forecast sensor preserves fractional mg/dL values in its forecast points.
+- Raw Nightscout numeric fields use the same JavaScript whitespace conversion as treatment timing; malformed
+  control characters are rejected and valid mixed byte-order-mark whitespace is retained.
+- V3 current glucose preserves Nightscout's exact direction spelling. Noncanonical aliases no longer
+  generate a recognised trend arrow that the stock direction plugin would not recognise.
 
 ## [0.3.3] - 2026-11-22
 

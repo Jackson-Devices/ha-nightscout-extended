@@ -64,7 +64,7 @@ def test_v3_newest_entry_keeps_native_value_and_independent_ar2_clock(raw, mgdl,
     _apply_v3_glucose(data, (now, raw_sgv_value({"sgv": raw, "units": "mmol/L"}), "tripleup"))
     assert (data.glucose, data.cgm_error_code, data.glucose_time) == (mgdl, code, now)
     assert data.delta is None and data.delta_display is None
-    assert data.direction == "TripleUp"
+    assert data.direction == "tripleup"  # Stock direction.info preserves spelling.
     assert data.forecast_source_time == source
     assert data.forecast_at(15).mgdl == 147
     assert data.forecast_at(30) is None
