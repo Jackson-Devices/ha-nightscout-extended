@@ -216,3 +216,91 @@ async def test_refresh_site_changes_failure_and_recovery(hass, aioclient_mock, m
         now += 240
         await coordinator.async_refresh()
     assert coordinator.alarm_settings["thresholds_mgdl"]["urgent_high"] == 300
+
+
+async def test_alarm_threshold_override_all_16_presence_combinations(hass, aioclient_mock):
+    """Exhaust all 2^4 = 16 override presence masks plus invalid-value and ordering fail-closed rules."""
+    from itertools import product
+
+    option_keys = (
+        ("urgent_low", "alarm_urgent_low_mgdl", 45.0),
+        ("low", "alarm_low_mgdl", 75.0),
+        ("high", "alarm_high_mgdl", 210.5),
+        ("urgent_high", "alarm_urgent_high_mgdl", 320.0),
+    )
+    entry = await _setup(hass, aioclient_mock)
+    coordinator = entry.runtime_data
+
+    for mask in product((False, True), repeat=4):
+        options = {
+            opt_key: opt_val
+            for include, (_, opt_key, opt_val) in zip(mask, option_keys, strict=True)
+            if include
+        }
+        hass.config_entries.async_update_entry(entry, options=options)
+        expected = {
+            key: (opt_val if include else SITE_THRESHOLDS[key])
+            for include, (key, _, opt_val) in zip(mask, option_keys, strict=True)
+        }
+        assert coordinator.alarm_settings is not None, f"mask={mask}"
+        assert coordinator.alarm_settings["thresholds_mgdl"] == expected, f"mask={mask}"
+        assert coordinator.thresholds_mgdl == SITE_THRESHOLDS, "chart thresholds must never inherit local overrides"
+
+    # Fail closed on every non-positive, boolean, non-finite, or string override.
+    for bad in (0, -1, True, False, float("nan"), float("inf"), float("-inf"), "100"):
+        hass.config_entries.async_update_entry(entry, options={"alarm_low_mgdl": bad})
+        assert coordinator.alarm_settings is None, f"bad override {bad!r} must fail closed"
+
+    # Fail closed on every adjacent threshold ordering violation (equal or inverted).
+    for violation in (
+        {"alarm_urgent_low_mgdl": 80},
+        {"alarm_urgent_low_mgdl": 81},
+        {"alarm_low_mgdl": 190},
+        {"alarm_low_mgdl": 191},
+        {"alarm_high_mgdl": 250},
+        {"alarm_high_mgdl": 251},
+    ):
+        hass.config_entries.async_update_entry(entry, options=violation)
+        assert coordinator.alarm_settings is None, f"ordering violation {violation!r} must fail closed"
+
+
+async def test_timeago_edge_values_and_all_flag_combinations(hass, aioclient_mock):
+    """Exhaust all 2^2 = 4 Time Ago flag combinations with stock JS fallback and fail-closed checks."""
+    from itertools import product
+
+    entry = await _setup(hass, aioclient_mock)
+    coordinator = entry.runtime_data
+
+    for warn_on, urgent_on in product((False, True), repeat=2):
+        for warn_raw, warn_exp, urgent_raw, urgent_exp in (
+            (None, 15.0, None, 30.0),
+            (0, 15.0, 0, 30.0),
+            (False, 15.0, "", 30.0),
+            ("20", 20.0, "45", 45.0),
+            ("bad", None, "NaN", None),
+            (40, 40.0, 20, 20.0),
+        ):
+            coordinator.status = {
+                "settings": {
+                    **STATUS["settings"],
+                    "alarmTimeagoWarn": warn_on,
+                    "alarmTimeagoWarnMins": warn_raw,
+                    "alarmTimeagoUrgent": urgent_on,
+                    "alarmTimeagoUrgentMins": urgent_raw,
+                }
+            }
+            assert coordinator.timeago_minutes == {
+                "warn": warn_exp if warn_on else None,
+                "urgent": urgent_exp if urgent_on else None,
+            }
+
+    # Missing or non-boolean Time Ago enable flags must fail closed.
+    for bad_settings in (
+        {"alarmTimeagoWarn": True},
+        {"alarmTimeagoUrgent": True},
+        {"alarmTimeagoWarn": "true", "alarmTimeagoUrgent": True},
+        {"alarmTimeagoWarn": True, "alarmTimeagoUrgent": 1},
+    ):
+        coordinator.status = {"settings": {**STATUS["settings"], **bad_settings}}
+        assert coordinator.timeago_minutes is None
+

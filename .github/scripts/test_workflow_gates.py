@@ -198,6 +198,14 @@ class WorkflowGateTests(unittest.TestCase):
         )
         self.assert_rejected("stock must run the mandatory current-product parity suite and propagate failures")
 
+    def test_merge_policy_cannot_drop_dependency_or_be_weakened(self):
+        self.change("validate.yml", lambda document: document["jobs"]["merge-policy-v1"]["needs"].remove("parity"))
+        self.assert_rejected("merge-policy-v1 must directly require every Validate gate")
+
+    def test_pr_policy_cannot_drop_blocking_review_check(self):
+        self.change("pr-policy.yml", lambda document: document["jobs"]["pr-policy"]["steps"].pop())
+        self.assert_rejected("pr-policy has an unapproved structure")
+
     @staticmethod
     def replace_command(step, source, replacement=""):
         step["run"] = step["run"].replace(source, replacement)
@@ -230,11 +238,24 @@ class RequiredCaseTests(unittest.TestCase):
             "NONE", "none", "NOT COMPUTABLE",
             "not computable", "RATE OUT OF RANGE", "rate out of range",
         )
+        alarm_combos = [f"{unit}-{bits:04b}" for unit in ("mgdl", "mmol") for bits in range(16)]
+        alarm_eligibility = (
+            "missing-settings", "none-mgdl", "nan-mgdl", "pos-inf-mgdl", "neg-inf-mgdl",
+            "error-code-38", "error-code-39", "error-code-39-float", "missing-source-time",
+            "future-by-1ms", "age-0ms-eligible", "age-599999ms-eligible", "age-600000ms-expired",
+            "age-600001ms-expired",
+        )
+        alarm_mutants = (
+            "mgdl-lt-39", "freshness-gt", "urgent-high-ge", "high-ge", "urgent-low-le",
+            "low-le", "mmol-factor-180182",
+        )
         suites = {
             "ha": [("test_sgv_wiring", f"test_timeago_all_flag_combinations_and_boundaries[{flag}]")
                    for flag in flags] + [
                        ("test_sgv_wiring", "test_ac4_inclusive_timeago_mutation_is_rejected"),
                        ("test_sgv_wiring", "test_ac4_coordinator_raw_over_legacy_mutation_is_rejected"),
+                       ("test_alarm_options", "test_alarm_threshold_override_all_16_presence_combinations"),
+                       ("test_alarm_options", "test_timeago_edge_values_and_all_flag_combinations"),
                    ],
             "api": [("test_api_calendar_contracts", f"test_calendar_transport_mutation_controls[{name}]")
                     for name in ("margin-13-hours", "sort-key", "eleventh-page")] + [
@@ -242,7 +263,13 @@ class RequiredCaseTests(unittest.TestCase):
                         ("test_ac4_mutations", "test_ac4_raw_over_legacy_mutation_is_rejected"),
                         ("test_ac4_mutations", "test_ac4_python_float_mutation_is_rejected"),
                     ] + [("test_api_projection_contracts", f"test_js_number_ecmascript_whitespace[{case}]")
-                         for case in number_ids],
+                         for case in number_ids]
+                    + [("test_alarm_truth_table", f"test_simple_alarm_all_16_flag_combinations_both_units[{case}]")
+                       for case in alarm_combos]
+                    + [("test_alarm_truth_table", f"test_simple_alarm_eligibility_and_freshness_truth_table[{case}]")
+                       for case in alarm_eligibility]
+                    + [("test_alarm_truth_table", f"test_alarm_mutation_controls[{case}]")
+                       for case in alarm_mutants],
             "parity": [
                 *(("test_stock_parity", f"test_card_timeago_all_flags_native_matrix[{flag}]") for flag in flags),
                 *(("test_stock_parity", f"test_v3_raw_only_glucose_matches_stock_bgnow[{case}]") for case in (
@@ -257,6 +284,7 @@ class RequiredCaseTests(unittest.TestCase):
                     "bad_list-calendar_response_invalid", "bad_row-calendar_response_invalid",
                     "stalled-calendar_cursor_stalled", "truncated-calendar_range_truncated",
                 )),
+                ("test_simple_alarm", "test_all_16_alarm_flag_combinations_match_stock_oracle"),
                 ("test_stock_parity", "test_raw_number_whitespace_matches_javascript"),
                 ("test_treatment_calendar_range", "test_calendar_cached_poll_fallback_mutation_is_rejected"),
                 ("test_treatment_calendar_range", "test_calendar_stock_window"),
@@ -299,7 +327,7 @@ class ReleaseEvidenceTests(unittest.TestCase):
     REPOSITORY_ID = 1337
     JOBS = [
         "preflight / workflow-lint", "hassfest", "hacs", "tests", "tests-card", "tests-ha",
-        "lint", "dependency-review", "codeql-enabled", "release-proof",
+        "lint", "dependency-review", "codeql-enabled", "merge-policy-v1", "release-proof",
         "codeql / Analyze (python)", "codeql / Analyze (javascript-typescript)", "codeql / Analyze (actions)",
         "parity / stock (mgdl-default)", "parity / stock (mgdl-custom)", "parity / stock (mmol-custom)",
     ]
@@ -362,7 +390,9 @@ class ReleaseEvidenceTests(unittest.TestCase):
                 )
 
     def test_attempt_with_missing_or_skipped_job_is_rejected(self):
-        for missing in ("release-proof", "tests-ha", "parity / stock (mmol-custom)", "codeql / Analyze (actions)"):
+        for missing in (
+            "merge-policy-v1", "release-proof", "tests-ha", "parity / stock (mmol-custom)", "codeql / Analyze (actions)"
+        ):
             for skip in (False, True):
                 with self.subTest(job=missing, skip=skip), self.assertRaisesRegex(ValueError, "job evidence"):
                     jobs = [job for job in self.jobs() if job["name"] != missing]

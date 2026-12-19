@@ -285,3 +285,58 @@ async def test_alarm_enable_flags_and_missing_metadata(hass, freezer, alarm_site
         "card": str(CARD), "now": NOW.isoformat(), "cases": [card_case],
     })
     assert card["hasAlarmElement"] and card["alarm"] is None
+
+
+def test_all_16_alarm_flag_combinations_match_stock_oracle(native_lib):
+    """Differentially verify all 2^4=16 flag combinations x boundaries x both units against stock simplealarms.js."""
+    from itertools import product
+    import os
+    import pytest
+
+    try:
+        from custom_components.nightscout_extended.alarm import evaluate_simple_alarm
+    except ImportError:
+        if os.environ.get("PARITY_SUBJECT") == "legacy":
+            pytest.skip("legacy product does not implement alarm.py")
+        raise
+
+    thresholds_native = {"bgLow": 52, "bgTargetBottom": 72, "bgTargetTop": 180, "bgHigh": 250}
+    thresholds_ha = {"urgent_low": 52, "low": 72, "high": 180, "urgent_high": 250}
+    overlap_native = {"bgLow": 200, "bgTargetBottom": 220, "bgTargetTop": 100, "bgHigh": 150}
+    overlap_ha = {"urgent_low": 200, "low": 220, "high": 100, "urgent_high": 150}
+    readings = (40, 51, 52, 53, 71, 72, 73, 120, 179, 180, 181, 182, 249, 250, 251, 252, 401)
+    flag_order = ("alarmUrgentLow", "alarmLow", "alarmHigh", "alarmUrgentHigh")
+    source_time = NOW - timedelta(minutes=1)
+
+    oracle_cases = []
+    ha_outcomes = []
+    descriptions = []
+
+    for units in ("mg/dl", "mmol"):
+        for bits in product((False, True), repeat=4):
+            native_flags = dict(zip(flag_order, bits, strict=True))
+            ha_flags = {FLAGS[k]: v for k, v in native_flags.items()}
+            native_settings = {"units": units, "thresholds": thresholds_native, **native_flags}
+            ha_settings = {"units": units, "thresholds_mgdl": thresholds_ha, "enabled": ha_flags}
+            for mgdl in readings:
+                oracle_cases.append(_case(native_settings, _reading(mgdl)))
+                ha_alarm, _ = evaluate_simple_alarm(mgdl, source_time, ha_settings, NOW)
+                ha_outcomes.append(ha_alarm)
+                descriptions.append(f"{units} flags={bits} mgdl={mgdl}")
+
+            overlap_native_settings = {"units": units, "thresholds": overlap_native, **native_flags}
+            overlap_ha_settings = {"units": units, "thresholds_mgdl": overlap_ha, "enabled": ha_flags}
+            oracle_cases.append(_case(overlap_native_settings, _reading(175)))
+            ha_overlap, _ = evaluate_simple_alarm(175, source_time, overlap_ha_settings, NOW)
+            ha_outcomes.append(ha_overlap)
+            descriptions.append(f"{units} overlap flags={bits} mgdl=175")
+
+    expected = _oracle(native_lib, oracle_cases)
+    assert len(expected) == 576
+    mismatches = [
+        f"{desc}: ha={got!r} stock={want!r}"
+        for desc, got, want in zip(descriptions, ha_outcomes, expected, strict=True)
+        if got != want
+    ]
+    assert not mismatches, f"alarm parity mismatches ({len(mismatches)}): " + "; ".join(mismatches[:10])
+
