@@ -4,11 +4,21 @@ from pathlib import Path
 import unittest
 
 from check_exception_register import check
-from check_pr_policy import REQUIRED_HEADINGS, changelog_errors, template_errors
+from check_pr_policy import (
+    REQUIRED_HEADINGS,
+    changelog_errors,
+    exception_register_errors,
+    scope_errors,
+    template_errors,
+    test_diff_errors,
+)
 
 REPO = "Jackson-Devices/ha-nightscout-extended"
 LINK = f"https://github.com/{REPO}/pull/1#issuecomment-7097425189"
 DECISION = "The card shows the number at 39 and above 400 mg/dL."
+HEAD = "a" * 40
+COMMIT = "f0e1f7bda4abdb8e333de0375c97d5e7ce49af5f"
+DIGEST = "sha256:" + "b" * 64
 
 
 def register(**sections):
@@ -17,9 +27,47 @@ def register(**sections):
     return base
 
 
+def valid_pr_body(
+    *,
+    ticked=True,
+    head_sha=HEAD,
+    ac_lines=None,
+    scope_lines=None,
+    u6="No assertions weakened; no existing tests removed.",
+    u8="No new exceptions.",
+):
+    mark = "x" if ticked else " "
+    urules = "\n".join(f"- [{mark}] U-{n} Rule {n} verified in CI." for n in range(1, 15))
+    acs = ac_lines if ac_lines is not None else (
+        f"- [{mark}] **AC-1** Stock parity verified — test: `test_policy_checks.py` (`test_valid_entry_passes`)"
+    )
+    default_scope = "- `custom_components/nightscout_extended/`\n- `CHANGELOG.md`\n- `tests/`"
+    scope = scope_lines if scope_lines is not None else default_scope
+    return "\n\n".join([
+        "## Summary\nHarden medical-data validation gates and verify exact parity behavior.",
+        f"## Parity reference (U-3)\n- Nightscout commit: `{COMMIT}`\n- Stock image digest: `{DIGEST}`",
+        (
+            "## Nightscout behaviour this PR reproduces (DoR-2)\n"
+            "| Behaviour | Source | Rule |\n|---|---|---|\n"
+            "| Simple alarms | `lib/plugins/simplealarms.js:1` | Exact strict comparisons |"
+        ),
+        f"## Scope (U-7)\n{scope}",
+        f"## Acceptance criteria\n{acs}",
+        f"## Universal rules\n{urules}",
+        f"## Changed test assertions (U-6)\n{u6}",
+        f"## Exception register (U-8)\n{u8}",
+        (
+            f"## Verification at head `{head_sha}`\n"
+            "| Check | Result | Run |\n|---|---|---|\n"
+            f"| Validate | green | https://github.com/{REPO}/actions/runs/1 |"
+        ),
+    ])
+
+
 class ExceptionRegisterTests(unittest.TestCase):
     def test_repository_register_passes(self):
         import json
+
         path = Path("tests_parity/exceptions.json")
         if path.exists():
             self.assertEqual(check(json.loads(path.read_text()), REPO), [])
@@ -53,48 +101,139 @@ class ExceptionRegisterTests(unittest.TestCase):
 
 
 class PullRequestPolicyTests(unittest.TestCase):
-    def filled(self):
-        return "\n".join(f"{heading}\nfilled in\n" for heading in REQUIRED_HEADINGS)
+    def test_valid_ready_pr_body_passes(self):
+        body = valid_pr_body(
+            ac_lines=(
+                "- [x] **AC-1** Verify exception register — test: "
+                "`.github/scripts/test_policy_checks.py::test_valid_entry_passes`"
+            ),
+        )
+        self.assertEqual(template_errors(body, is_draft=False, head_sha=HEAD, root=Path.cwd()), [])
 
-    def test_filled_template_passes(self):
-        self.assertEqual(template_errors(self.filled()), [])
+    def test_issue_21_filler_adverse_fixtures_are_rejected(self):
+        for ac in ("x", "- [ ] AC-1 . test_nonexistent", "- [x] AC-1 . test_nonexistent"):
+            body = "\n\n".join(
+                h + "\n" + (ac if h == "## Acceptance criteria" else "x") for h in REQUIRED_HEADINGS
+            )
+            errors = template_errors(body, is_draft=False, head_sha=HEAD, root=Path.cwd())
+            self.assertTrue(errors, f"expected failure for adverse fixture {ac!r}")
 
-    def test_missing_section_is_rejected(self):
-        body = self.filled().replace("## Exception register (U-8)", "")
+    def test_nonexistent_test_symbol_is_rejected(self):
+        body = valid_pr_body(
+            ac_lines="- [x] **AC-1** Claims bogus test — test: `test_this_symbol_does_not_exist_anywhere`",
+        )
+        errors = template_errors(body, is_draft=False, head_sha=HEAD, root=Path.cwd())
+        self.assertTrue(any("nonexistent test reference" in e for e in errors), errors)
+
+    def test_nonsequential_ac_numbers_are_rejected(self):
+        body = valid_pr_body(
+            ac_lines="\n".join([
+                "- [x] **AC-1** First — test: `test_valid_entry_passes`",
+                "- [x] **AC-3** Skipped two — test: `test_valid_entry_passes`",
+            ]),
+        )
+        errors = template_errors(body, is_draft=False, head_sha=HEAD, root=Path.cwd())
+        self.assertTrue(any("sequential" in e for e in errors), errors)
+
+    def test_unticked_acs_and_urules_allowed_on_draft_but_blocked_on_ready(self):
+        body = valid_pr_body(
+            ticked=False,
+            ac_lines="- [ ] **AC-1** Draft in progress — test: `test_valid_entry_passes`",
+        )
+        self.assertEqual(template_errors(body, is_draft=True, head_sha="c" * 40, root=Path.cwd()), [])
+        ready_errors = template_errors(body, is_draft=False, head_sha="c" * 40, root=Path.cwd())
+        self.assertTrue(any("unticked acceptance criterion" in e for e in ready_errors), ready_errors)
+        self.assertTrue(any("unticked universal rules" in e for e in ready_errors), ready_errors)
+        self.assertTrue(any("current head SHA" in e for e in ready_errors), ready_errors)
+
+    def test_missing_parity_sha_or_digest_is_rejected(self):
+        body = valid_pr_body().replace(DIGEST, "latest")
+        errors = template_errors(body, is_draft=False, head_sha=HEAD)
+        self.assertTrue(any("Parity reference" in e for e in errors), errors)
+
+    def test_missing_or_comment_only_section_is_rejected(self):
+        body = valid_pr_body().replace("## Exception register (U-8)", "")
         self.assertIn("missing section: ## Exception register (U-8)", template_errors(body))
+        body2 = valid_pr_body().replace(
+            "## Summary\nHarden medical-data validation gates and verify exact parity behavior.",
+            "## Summary\n<!-- What changes -->",
+        )
+        self.assertTrue(any("empty section" in e and "Summary" in e for e in template_errors(body2)))
 
-    def test_empty_section_is_rejected(self):
-        body = self.filled().replace("## Scope (U-7)\nfilled in", "## Scope (U-7)\n")
-        self.assertIn("empty section (write the content, or N/A with a reason): ## Scope (U-7)", template_errors(body))
-
-    def test_comment_only_section_is_rejected(self):
-        body = self.filled().replace("## Summary\nfilled in", "## Summary\n<!-- What changes -->")
-        self.assertTrue(any("empty section" in e and "Summary" in e for e in template_errors(body)))
-
-    def test_headings_only_is_rejected(self):
-        self.assertEqual(len(template_errors("\n".join(REQUIRED_HEADINGS))), len(REQUIRED_HEADINGS))
-
-    def test_not_applicable_counts_as_content(self):
-        heading = "## Changed test assertions (U-6)\n"
-        body = self.filled().replace(heading + "filled in", heading + "N/A")
-        self.assertEqual(template_errors(body), [])
-
-    def test_heading_text_must_match_the_whole_heading(self):
-        body = self.filled().replace("## Summary", "## Summary of nothing")
-        self.assertEqual(template_errors(body), [])  # a suffix after a space is allowed (e.g. head SHA)
-        body = self.filled().replace("## Summary", "Summary")
-        self.assertIn("missing section: ## Summary", template_errors(body))
-
-    def test_placeholder_is_rejected(self):
-        self.assertTrue(template_errors(self.filled() + "\n- Nightscout commit: `<sha>`"))
-
-    def test_the_template_itself_is_not_accepted_unfilled(self):
+    def test_template_itself_is_not_accepted_unfilled(self):
         self.assertTrue(template_errors(Path(".github/pull_request_template.md").read_text()))
 
-    def test_product_change_needs_a_changelog_entry(self):
+    def test_u7_scope_enforces_changed_files_and_rejects_wildcards(self):
+        body = valid_pr_body(scope_lines="- `custom_components/nightscout_extended/api.py`\n- `CHANGELOG.md`")
+        self.assertEqual(scope_errors(body, ["custom_components/nightscout_extended/api.py", "CHANGELOG.md"]), [])
+        out = scope_errors(body, ["custom_components/nightscout_extended/unlisted.py", "CHANGELOG.md"])
+        self.assertTrue(any("outside declared" in e for e in out), out)
+        wildcard = valid_pr_body(scope_lines="- `*`")
+        self.assertTrue(any("overly broad" in e for e in scope_errors(wildcard, ["CHANGELOG.md"])))
+
+    def test_u14_changelog_requires_added_lines_and_card_version_match(self):
         self.assertTrue(changelog_errors(["custom_components/nightscout_extended/api.py"]))
-        self.assertEqual(changelog_errors(["custom_components/nightscout_extended/api.py", "CHANGELOG.md"]), [])
+        self.assertTrue(
+            changelog_errors(
+                ["custom_components/nightscout_extended/api.py", "CHANGELOG.md"],
+                changelog_added_lines=["", "   "],
+            )
+        )
+        self.assertEqual(
+            changelog_errors(
+                ["custom_components/nightscout_extended/api.py", "CHANGELOG.md"],
+                changelog_added_lines=["- Fixed glucose alarm boundary check."],
+                root=Path.cwd(),
+            ),
+            [],
+        )
+        self.assertEqual(
+            changelog_errors(
+                ["custom_components/nightscout_extended/www/nightscout-glucose-card.js", "CHANGELOG.md"],
+                changelog_added_lines=["- Updated card."],
+                root=Path.cwd(),
+            ),
+            [],
+        )
         self.assertEqual(changelog_errors(["tests_parity/conftest.py", ".github/workflows/parity.yml"]), [])
+
+    def test_u6_rejects_added_skips_and_unjustified_removed_assertions(self):
+        skip_diff = "\n".join([
+            "--- a/tests/test_api_read_modes.py",
+            "+++ b/tests/test_api_read_modes.py",
+            "@@ -1,0 +1,1 @@",
+            "+@pytest.mark.skip(reason='flaky')",
+        ])
+        errors = test_diff_errors(valid_pr_body(), skip_diff)
+        self.assertTrue(any("skip/xfail/only" in e for e in errors), errors)
+
+        # Legacy-only capability skip inside tests_parity is allowed.
+        legacy_skip_diff = "\n".join([
+            "--- a/tests_parity/test_stock_parity.py",
+            "+++ b/tests_parity/test_stock_parity.py",
+            "@@ -1,0 +1,1 @@",
+            "+    if os.environ.get('PARITY_SUBJECT') == 'legacy': pytest.skip('legacy lacks feature')",
+        ])
+        self.assertEqual(test_diff_errors(valid_pr_body(), legacy_skip_diff), [])
+
+        removed_assert_diff = "\n".join([
+            "--- a/tests/test_api_read_modes.py",
+            "+++ b/tests/test_api_read_modes.py",
+            "@@ -10,1 +10,1 @@",
+            "-    assert parsed.direction == 'Flat'",
+            "+    assert parsed.direction == 'flat'",
+        ])
+        self.assertTrue(test_diff_errors(valid_pr_body(u6="N/A"), removed_assert_diff))
+        justified = valid_pr_body(
+            u6="| `tests/test_api_read_modes.py` | Old case-folded | Raw stock direction | AC-1 |"
+        )
+        self.assertEqual(test_diff_errors(justified, removed_assert_diff), [])
+
+    def test_u8_exception_register_change_requires_documentation(self):
+        body = valid_pr_body(u8="No new exceptions.")
+        self.assertTrue(exception_register_errors(body, ["tests_parity/exceptions.json"]))
+        body_ok = valid_pr_body(u8="| E-1d | Stock shows 39 | Owner approved link | https://github.com/... |")
+        self.assertEqual(exception_register_errors(body_ok, ["tests_parity/exceptions.json"], root=Path.cwd()), [])
 
 
 if __name__ == "__main__":

@@ -558,6 +558,53 @@ def verify_parallel_updates(_root, modules):
         raise InvalidInventory("both calendar and sensor must declare their parallel update policy")
 
 
+CONDITION_HOOKS = {
+    "async_validate_condition_config",
+    "async_condition_from_config",
+    "async_get_conditions",
+    "async_get_condition_capabilities",
+    "async_get_condition_config_schema",
+    "async_get_conditions_from_config",
+}
+
+
+def verify_no_conditions(_root, modules):
+    """Prove via AST scan that no integration module implements Home Assistant conditions."""
+    platforms = configured_entity_platforms(modules)
+    if set(platforms) != {"calendar", "sensor"}:
+        raise InvalidInventory(
+            "docs-conditions exemption requires only verified read-only platforms (calendar, sensor)"
+        )
+    for rel, tree in sorted(modules.items()):
+        parts = PurePosixPath(rel).parts
+        if parts[-1] in {"condition.py", "conditions.py"} or "condition" in parts[:-1]:
+            raise InvalidInventory(f"integration defines condition module {rel}")
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in CONDITION_HOOKS:
+                raise InvalidInventory(f"{rel} defines Home Assistant condition hook {node.name}")
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                if (
+                    node.module == "homeassistant.helpers.condition"
+                    or node.module.startswith("homeassistant.helpers.condition.")
+                    or node.module == "homeassistant.components.device_automation"
+                    or node.module.startswith("homeassistant.components.device_automation.")
+                    or (
+                        node.module == "homeassistant.helpers"
+                        and any(alias.name == "condition" for alias in node.names)
+                    )
+                ):
+                    raise InvalidInventory(f"{rel} imports Home Assistant condition helpers ({node.module})")
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if (
+                        alias.name == "homeassistant.helpers.condition"
+                        or alias.name.startswith("homeassistant.helpers.condition.")
+                        or alias.name == "homeassistant.components.device_automation"
+                        or alias.name.startswith("homeassistant.components.device_automation.")
+                    ):
+                        raise InvalidInventory(f"{rel} imports Home Assistant condition helpers ({alias.name})")
+
+
 VERIFIERS = {
     "action-setup": (verify_action_setup, ("__init__.py", "const.py", "services.yaml")),
     "runtime-data": (
@@ -570,6 +617,9 @@ VERIFIERS = {
     ),
     "parallel-updates": (verify_parallel_updates, ("__init__.py", "calendar.py", "sensor.py")),
 }
+EXEMPTION_VERIFIERS = {
+    "docs-conditions": verify_no_conditions,
+}
 
 
 def validate_proofs(root, inventory):
@@ -581,6 +631,11 @@ def validate_proofs(root, inventory):
         evidence_paths = validate_evidence(root, rule)
         if rule["status"] in DECISIONS:
             validate_review(root, rule, evidence_paths)
+            if rule["status"] == "exempt" and name in EXEMPTION_VERIFIERS:
+                try:
+                    EXEMPTION_VERIFIERS[name](root, modules)
+                except (InvalidInventory, KeyError) as error:
+                    raise InvalidInventory(f"{name}: {error}") from error
             continue
         if rule["status"] != "automated":
             continue

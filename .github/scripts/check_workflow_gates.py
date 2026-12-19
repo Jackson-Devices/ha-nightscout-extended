@@ -31,9 +31,12 @@ RELEASE_BRANCH_CONDITION = (
 RELEASE_READY_CONDITION = f"{SUCCESS} && needs.evidence.result == 'success'"
 FORK_CONDITION = f"{SUCCESS} && github.repository == '{FORK}'"
 ACTION_READ = {**READ, "actions": "read"}
+PR_POLICY_PERMISSIONS = {**READ, "pull-requests": "read"}
+MERGE_POLICY = "merge-policy-v1"
+MERGE_POLICY_PERMISSIONS = {**READ, "actions": "read", "checks": "read", "pull-requests": "read"}
 VALIDATE_GATES = {
     "preflight", "hassfest", "hacs", "tests", "tests-card", "tests-ha",
-    "lint", "dependency-review", "codeql-enabled", "codeql", "parity",
+    "lint", "dependency-review", "codeql-enabled", "codeql", "parity", MERGE_POLICY,
 }
 SITES = ["mgdl-default", "mgdl-custom", "mmol-custom"]
 LANGUAGES = ["python", "javascript-typescript", "actions"]
@@ -51,6 +54,11 @@ HA_INSTALL = (
     f'uv pip install --python {HA_ENV} -r tests_ha/requirements.txt -r tools/quality/requirements-ha-toolchain.txt'
 )
 TYPING_AFTER_INSTALL = "!cancelled() && steps.ha_toolchain.outcome == 'success'"
+API_TESTS = (
+    "uv run --python 3.13 --with-requirements tests/requirements.txt "
+    'pytest tests -q --junitxml="$RUNNER_TEMP/api.xml"\n'
+    'python3 tools/quality/required_cases.py api "$RUNNER_TEMP/api.xml"'
+)
 CURRENT_PARITY = (
     "set +e\n"
     'PARITY_SUBJECT=current PARITY_REQUIRE_V3=1 PARITY_REPORT="$RUNNER_TEMP/parity-report/current.json" \\\n'
@@ -141,6 +149,8 @@ def check_lint_job(job, error, has_parity):
         "python .github/scripts/test_workflow_gates.py",
         "python .github/scripts/check_exception_register.py",
         "python .github/scripts/test_policy_checks.py",
+        "python .github/scripts/merge_policy.py rulesets",
+        "python .github/scripts/test_merge_policy.py",
         HA_INVENTORY,
         HA_RULES_CONTROLS,
     ]
@@ -175,7 +185,14 @@ def check_entry_jobs(name, jobs, error):
             condition += f" && {OPT_IN}"
             expected_permissions = SECURITY_WRITE
         target = SCAN if is_scan else PARITY if (name, job_id) == ("validate.yml", "parity") else None
-        if (name, job_id) == ("validate.yml", BRANCH_PROOF):
+        if (name, job_id) == ("validate.yml", MERGE_POLICY):
+            needs = job.get("needs")
+            if not isinstance(needs, list) or sorted(needs, key=str) != sorted(VALIDATE_GATES - {MERGE_POLICY}):
+                error(f"{MERGE_POLICY} must directly require every Validate gate")
+            condition = "always()"
+            expected_permissions = MERGE_POLICY_PERMISSIONS
+            check_merge_policy_job(job, error)
+        elif (name, job_id) == ("validate.yml", BRANCH_PROOF):
             needs = job.get("needs")
             if not isinstance(needs, list) or sorted(needs, key=str) != sorted(jobs.keys() - {BRANCH_PROOF}):
                 error("release-proof must require every Validate job")
@@ -186,6 +203,11 @@ def check_entry_jobs(name, jobs, error):
                 error("release must directly need preflight and evidence")
             condition = RELEASE_READY_CONDITION
             expected_permissions = {"contents": "write"}
+        elif (name, job_id) == ("pr-policy.yml", "pr-policy"):
+            if job.get("needs") not in ("preflight", ["preflight"]):
+                error(f"{job_id} must directly need preflight")
+            expected_permissions = PR_POLICY_PERMISSIONS
+            check_pr_policy_job(job, error)
         else:
             if job.get("needs") not in ("preflight", ["preflight"]):
                 error(f"{job_id} must directly need preflight")
@@ -204,6 +226,53 @@ def check_entry_jobs(name, jobs, error):
 
     if name == "validate.yml":
         check_validate_commands(jobs, error)
+
+
+def check_merge_policy_job(job, error):
+    steps = job.get("steps")
+    timeout = job.get("timeout-minutes")
+    if (
+        set(job) != {"needs", "if", "permissions", "runs-on", "timeout-minutes", "steps"}
+        or job.get("runs-on") != "ubuntu-24.04"
+        or type(timeout) is not int or not 1 <= timeout <= 5
+        or not isinstance(steps, list)
+        or len(steps) != 2
+        or not is_pinned_step(steps[0], "actions/checkout", {"persist-credentials": False})
+        or not has_exact_run(
+            steps[1:2],
+            "python3 -I .github/scripts/merge_policy.py validate",
+            env={"GH_TOKEN": expression("github.token"), "VALIDATE_NEEDS": expression("toJSON(needs)")},
+        )
+    ):
+        error(f"{MERGE_POLICY} has an unapproved structure")
+
+
+def check_pr_policy_job(job, error):
+    steps = job.get("steps")
+    timeout = job.get("timeout-minutes")
+    expected_env = {
+        "EVENT_NAME": expression("github.event_name"),
+        "PR_BODY": expression("github.event.pull_request.body"),
+        "PR_AUTHOR": expression("github.event.pull_request.user.login"),
+        "PR_DRAFT": expression("github.event.pull_request.draft"),
+        "BASE_SHA": expression("github.event.pull_request.base.sha"),
+        "HEAD_SHA": expression("github.event.pull_request.head.sha"),
+    }
+    if (
+        set(job) != {"needs", "if", "permissions", "runs-on", "timeout-minutes", "steps"}
+        or job.get("runs-on") != "ubuntu-24.04"
+        or type(timeout) is not int or not 1 <= timeout <= 10
+        or not isinstance(steps, list)
+        or len(steps) != 3
+        or not is_pinned_step(steps[0], "actions/checkout", {"persist-credentials": False, "fetch-depth": 0})
+        or not has_exact_run(steps[1:2], "python3 -I .github/scripts/check_pr_policy.py", env=expected_env)
+        or not has_exact_run(
+            steps[2:3],
+            "python3 -I .github/scripts/merge_policy.py reviews",
+            env={"GH_TOKEN": expression("github.token")},
+        )
+    ):
+        error("pr-policy has an unapproved structure")
 
 
 def check_release_proof(job, error):
@@ -256,9 +325,7 @@ def require_command(jobs, job_id, command, error):
 
 
 def check_validate_commands(jobs, error):
-    require_command(
-        jobs, "tests", "uv run --python 3.13 --with-requirements tests/requirements.txt pytest tests -q", error
-    )
+    require_command(jobs, "tests", API_TESTS, error)
     require_command(jobs, "tests-card", "node --test tests_js/*.test.mjs", error)
     for job_id, action, inputs in (
         ("hassfest", "home-assistant/actions/hassfest", None),
@@ -310,6 +377,7 @@ def validate(root):
         "release.yml": {"push": {"tags": ["v*"]}},
         "pr-policy.yml": {
             "pull_request": {"types": ["opened", "edited", "synchronize", "reopened", "ready_for_review"]},
+            "pull_request_review": {"types": ["submitted", "edited", "dismissed"]},
         },
     }
     has_parity = "parity.yml" in paths

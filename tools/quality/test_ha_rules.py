@@ -228,6 +228,39 @@ class QualityGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn("stale or incomplete source digest", result.stderr)
 
+    def test_docs_conditions_ast_verifier_rejects_hooks_imports_and_modules(self):
+        self.reviewed_rule("docs-conditions", "exempt")
+        self.write_inventory()
+        api_path = self.root / INTEGRATION / "api.py"
+        original_api = api_path.read_text(encoding="utf-8")
+
+        api_path.write_text(
+            original_api + "\n\nasync def async_get_conditions(hass, device_id):\n    return []\n",
+            encoding="utf-8",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn(
+            "docs-conditions: api.py defines Home Assistant condition hook async_get_conditions",
+            result.stderr,
+        )
+
+        api_path.write_text(
+            original_api + "\n\nfrom homeassistant.helpers import condition\n",
+            encoding="utf-8",
+        )
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("docs-conditions: api.py imports Home Assistant condition helpers", result.stderr)
+
+        api_path.write_text(original_api, encoding="utf-8")
+        (self.root / INTEGRATION / "condition.py").write_text("X = 1\n", encoding="utf-8")
+        self.reviewed_rule("docs-conditions", "exempt")
+        self.write_inventory()
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("docs-conditions: integration defines condition module condition.py", result.stderr)
+
     def test_inventory_mode_supports_validate_sha(self):
         sha = "c" * 40
         output = StringIO()

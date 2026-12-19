@@ -52,12 +52,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the tag matches manifest.json
+      - name: Check the tag matches manifest.json and card version
         run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME must match ^v[0-9]+\.[0-9]+\.[0-9]+$"
+            exit 1
+          fi
           tag="${GITHUB_REF_NAME#v}"
           manifest=$(jq -r .version custom_components/nightscout_extended/manifest.json)
-          if [ "$tag" != "$manifest" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME doesn't match manifest.json version $manifest"
+          card=$(python3 -c 'import pathlib, re; m = re.search(r"^export const CARD_VERSION = \"([^\"]+)\";$", pathlib.Path("custom_components/nightscout_extended/www/nightscout-glucose-card.js").read_text(encoding="utf-8"), re.M); print(m.group(1) if m else "")')
+          if [ "$tag" != "$manifest" ] || [ "$card" != "$manifest" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME, manifest.json ($manifest), and CARD_VERSION ($card) must all match"
             exit 1
           fi
 
