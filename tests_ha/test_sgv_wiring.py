@@ -1,6 +1,8 @@
 """Home Assistant wiring for the SGV history response action and options."""
 
 from datetime import datetime, timedelta
+import inspect
+import textwrap
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -116,6 +118,88 @@ async def test_timeago_accepts_stock_numeric_settings_and_strict_boundaries(hass
     assert coordinator.timeago(READING, urgent + one_ms) == "warn"
     settings["alarmTimeagoWarn"] = False
     assert coordinator.timeago(READING, urgent + one_ms) == "current"
+
+
+@pytest.mark.parametrize(
+    ("warn", "urgent", "expected"),
+    [
+        (False, False, "current current current current current current current"),
+        (False, True, "current current current current current current urgent"),
+        (True, False, "current current current warn warn warn warn"),
+        (True, True, "current current current warn warn warn urgent"),
+    ],
+    ids=["neither", "urgent-only", "warn-only", "both"],
+)
+async def test_timeago_all_flag_combinations_and_boundaries(hass, freezer, warn, urgent, expected):
+    """Both independently enabled alarms have strict whole-millisecond thresholds."""
+    freezer.move_to(END)
+    entry = _entry(hass)
+    await _load(hass, entry)
+    coordinator = entry.runtime_data
+    coordinator.status["settings"].update(
+        alarmTimeagoWarn=warn, alarmTimeagoWarnMins=15,
+        alarmTimeagoUrgent=urgent, alarmTimeagoUrgentMins=30,
+    )
+    ages = (0, 899999, 900000, 900001, 1799999, 1800000, 1800001)
+    for age, status in zip(ages, expected.split(), strict=True):
+        assert coordinator.timeago(READING, READING + timedelta(milliseconds=age)) == status, age
+
+
+def _mutate_coordinator(monkeypatch, coordinator, name, old, new):
+    import custom_components.nightscout_extended.coordinator as module
+
+    owner = type(coordinator)
+    source = textwrap.dedent(inspect.getsource(getattr(owner, name)))
+    assert source.count(old) == 1, "Mutation anchor changed; review this control"
+    namespace = {}
+    exec(compile(source.replace(old, new), "<AC-4 HA mutation>", "exec"), vars(module), namespace)
+    monkeypatch.setattr(owner, name, namespace[name])
+
+
+async def test_ac4_inclusive_timeago_mutation_is_rejected(hass, freezer, monkeypatch):
+    freezer.move_to(END)
+    entry = _entry(hass)
+    await _load(hass, entry)
+    coordinator = entry.runtime_data
+    coordinator.status["settings"].update(
+        alarmTimeagoWarn=True, alarmTimeagoWarnMins=15,
+        alarmTimeagoUrgent=True, alarmTimeagoUrgentMins=30,
+    )
+
+    def contract():
+        for age, status in ((899999, "current"), (900000, "current"), (900001, "warn"),
+                            (1799999, "warn"), (1800000, "warn"), (1800001, "urgent")):
+            assert coordinator.timeago(READING, READING + timedelta(milliseconds=age)) == status, (
+                "inclusive timeago boundary"
+            )
+
+    contract()
+    _mutate_coordinator(monkeypatch, coordinator, "_timeago_deadlines",
+                        "floor(minutes * 60_000) + 1", "floor(minutes * 60_000)")
+    with pytest.raises(AssertionError, match="inclusive timeago boundary"):
+        contract()
+
+
+async def test_ac4_coordinator_raw_over_legacy_mutation_is_rejected(hass, freezer, monkeypatch):
+    freezer.move_to(END)
+    entry = _entry(hass, "Legacy", hostname="legacy")
+    await _load(hass, entry)
+    coordinator = entry.runtime_data
+    assert not coordinator.client.uses_v3
+    # Raw history is accessible, but must remain independent of the legacy calculated current reading.
+    monkeypatch.setattr(type(coordinator.history), "async_refresh", AsyncMock(return_value=None))
+    raw = AsyncMock(return_value=(READING, 180.0, "TripleUp"))
+    monkeypatch.setattr(type(coordinator.history), "async_select_current", raw)
+
+    async def contract():
+        result = await coordinator._async_poll()
+        assert result.glucose == 120 and raw.await_count == 0, "raw overrides legacy coordinator"
+
+    await contract()
+    _mutate_coordinator(monkeypatch, coordinator, "_async_poll",
+                        "if self.client.uses_v3:", "if True:")
+    with pytest.raises(AssertionError, match="raw overrides legacy coordinator"):
+        await contract()
 
 
 async def _history(hass: HomeAssistant, entity_id=PROJECTION, *, user_id=None, **bounds):

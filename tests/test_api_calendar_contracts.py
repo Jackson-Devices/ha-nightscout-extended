@@ -1,8 +1,10 @@
 """Exercise treatment paging, stock age markers and the combined client read."""
 
 import asyncio
+import inspect
 import logging
 from datetime import datetime, timedelta, timezone
+import textwrap
 from unittest.mock import AsyncMock
 
 import pytest
@@ -38,6 +40,8 @@ def legacy_calendar_transport(rows):
 
     async def fetch(path, query):
         assert path == "/api/v1/treatments.json"
+        expected_keys = {"count", "find[created_at][$gte]", "find[created_at][$lte]"}
+        assert set(query) == expected_keys, "unexpected legacy query keys"
         lower = query["find[created_at][$gte]"]
         upper = query["find[created_at][$lte]"]
         return [item for item in ordered if lower <= item["created_at"] <= upper][:int(query["count"])]
@@ -57,7 +61,7 @@ def test_calendar_rereads_the_inclusive_cursor_and_keeps_all_equal_time_ids(clie
 
     assert [(treatment.uid, treatment.time) for treatment in result[:4]] == [
         ("lower", lower), ("cursor-first", START), ("cursor-second", START), ("cursor-third", START),
-    ]
+    ], "calendar lower bound or equal-time cursor differs"
     assert [treatment.uid for treatment in result[4:]] == [item["_id"] for item in newer]
     assert all(treatment.time.tzinfo is timezone.utc for treatment in result)
 
@@ -76,6 +80,35 @@ def test_saturated_legacy_calendar_rejects_incomplete_results(client, monkeypatc
     with pytest.raises(api.CalendarReadError) as err:
         asyncio.run(client.async_get_calendar_treatments(START, END))
     assert err.value.reason == reason
+
+
+@pytest.mark.parametrize("mutation", ["margin-13-hours", "sort-key", "eleventh-page"])
+def test_calendar_transport_mutation_controls(client, monkeypatch, mutation):
+    """Prove the named baseline tests fail for each forbidden legacy transport change."""
+    if mutation == "eleventh-page":
+        monkeypatch.setattr(api, "_CALENDAR_MAX_PAGES", 11)
+        with pytest.raises(pytest.fail.Exception, match="DID NOT RAISE"):
+            test_saturated_legacy_calendar_rejects_incomplete_results(
+                client, monkeypatch, "more-than-ten-pages", "calendar_range_truncated",
+            )
+        return
+
+    if mutation == "margin-13-hours":
+        name = "async_get_calendar_treatments"
+        old, new = "timedelta(hours=12)", "timedelta(hours=13)"
+        reason = "calendar lower bound or equal-time cursor differs"
+    else:
+        name = "_async_get_treatment_rows"
+        old, new = '"count": str(limit)', '"count": str(limit), "sort": "created_at"'
+        reason = "unexpected legacy query keys"
+    source = textwrap.dedent(inspect.getsource(getattr(api.NightscoutClient, name)))
+    assert source.count(old) == 1, "Mutation anchor changed; review the control before accepting the candidate"
+    namespace = {}
+    # Only checked-in production source is modified, never external data. No file is changed.
+    exec(compile(source.replace(old, new), "<calendar mutation>", "exec"), vars(api), namespace)
+    monkeypatch.setattr(api.NightscoutClient, name, namespace[name])
+    with pytest.raises(AssertionError, match=reason):
+        test_calendar_rereads_the_inclusive_cursor_and_keeps_all_equal_time_ids(client, monkeypatch)
 
 
 @pytest.mark.parametrize("failure", ["lost-cursor", "repeated-newer-id", "transport-failed"])

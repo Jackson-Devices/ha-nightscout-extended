@@ -1,6 +1,8 @@
 """Negative controls for the workflow gate checked by each preflight."""
 
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -155,7 +157,7 @@ class WorkflowGateTests(unittest.TestCase):
         self.change(
             "release.yml",
             lambda document: self.replace_command(
-                document["jobs"]["evidence"]["steps"][-1], "--mode readiness", "--mode inventory"
+                document["jobs"]["evidence"]["steps"][-1], "--mode inventory", "--mode audit"
             ),
         )
         self.assert_rejected("evidence has an unapproved release check")
@@ -186,9 +188,110 @@ class WorkflowGateTests(unittest.TestCase):
         )
         self.assert_rejected("evidence has an unapproved release check")
 
+    def test_stock_cannot_remove_required_case_verification(self):
+        self.change(
+            "parity.yml",
+            lambda document: next(
+                step for step in document["jobs"]["stock"]["steps"]
+                if step.get("name") == "Current product against native (gate)"
+            ).update(run="exit 0"),
+        )
+        self.assert_rejected("stock must run the mandatory current-product parity suite and propagate failures")
+
     @staticmethod
     def replace_command(step, source, replacement=""):
         step["run"] = step["run"].replace(source, replacement)
+
+
+class RequiredCaseTests(unittest.TestCase):
+    def test_required_case_gate_rejects_missing_duplicate_and_unsuccessful_cases(self):
+        """The exact CLI used by CI must reject missing, skipped, failed, duplicate, and unsafe XML cases."""
+        flags = ("neither", "urgent-only", "warn-only", "both")
+        number_ids = [
+            f"U+{cp:04X}-{shape}"
+            for cp in (
+                9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160, 5760, 6158, 8192, 8193,
+                8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8203, 8232, 8233, 8239, 8287,
+                12288, 65279,
+            )
+            for shape in ("surround", "empty", "array")
+        ] + ["mixed-bom", "mixed-bom-array", "mixed-bom-empty"]
+        self.assertEqual(len(number_ids), 99)
+        directions = (
+            "TripleUp", "tripleup", "TRIPLEUP",
+            "DoubleUp", "doubleup", "DOUBLEUP",
+            "SingleUp", "singleup", "SINGLEUP",
+            "FortyFiveUp", "fortyfiveup", "FORTYFIVEUP",
+            "Flat", "flat", "FLAT",
+            "FortyFiveDown", "fortyfivedown", "FORTYFIVEDOWN",
+            "SingleDown", "singledown", "SINGLEDOWN",
+            "DoubleDown", "doubledown", "DOUBLEDOWN",
+            "TripleDown", "tripledown", "TRIPLEDOWN",
+            "NONE", "none", "NOT COMPUTABLE",
+            "not computable", "RATE OUT OF RANGE", "rate out of range",
+        )
+        suites = {
+            "ha": [("test_sgv_wiring", f"test_timeago_all_flag_combinations_and_boundaries[{flag}]")
+                   for flag in flags] + [
+                       ("test_sgv_wiring", "test_ac4_inclusive_timeago_mutation_is_rejected"),
+                       ("test_sgv_wiring", "test_ac4_coordinator_raw_over_legacy_mutation_is_rejected"),
+                   ],
+            "api": [("test_api_calendar_contracts", f"test_calendar_transport_mutation_controls[{name}]")
+                    for name in ("margin-13-hours", "sort-key", "eleventh-page")] + [
+                        ("test_ac4_mutations", "test_ac4_units_conversion_mutation_is_rejected"),
+                        ("test_ac4_mutations", "test_ac4_raw_over_legacy_mutation_is_rejected"),
+                        ("test_ac4_mutations", "test_ac4_python_float_mutation_is_rejected"),
+                    ] + [("test_api_projection_contracts", f"test_js_number_ecmascript_whitespace[{case}]")
+                         for case in number_ids],
+            "parity": [
+                *(("test_stock_parity", f"test_card_timeago_all_flags_native_matrix[{flag}]") for flag in flags),
+                *(("test_stock_parity", f"test_v3_raw_only_glucose_matches_stock_bgnow[{case}]") for case in (
+                    "normal", "mmol-labelled", "39", "38", "numeric-string", "numeric-zero",
+                    "direction-canonical", "direction-lower", "direction-upper",
+                )),
+                *(("test_stock_parity", f"test_v3_direction_matches_native_plugin[{case}]") for case in directions),
+                *(("test_stock_parity", f"test_v3_direction_matches_stock_http[{case}]") for case in directions),
+                *(("test_treatment_calendar_range", f"test_calendar_read_failure_is_red[{case}]") for case in (
+                    "auth-calendar_read_failed", "connection-calendar_read_failed",
+                    "non_json-calendar_response_invalid",
+                    "bad_list-calendar_response_invalid", "bad_row-calendar_response_invalid",
+                    "stalled-calendar_cursor_stalled", "truncated-calendar_range_truncated",
+                )),
+                ("test_stock_parity", "test_raw_number_whitespace_matches_javascript"),
+                ("test_treatment_calendar_range", "test_calendar_cached_poll_fallback_mutation_is_rejected"),
+                ("test_treatment_calendar_range", "test_calendar_stock_window"),
+                ("test_treatment_calendar_range", "test_calendar_stock_busy_history_is_bounded"),
+                ("test_treatment_calendar_native", "test_shared_inputs_match_native_stock"),
+            ],
+        }
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "report.xml"
+            for suite, inventory in suites.items():
+                cases = [f'<testcase classname="{module}" name="{test}"/>' for module, test in inventory]
+                for label, contents, success in (
+                    ("complete", cases, True),
+                    ("missing", cases[:-1], False),
+                    ("duplicate", cases + [cases[0]], False),
+                    ("skipped", cases[:-1] + [cases[-1][:-2] + "><skipped/></testcase>"], False),
+                    ("failed", cases[:-1] + [cases[-1][:-2] + "><failure/></testcase>"], False),
+                    ("error", cases[:-1] + [cases[-1][:-2] + "><error/></testcase>"], False),
+                    ("wrong module", [case.replace('classname="', 'classname="other_') for case in cases], False),
+                    ("empty", [], False),
+                ):
+                    with self.subTest(suite=suite, scenario=label):
+                        path.write_text("<testsuites><testsuite>" + "".join(contents) + "</testsuite></testsuites>",
+                                        encoding="utf-8")
+                        result = subprocess.run(
+                            [sys.executable, "tools/quality/required_cases.py", suite, str(path)],
+                            capture_output=True, text=True, check=False,
+                        )
+                        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+            path.write_text("<!DOCTYPE testsuite><testsuite/>", encoding="utf-8")
+            unsafe = subprocess.run(
+                [sys.executable, "tools/quality/required_cases.py", "ha", str(path)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(unsafe.returncode, 0)
 
 
 class ReleaseEvidenceTests(unittest.TestCase):

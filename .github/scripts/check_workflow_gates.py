@@ -55,13 +55,19 @@ CURRENT_PARITY = (
     "set +e\n"
     'PARITY_SUBJECT=current PARITY_REQUIRE_V3=1 PARITY_REPORT="$RUNNER_TEMP/parity-report/current.json" \\\n'
     '  "$RUNNER_TEMP/parity-venv/bin/python" -m pytest tests_parity --ignore=tests_parity/test_stock_contract.py \\\n'
-    "  -c tests_parity/pytest.ini -p no:cacheprovider --show-capture=no --tb=short -v\n"
-    'echo "$?" > "$RUNNER_TEMP/current-exit"'
+    "  -c tests_parity/pytest.ini -p no:cacheprovider --show-capture=no --tb=short -v \\\n"
+    '  --junitxml="$RUNNER_TEMP/parity-current.xml"\n'
+    "status=$?\n"
+    'if [ "$status" -eq 0 ]; then\n'
+    '  python3 tools/quality/required_cases.py parity "$RUNNER_TEMP/parity-current.xml"\n'
+    "  status=$?\n"
+    "fi\n"
+    'echo "$status" > "$RUNNER_TEMP/current-exit"'
 )
 RELEASE_CHECK = (
     'commit=$(git rev-parse --verify HEAD)\n'
     'test "$commit" = "$(git rev-parse --verify "$GITHUB_SHA^{commit}")"\n'
-    f'{HA_READINESS} --validate-sha "$commit"'
+    f'{HA_INVENTORY} --validate-sha "$commit"'
 )
 
 

@@ -59,8 +59,14 @@ jobs:
           set +e
           PARITY_SUBJECT=current PARITY_REQUIRE_V3=1 PARITY_REPORT="$RUNNER_TEMP/parity-report/current.json" \
             "$RUNNER_TEMP/parity-venv/bin/python" -m pytest tests_parity --ignore=tests_parity/test_stock_contract.py \
-            -c tests_parity/pytest.ini -p no:cacheprovider --show-capture=no --tb=short -v
-          echo "$?" > "$RUNNER_TEMP/current-exit"
+            -c tests_parity/pytest.ini -p no:cacheprovider --show-capture=no --tb=short -v \
+            --junitxml="$RUNNER_TEMP/parity-current.xml"
+          status=$?
+          if [ "$status" -eq 0 ]; then
+            python3 tools/quality/required_cases.py parity "$RUNNER_TEMP/parity-current.xml"
+            status=$?
+          fi
+          echo "$status" > "$RUNNER_TEMP/current-exit"
 
       - name: Start a clean site for the legacy product
         id: legacy_site
