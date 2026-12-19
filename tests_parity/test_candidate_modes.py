@@ -68,9 +68,9 @@ def _supports_v3(root):
 def _checkout():
     """The product under test is the checked-out code. It is never swapped for another branch's code."""
     if not _supports_v3(ROOT):
-        if os.environ.get("PARITY_REQUIRE_V3") == "1" and os.environ.get("PARITY_SUBJECT") != "legacy":
-            pytest.fail("required v3 candidate client is missing")
-        pytest.skip("not applicable: the product under test has no v3 client")
+        if os.environ.get("PARITY_SUBJECT") == "legacy":
+            pytest.skip("not applicable: historical product has no v3 client")
+        pytest.fail("required v3 candidate client is missing")
     root = ROOT
     require(Path(_git(root, "rev-parse", "--show-toplevel")).resolve() == root.resolve(),
             "candidate must be its own Git checkout")

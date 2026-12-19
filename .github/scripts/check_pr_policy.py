@@ -186,7 +186,7 @@ def _extract_test_refs(ac_rest: str) -> list[str]:
         if (
             base.startswith("test_")
             or "::test_" in base
-            or base.endswith((".py", ".mjs"))
+            or base.endswith(".test.mjs")
             or any(base.startswith(prefix) for prefix in TEST_PREFIXES)
             or base.startswith(("tools/quality/test_", ".github/scripts/test_"))
         ):
@@ -365,8 +365,69 @@ def changelog_errors(
     return errors
 
 
-def test_diff_errors(body: str, diff_text: str) -> list[str]:
-    """U-6 anti-weakening guard: reject added skip/xfail markers and require justification for removed assertions."""
+def _is_parity_guard_test(node: ast.expr) -> bool:
+    """Permit runtime pytest.skip in tests_parity/ only when guarded by PARITY_SUBJECT=='legacy' or stock.profile."""
+    text = ast.unparse(node)
+    return ("PARITY_SUBJECT" in text and "legacy" in text) or "stock.profile" in text
+
+
+def _python_skip_violations(path: str, source: str) -> list[str]:
+    """Use AST inspection to find forbidden skip/xfail decorators or unguarded pytest.skip calls."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    violations: list[str] = []
+    in_parity = path.startswith("tests_parity/")
+    bad_decorators = {
+        "pytest.mark.skip",
+        "pytest.mark.skipif",
+        "pytest.mark.xfail",
+        "unittest.skip",
+        "unittest.skipIf",
+        "unittest.skipUnless",
+    }
+
+    def visit(node: ast.AST, guarded: bool) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for dec in node.decorator_list:
+                target = dec.func if isinstance(dec, ast.Call) else dec
+                name = ast.unparse(target)
+                if name == "pytest.mark.skipif" and in_parity and isinstance(dec, ast.Call) and dec.args:
+                    if _is_parity_guard_test(dec.args[0]):
+                        continue
+                if name in bad_decorators:
+                    violations.append(f"{path}:{dec.lineno}: forbidden decorator @{name}")
+        if isinstance(node, ast.Call):
+            callee = ast.unparse(node.func)
+            if callee == "pytest.xfail":
+                violations.append(f"{path}:{node.lineno}: forbidden pytest.xfail()")
+            elif callee == "pytest.skip":
+                if not (in_parity and guarded):
+                    violations.append(f"{path}:{node.lineno}: forbidden unguarded pytest.skip()")
+        if isinstance(node, ast.If):
+            branch_guarded = guarded or (in_parity and _is_parity_guard_test(node.test))
+            visit(node.test, guarded)
+            for child in node.body:
+                visit(child, branch_guarded)
+            for child in node.orelse:
+                visit(child, guarded)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child, guarded)
+
+    visit(tree, False)
+    return violations
+
+
+def test_diff_errors(
+    body: str,
+    diff_text: str,
+    *,
+    changed: list[str] | None = None,
+    root: Path | None = None,
+) -> list[str]:
+    """U-6 anti-weakening guard: reject skip/xfail markers via AST and require justification for removed assertions."""
     errors: list[str] = []
     current_file: str | None = None
     weakened_files: set[str] = set()
@@ -382,8 +443,9 @@ def test_diff_errors(body: str, diff_text: str) -> list[str]:
             continue
         if line.startswith("+"):
             added = line[1:]
-            if SKIP_MARKER_RE.search(added):
-                # Permit only explicit legacy-subject capability skips inside tests_parity/.
+            if current_file.endswith((".mjs", ".js")) and SKIP_MARKER_RE.search(added):
+                added_skips.append(f"{current_file}: {added.strip()[:80]}")
+            elif root is None and current_file.endswith(".py") and SKIP_MARKER_RE.search(added):
                 if current_file.startswith("tests_parity/") and "legacy" in added.lower():
                     continue
                 added_skips.append(f"{current_file}: {added.strip()[:80]}")
@@ -392,8 +454,16 @@ def test_diff_errors(body: str, diff_text: str) -> list[str]:
             if ASSERTION_REMOVED_RE.search(removed):
                 weakened_files.add(current_file)
 
-    for skip in added_skips[:5]:
-        errors.append(f"newly added test skip/xfail/only marker rejected (U-6): {skip}")
+    if root is not None and changed is not None:
+        for rel in changed:
+            if not _is_test_file(rel) or not rel.endswith(".py"):
+                continue
+            target = root / rel
+            if target.is_file():
+                added_skips.extend(_python_skip_violations(rel, target.read_text(encoding="utf-8")))
+
+    for skip in added_skips[:10]:
+        errors.append(f"test skip/xfail/only marker rejected (U-6): {skip}")
 
     if weakened_files:
         sections = _sections(body)
@@ -494,7 +564,7 @@ def main() -> int:
         template_errors(body, is_draft=is_draft, head_sha=head_sha, root=root)
         + scope_errors(body, changed)
         + changelog_errors(changed, changelog_added_lines=cl_added, root=root)
-        + test_diff_errors(body, t_diff)
+        + test_diff_errors(body, t_diff, changed=changed, root=root)
         + exception_register_errors(body, changed, root=root)
     )
     for error in errors:

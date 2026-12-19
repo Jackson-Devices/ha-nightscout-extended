@@ -104,7 +104,7 @@ class PullRequestPolicyTests(unittest.TestCase):
     def test_valid_ready_pr_body_passes(self):
         body = valid_pr_body(
             ac_lines=(
-                "- [x] **AC-1** Verify exception register — test: "
+                "- [x] **AC-1** Verify `alarm.py` and exception register — test: "
                 "`.github/scripts/test_policy_checks.py::test_valid_entry_passes`"
             ),
         )
@@ -228,6 +228,32 @@ class PullRequestPolicyTests(unittest.TestCase):
             u6="| `tests/test_api_read_modes.py` | Old case-folded | Raw stock direction | AC-1 |"
         )
         self.assertEqual(test_diff_errors(justified, removed_assert_diff), [])
+
+    def test_u6_ast_skip_detector_guards_and_rejections(self):
+        from check_pr_policy import _python_skip_violations
+
+        self.assertEqual(_python_skip_violations("tests/test_x.py", 'S = "@pytest.mark.skip"\n'), [])
+        self.assertTrue(_python_skip_violations("tests/test_x.py", "@pytest.mark.skip\ndef test_a(): pass\n"))
+        self.assertTrue(_python_skip_violations("tests/test_x.py", "def test_a(): pytest.skip('no')\n"))
+        self.assertTrue(
+            _python_skip_violations(
+                "tests_parity/test_x.py", "def test_a():\n    if True:\n        pytest.skip('legacy')\n"
+            )
+        )
+        self.assertEqual(
+            _python_skip_violations(
+                "tests_parity/test_x.py",
+                "def test_a():\n    if os.environ.get('PARITY_SUBJECT') == 'legacy':\n        pytest.skip('x')\n",
+            ),
+            [],
+        )
+        self.assertEqual(
+            _python_skip_violations(
+                "tests_parity/test_x.py",
+                "def test_a(stock):\n    if stock.profile != 'mgdl-default':\n        pytest.skip('default only')\n",
+            ),
+            [],
+        )
 
     def test_u8_exception_register_change_requires_documentation(self):
         body = valid_pr_body(u8="No new exceptions.")
