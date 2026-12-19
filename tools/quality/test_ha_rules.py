@@ -216,6 +216,30 @@ class QualityGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn("stale or incomplete source digest", result.stderr)
 
+    def test_exemption_scope_ignores_unrelated_bugfix_but_rejects_entry_change(self):
+        self.reviewed_rule("docs-conditions", "exempt")
+        self.write_inventory()
+        with (self.root / INTEGRATION / "api.py").open("a", encoding="utf-8") as source:
+            source.write("\n# Unrelated bugfix\n")
+        self.assertEqual(self.run_gate().returncode, 0)
+        with (self.root / INTEGRATION / "__init__.py").open("a", encoding="utf-8") as source:
+            source.write("\n# Entry change\n")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn("stale or incomplete source digest", result.stderr)
+
+    def test_inventory_mode_supports_validate_sha(self):
+        sha = "c" * 40
+        output = StringIO()
+        with (
+            redirect_stdout(output),
+            patch.object(check_ha_rules, "confirm_validate") as validate,
+        ):
+            status = check_ha_rules.main(["--mode", "inventory", "--root", str(self.root), "--validate-sha", sha])
+        validate.assert_called_once_with(self.root.resolve(), sha)
+        self.assertEqual(status, 0)
+        self.assertIn("1 measured verified | 0 measured unverified", output.getvalue())
+
     def test_review_rule_pin_mapping_and_provenance_are_bound(self):
         for field, value, message in (
             ("rule", "docs-known-limitations", "review rule"),

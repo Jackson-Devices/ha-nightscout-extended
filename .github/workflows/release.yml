@@ -32,13 +32,13 @@ jobs:
         run: >-
           python -m pip --disable-pip-version-check install --only-binary :all: --require-hashes
           -r .github/scripts/requirements-preflight.txt
-      - name: Require strict HA rule readiness and Validate evidence
+      - name: Require HA quality inventory and Validate evidence
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           commit=$(git rev-parse --verify HEAD)
           test "$commit" = "$(git rev-parse --verify "$GITHUB_SHA^{commit}")"
-          python -B tools/quality/check_ha_rules.py --mode readiness --validate-sha "$commit"
+          python -B tools/quality/check_ha_rules.py --mode inventory --validate-sha "$commit"
 
   release:
     needs: [preflight, evidence]

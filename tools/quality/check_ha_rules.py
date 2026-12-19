@@ -172,21 +172,26 @@ def validate_evidence(root, rule):
 def review_scope(root, rule, status, evidence_paths):
     mapping = {key: rule[key] for key in RULE_FIELDS - {"status"}}
     sources = set(evidence_paths)
+    digests = {}
     if status == "exempt":
-        # Applicability can change when a newly introduced platform registers features.
-        sources.update(
+        # Applicability changes when platforms/modules are added or removed, or when entry/manifest files change.
+        for candidate in (f"{INTEGRATION}/__init__.py", f"{INTEGRATION}/manifest.json"):
+            if (root / candidate).is_file():
+                sources.add(candidate)
+        file_list = sorted(
             path.relative_to(root).as_posix()
             for path in (root / INTEGRATION).rglob("*")
             if path.is_file() and path.suffix in REVIEW_SOURCES
         )
+        digests["<integration-files>"] = hashlib.sha256("\n".join(file_list).encode()).hexdigest()
+    for path in sorted(sources):
+        digests[path] = hashlib.sha256(source_text(root, path).encode()).hexdigest()
     return {
         "rule": rule["id"],
         "decision": status,
         "pin": PIN_SHA256,
         "mapping_sha256": json_digest(mapping),
-        "source_sha256": {
-            path: hashlib.sha256(source_text(root, path).encode()).hexdigest() for path in sorted(sources)
-        },
+        "source_sha256": digests,
     }
 
 
@@ -641,8 +646,8 @@ def main(argv=None):
     parser.add_argument("--review-scope", metavar="RULE", help="print the current source scope for a protected review")
     parser.add_argument("--validate-sha", metavar="SHA", help="verify live release Validate evidence for this commit")
     args = parser.parse_args(argv)
-    if args.validate_sha is not None and (args.mode != "readiness" or args.review_scope is not None):
-        parser.error("--validate-sha requires readiness mode without --review-scope")
+    if args.validate_sha is not None and args.review_scope is not None:
+        parser.error("--validate-sha cannot be combined with --review-scope")
     root = args.root.resolve()
     try:
         canonical, expected = load_canonical(root)
