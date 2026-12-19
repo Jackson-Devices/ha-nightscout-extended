@@ -73,12 +73,14 @@ const out = input.cases.map((c) => {
       },
     };
     const wrap = card._root.querySelector(".wrap");
+    const age = card._root.querySelector(".age");
     const alarm = card._root.querySelector(".alarm");
     return {
       text: card._root.querySelector(".value").textContent,
       paint: { background: wrap.style["--ngc-bg"] ?? null, foreground: wrap.style["--ngc-fg"] ?? null },
       delta: card._root.querySelector(".delta").textContent,
       ariaLabel: wrap.attributes["aria-label"] ?? null,
+      timeago: age.attributes["data-timeago"] ?? null,
       hasAlarmElement: alarm !== null,
       alarm: alarm && !alarm.hidden ? alarm.textContent : null,
     };

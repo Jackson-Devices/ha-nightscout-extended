@@ -9,19 +9,22 @@ import re
 import pytest
 from homeassistant.const import CONF_API_KEY, CONF_URL, STATE_UNKNOWN, UnitOfBloodGlucoseConcentration
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util.unit_conversion import BloodGlucoseConcentrationConverter
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.nightscout_extended.api import NightscoutClient
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
-from .conftest import BASE_URL
+from .conftest import BASE_URL, note_wire_evidence
 from .stock_contract import StockContract
 from .version_stock import (
-    DEBUG_PERMISSION, EPOCH, PROPERTIES, READABLE, STOCK_VERSION, StockReads, alternate_seed_rows,
+    AGE_PROPERTIES, DEBUG_PERMISSION, EPOCH, PROPERTIES, PUMP_PROPERTY, READABLE, STOCK_VERSION, StockReads,
+    alternate_seed_collections, alternate_seed_rows,
     await_stock, instant, iso, millis, named_read_subject, read_subject, request, require, seeded_collections,
     synthetic_data,
 )
+from .wire_trace import HAReadEvidence
 
 LEGACY_COLLECTIONS = {
     "entries": "entries/sgv.json", "treatments": "treatments.json",
@@ -130,6 +133,13 @@ def stock_reads(stock_versions):
     return StockReads(stock_versions[0])
 
 
+def _native_devices(wire, reader):
+    return {
+        **wire.exchange(AGE_PROPERTIES, subject=reader),
+        **wire.exchange(PUMP_PROPERTY, subject=reader),
+    }
+
+
 @pytest.fixture(scope="module")
 def stock_wire(stock, stock_versions, stock_reads):
     contract, name, anchor, docs, _ = stock_versions
@@ -164,7 +174,7 @@ def stock_wire(stock, stock_versions, stock_reads):
         body = wire.exchange(treatment_path, subject=reader, params={event_type: "Synthetic Not Seeded"})
         missing[api] = v3_result(body) if api == 3 else body
 
-    props = wire.exchange(PROPERTIES, subject=reader)
+    props = {**wire.exchange(PROPERTIES, subject=reader), **_native_devices(wire, reader)}
     return wire, legacy_status, collections, missing, props
 
 
@@ -233,8 +243,11 @@ def test_same_seed_and_read_scope_agree_on_stock_measurements(stock, stock_versi
             _assert_original_time(raw, seed, "created_at")
             assert raw["device"] == seed["device"]
             assert raw["pump"]["reservoir"] == seed["pump"]["reservoir"]
-            assert instant(raw["pump"]["status"]["timestamp"]) == instant(seed["pump"]["status"]["timestamp"])
-            assert instant(raw["pump"]["status"]["timestamp"]) != instant(raw["created_at"])
+            if "status" in seed["pump"]:
+                assert instant(raw["pump"]["status"]["timestamp"]) == instant(seed["pump"]["status"]["timestamp"])
+                assert instant(raw["pump"]["status"]["timestamp"]) != instant(raw["created_at"])
+            else:
+                assert "status" not in raw["pump"]
             assert raw.get("loop") == seed.get("loop")
         [seed] = docs["profile"]
         raw = collections[api, "profile"][seed["_id"]]
@@ -265,16 +278,35 @@ def test_same_seed_and_read_scope_agree_on_stock_measurements(stock, stock_versi
     assert all(type(p["mgdl"]) in (int, float) and 36 <= p["mgdl"] <= 400 for p in points)
 
 
+def test_stock_native_device_properties_select_discriminating_seed(stock_versions, stock_wire):
+    _, _, _, docs, _ = stock_versions
+    _, _, _, _, properties = stock_wire
+    by_note = {row["notes"]: row for row in docs["treatments"]}
+    for plugin, note in (("iage", "recent insulin alias"), ("cage", "recent site alias"),
+                         ("bage", "recent battery alias")):
+        selected = properties[plugin]
+        expected = by_note[note]
+        assert selected["found"] is True
+        assert selected["treatmentDate"] == expected.get("mills", expected["date"])
+    sage = properties["sage"]
+    assert sage["min"] == "Sensor Change"
+    assert sage["Sensor Start"]["found"] is False
+    assert sage["Sensor Change"]["found"] is True
+    assert sage["Sensor Change"]["treatmentDate"] == by_note["sensor maintenance"]["date"]
+    [winner] = [row for row in docs["devicestatus"] if row["device"] == "version-parity-clockless-pump"]
+    pump = properties["pump"]
+    assert pump["_id"] == winner["_id"]
+    assert pump["device"] == winner["device"]
+    assert pump["clockMills"] == winner["date"]
+    assert pump["pump"]["reservoir"] == 0 and "clock" not in pump["pump"]
+
+
 @asynccontextmanager
-async def _integration(hass, reader, monkeypatch):
-    requests = []
-    original_get = NightscoutClient._get
-
-    async def _observed_get(client, path, query=None, **options):
-        requests.append(path)
-        return await original_get(client, path, query, **options)
-
-    monkeypatch.setattr(NightscoutClient, "_get", _observed_get)
+async def _integration(hass, reader, contract):
+    evidence = HAReadEvidence(contract, reader.access)
+    session = async_get_clientsession(hass)
+    trace = evidence.trace_config(BASE_URL)
+    session.trace_configs.append(trace)
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=BASE_URL, title="Version Parity",
         data={CONF_URL: BASE_URL, CONF_API_KEY: reader.access,
@@ -295,11 +327,16 @@ async def _integration(hass, reader, monkeypatch):
             registry.async_update_entity(basal.entity_id, disabled_by=None)
             require(await hass.config_entries.async_reload(entry.entry_id), "basal opt-in reload failed")
             await hass.async_block_till_done()
-        yield entry, entities, requests
+        yield entry, entities, evidence.routes
     finally:
-        if entry.state.name == "LOADED":
-            require(await hass.config_entries.async_unload(entry.entry_id), "stock HA entry could not unload")
-            await hass.async_block_till_done()
+        try:
+            if entry.state.name == "LOADED":
+                require(await hass.config_entries.async_unload(entry.entry_id), "stock HA entry could not unload")
+                await hass.async_block_till_done()
+        finally:
+            session.trace_configs.remove(trace)
+            note_wire_evidence("legacy", sorted(evidence.routes), sorted(evidence.schema_differences))
+            require(not evidence.failures, f"legacy HA wire violations: {sorted(evidence.failures)}")
 
 
 def _state(hass, entities, key):
@@ -326,13 +363,13 @@ def _storage_fence(wire, reader):
 
 
 async def test_implemented_legacy_integration_matches_independent_stock_reads(
-    hass, stock, stock_versions, stock_wire, monkeypatch, record_property,
+    hass, stock, stock_versions, stock_wire, record_property,
 ):
     contract, name, anchor, _, _ = stock_versions
     wire, statuses, collections, _, props = stock_wire
     reader = await hass.async_add_executor_job(read_subject, stock, name, contract)
     before = await hass.async_add_executor_job(_storage_fence, wire, reader)
-    async with _integration(hass, reader, monkeypatch) as (entry, entities, observed):
+    async with _integration(hass, reader, contract) as (entry, entities, observed):
         actual = {key: _state(hass, entities, key) for key in SENSOR_KEYS}
         data = entry.runtime_data.data
         settings = statuses[1]["settings"]
@@ -364,7 +401,7 @@ async def test_implemented_legacy_integration_matches_independent_stock_reads(
             assert float(actual[f"forecast_{horizon}"].state) == pytest.approx(convert(target["mgdl"]))
         assert actual["forecast_30"].attributes["model"] == "AR2"
         assert actual["forecast_30"].attributes["forecast"] == [
-            {"time": (EPOCH + timedelta(milliseconds=p["mills"])).isoformat(), "mgdl": round(p["mgdl"])}
+            {"time": (EPOCH + timedelta(milliseconds=p["mills"])).isoformat(), "mgdl": p["mgdl"]}
             for p in points
         ]
 
@@ -415,9 +452,12 @@ async def test_implemented_legacy_integration_matches_independent_stock_reads(
             assert state["summary"] == summary
             assert state["description"] == f"{doc['notes']}\nEntered by {doc['enteredBy']}"
 
-        assert {"/api/v1/status.json", "/api/v2/properties/bgnow", PROPERTIES,
-                "/api/v1/treatments.json"} <= set(observed)
-        assert not any(path.startswith("/api/v3/") for path in observed), "expected a legacy read"
+        auth = "subject_digest" if entry.data[CONF_USE_API_SECRET] else "subject_query"
+        passed_routes = {route for route, status, transport, evidence in observed
+                         if status == 200 and transport == auth and evidence != "rejected"}
+        assert {"v1.status", "v2.bgnow", "v2.properties", "v1.treatments"} <= passed_routes
+        assert {transport for _, _, transport, _ in observed} == {auth}
+        assert not any(route.startswith("v3.") for route, _, _, _ in observed), "expected a legacy read"
         require(entry.runtime_data.client.uses_api_secret is entry.data[CONF_USE_API_SECRET],
                 "legacy HA authentication changed from the selected mode")
         record_property("legacy_api", "observed v1 status/treatments and v2 properties")
@@ -428,12 +468,47 @@ async def test_implemented_legacy_integration_matches_independent_stock_reads(
 
 
 async def test_candidate_legacy_and_v3_match_same_stock_seed(
-    hass, stock, stock_versions, stock_wire, record_property, tmp_path,
+    hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path,
 ):
     # Keep the candidate readers in this module's existing stock fixture lifetime.
     from .test_candidate_modes import compare_candidate_modes
 
-    await compare_candidate_modes(hass, stock, stock_versions, stock_wire, record_property, tmp_path)
+    await compare_candidate_modes(hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path)
+
+
+@pytest.fixture
+def stock_without_native_device_observations(stock, stock_versions, stock_wire):
+    if stock.profile != "mgdl-default":
+        pytest.skip("the shared stock absence case runs on the default site profile")
+    contract, name, _, docs, _ = stock_versions
+    wire = stock_wire[0]
+    names = ("Insulin Change", "Site Change", "Pump Battery Change", "Sensor")
+    markers = [row for row in docs["treatments"] if any(name in row["eventType"] for name in names)]
+    loop_only = [{key: value for key, value in row.items() if key != "pump"}
+                 for row in docs["devicestatus"] if "loop" in row]
+    with alternate_seed_collections(stock, {
+        "treatments": (markers, []),
+        "devicestatus": (docs["devicestatus"], loop_only),
+    }):
+        reader = read_subject(stock, name, contract)
+        _await_reading(docs["entries"][-1], reader, usable=True)
+        properties = _native_devices(wire, reader)
+        assert all(properties[plugin]["found"] is False for plugin in ("iage", "cage", "bage"))
+        assert properties["sage"][properties["sage"]["min"]]["found"] is False
+        assert "pump" not in properties["pump"]
+        yield properties
+
+
+async def test_native_device_absence_in_both_candidate_modes(
+    hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path,
+    stock_without_native_device_observations,
+):
+    from .test_candidate_modes import compare_candidate_modes
+
+    await compare_candidate_modes(
+        hass, stock, stock_versions, stock_wire, native_lib, record_property, tmp_path,
+        absent_devices=stock_without_native_device_observations,
+    )
 
 
 @pytest.fixture(params=("stale", "missing"))
@@ -448,7 +523,7 @@ def alternate_stock_reading(request, stock, stock_versions):
 
 
 async def test_stock_original_time_distinguishes_stale_from_missing(
-    hass, alternate_stock_reading, stock_reads, monkeypatch,
+    hass, alternate_stock_reading, stock_reads,
 ):
     mode, reader, seed = alternate_stock_reading
     wire = stock_reads
@@ -460,7 +535,7 @@ async def test_stock_original_time_distinguishes_stale_from_missing(
         rows = _seed_rows(body, {seed["_id"]}, api)
         assert (rows[seed["_id"]]["date"], rows[seed["_id"]]["sgv"]) == (seed["date"], seed["sgv"])
 
-    async with _integration(hass, reader, monkeypatch) as (entry, entities, _):
+    async with _integration(hass, reader, wire.contract) as (entry, entities, _):
         current = props.get("bgnow") or {}
         data = entry.runtime_data.data
         glucose = _state(hass, entities, "glucose")
@@ -522,7 +597,7 @@ def stock_without_seeded_profile(stock, stock_versions, stock_wire):
 
 
 async def test_basal_under_missing_seeded_profile_follows_stock(
-    hass, stock_without_seeded_profile, stock_reads, monkeypatch,
+    hass, stock_without_seeded_profile, stock_reads,
 ):
     reader, removed_id = stock_without_seeded_profile
     wire = stock_reads
@@ -537,5 +612,5 @@ async def test_basal_under_missing_seeded_profile_follows_stock(
 
     props = await hass.async_add_executor_job(lambda: wire.exchange(PROPERTIES, subject=reader))
     basal = ((props.get("basal") or {}).get("current") or {}).get("totalbasal")
-    async with _integration(hass, reader, monkeypatch) as (entry, entities, _):
+    async with _integration(hass, reader, wire.contract) as (entry, entities, _):
         _assert_basal_matches_stock(entry.runtime_data.data, _state(hass, entities, "basal"), basal)

@@ -178,7 +178,7 @@ async def test_default_site_alarms_and_options_round_trip(hass, freezer, alarm_s
         ({}, {}),
     ):
         await _configure(hass, entry, **overrides)
-        assert entry.options == {"scan_interval": 60, **overrides}
+        assert entry.options == {"scan_interval": 60, "api_version": "auto", "sgv_history_days": 1, **overrides}
         glucose, card_case = _observation(hass)
         expected_thresholds = {**original, **effective}
         assert glucose.attributes["alarm_thresholds_mgdl"] == {

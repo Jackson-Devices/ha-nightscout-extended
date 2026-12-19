@@ -1,0 +1,128 @@
+{
+  "name": "protect main (hardened)",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [
+    {
+      "actor_id": 5,
+      "actor_type": "RepositoryRole",
+      "bypass_mode": "pull_request"
+    }
+  ],
+  "conditions": {
+    "ref_name": {
+      "include": [
+        "~DEFAULT_BRANCH"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 1,
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": true,
+        "required_review_thread_resolution": true,
+        "allowed_merge_methods": [
+          "merge",
+          "squash",
+          "rebase"
+        ]
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": true,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "preflight / workflow-lint",
+            "integration_id": 15368
+          },
+          {
+            "context": "tests",
+            "integration_id": 15368
+          },
+          {
+            "context": "tests-card",
+            "integration_id": 15368
+          },
+          {
+            "context": "tests-ha",
+            "integration_id": 15368
+          },
+          {
+            "context": "parity / stock (mgdl-default)",
+            "integration_id": 15368
+          },
+          {
+            "context": "parity / stock (mgdl-custom)",
+            "integration_id": 15368
+          },
+          {
+            "context": "parity / stock (mmol-custom)",
+            "integration_id": 15368
+          },
+          {
+            "context": "lint",
+            "integration_id": 15368
+          },
+          {
+            "context": "hassfest",
+            "integration_id": 15368
+          },
+          {
+            "context": "hacs",
+            "integration_id": 15368
+          },
+          {
+            "context": "dependency-review",
+            "integration_id": 15368
+          },
+          {
+            "context": "codeql-enabled",
+            "integration_id": 15368
+          },
+          {
+            "context": "codeql / Analyze (actions)",
+            "integration_id": 15368
+          },
+          {
+            "context": "codeql / Analyze (python)",
+            "integration_id": 15368
+          },
+          {
+            "context": "codeql / Analyze (javascript-typescript)",
+            "integration_id": 15368
+          },
+          {
+            "context": "pr-policy",
+            "integration_id": 15368
+          }
+        ]
+      }
+    },
+    {
+      "type": "code_scanning",
+      "parameters": {
+        "code_scanning_tools": [
+          {
+            "tool": "CodeQL",
+            "security_alerts_threshold": "high_or_higher",
+            "alerts_threshold": "errors"
+          }
+        ]
+      }
+    }
+  ]
+}

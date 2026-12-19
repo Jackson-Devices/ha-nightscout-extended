@@ -12,6 +12,7 @@ from tests_parity.stock_contract import (
     SCHEMA_SOURCES,
     StockContract,
 )
+from tests_parity.wire_trace import HAReadEvidence
 
 
 def _response(schema):
@@ -422,3 +423,57 @@ def test_source_auth_supports_status_with_sanitized_route_and_payload(contract):
     with pytest.raises(ContractViolation) as unsupported:
         check(gate, "/api/v2/authorization/request/example-value", {})
     assert "example-value" not in str(unsupported.value)
+
+def test_observed_product_query_mutation_fails_with_the_same_stock_response(contract):
+    gate, _ = contract
+    evidence = HAReadEvidence(gate, "offline-subject")
+    body = [{"created_at": "2026-01-01T12:00:00.000Z", "carbs": 0, "insulin": 0}]
+    exchange = ("GET", "/api/v1/treatments.json", {}, 200, "application/json", body)
+
+    evidence.record(*exchange, query=[("count", "10"), ("token", "offline-subject")])
+    evidence.record(*exchange, query=[("sort[unexpected]", "desc"), ("token", "offline-subject")])
+
+    assert evidence.routes == {
+        ("v1.treatments", 200, "subject_query", "schema"),
+        ("v1.treatments", 200, "subject_query", "rejected"),
+    }
+    assert evidence.failures == {("v1.treatments", "unsupported query parameter")}
+
+
+def test_observed_product_exchange_records_only_safe_route_evidence(contract):
+    gate, _ = contract
+    evidence = HAReadEvidence(gate, "offline-subject")
+    evidence.record(
+        "GET", "/api/v2/authorization/request/offline-subject", {}, 200, "application/json",
+        {"token": "offline-exchange-result", "iat": 1_800_000_000, "exp": 1_800_002_000}, query=[],
+    )
+    evidence.record(
+        "GET", "/api/v3/entries", {"Authorization": "Bearer offline-exchange-result"}, 200,
+        "application/json", {"status": 200, "result": [{"sgv": 120}]}, query=[("limit", "1")],
+    )
+
+    assert evidence.routes == {
+        ("v2.exchange", 200, "none", "stock-source"),
+        ("v3.entries", 200, "bearer", "schema-difference"),
+    }
+    assert not evidence.failures
+
+def test_native_device_properties_require_stock_clocks_only_when_present(contract):
+    ages = "/api/v2/properties/iage,cage,sage,bage"
+    pump = "/api/v2/properties/pump"
+    original_time = 1_800_000_000_123
+    assert check(contract[0], ages, {}) == "source-v2"
+    assert check(contract[0], pump, {"pump": {"data": {}}}) == "source-v2"
+    assert check(contract[0], ages, {
+        "iage": {"found": True, "age": 0, "treatmentDate": original_time},
+        "cage": {"found": False, "age": 0, "treatmentDate": None},
+        "sage": {"min": "Sensor Change", "Sensor Start": {"found": False},
+                 "Sensor Change": {"found": True, "age": 4, "treatmentDate": original_time}},
+    }) == "source-v2"
+    assert check(contract[0], pump, {
+        "pump": {"device": "fixture-pump", "clockMills": original_time, "pump": {"reservoir": 0}},
+    }) == "source-v2"
+    with pytest.raises(ContractViolation, match="treatmentDate: expected epoch milliseconds"):
+        check(contract[0], ages, {"iage": {"found": True, "age": 0, "treatmentDate": original_time // 1000}})
+    with pytest.raises(ContractViolation, match="unsupported selected event"):
+        check(contract[0], ages, {"sage": {"min": "Sensor Stop"}})

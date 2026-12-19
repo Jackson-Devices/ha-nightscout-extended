@@ -143,20 +143,32 @@ test("rendered threshold band follows canonical mg/dL in both display units", ()
   }
 });
 
-test("current value stays numeric across Nightscout display limits in both units", () => {
+test("fractional LOW and the numeric display exceptions work independently of alarms in both units", () => {
   const cases = [
     { native: 39, mgdl: "39", mmol: "2.2" },
+    { native: 39.9, mgdl: "39.9", mmol: "2.2", alarm: "urgent_low", badge: "Urgent low alarm" },
     { native: 40, mgdl: "40", mmol: "2.2" },
     { native: 400, mgdl: "400", mmol: "22.2" },
-    { native: 401, mgdl: "401", mmol: "22.3" },
+    { native: 401, mgdl: "401", mmol: "22.3", alarm: "urgent_high", badge: "Urgent high alarm" },
   ];
-  for (const { native, mgdl, mmol } of cases) {
-    const mg = renderCard({ glucose: glucose(mgdl, "mg/dL", native) });
-    const m = renderCard({ glucose: glucose(mmol, "mmol/L", native) });
-    assert.equal(mg.value.textContent, mgdl);
-    assert.equal(m.value.textContent, mmol);
-    assert.ok(mg.wrap.attributes["aria-label"].startsWith(`Glucose ${mgdl} mg/dL,`));
-    assert.ok(m.wrap.attributes["aria-label"].startsWith(`Glucose ${mmol} mmol/L,`));
+  for (const { native, mgdl, mmol, alarm, badge } of cases) {
+    for (const [unit, state] of [["mg/dL", mgdl], ["mmol/L", mmol]]) {
+      const expected = native === 39.9 ? "LOW" : state;
+      const summary = native === 39.9 ? "Glucose low reading," : `Glucose ${state} ${unit},`;
+      const el = renderCard({ glucose: glucose(state, unit, native), showChart: true });
+      assert.equal(el.value.textContent, expected);
+      assert.ok(el.wrap.attributes["aria-label"].startsWith(summary));
+      assert.equal(el.alarm.hidden, true);
+      assert.equal(el.alarm.textContent, "");
+      assert.equal(chartPath(el.chart).length, 1);
+      if (alarm) {
+        const active = renderCard({ glucose: withAlarm(state, unit, native, alarm) });
+        assert.equal(active.value.textContent, expected);
+        assert.equal(active.alarm.hidden, false);
+        assert.equal(active.alarm.textContent, badge);
+        assert.ok(active.wrap.attributes["aria-label"].endsWith(badge));
+      }
+    }
   }
 });
 
@@ -179,6 +191,10 @@ test("older glucose entities keep numeric values in their selected unit", () => 
     assert.equal(mg.value.textContent, String(mgdl));
     assert.equal(m.value.textContent, mmol);
   }
+  const mg = renderCard({ glucose: sensor("39.9", "mg/dL"), last: SOURCE });
+  const m = renderCard({ glucose: sensor("2.2", "mmol/L"), last: SOURCE });
+  assert.equal(mg.value.textContent, "40");
+  assert.equal(m.value.textContent, "2.2");
 });
 
 function chartPath(chart) {
@@ -190,20 +206,44 @@ test("Recorder history and native current readings remain distinguishable in the
   t.mock.method(Date, "now", () => Date.parse(NOW));
   const card = setupCard({ show_chart: true });
   card._build();
-  const history = [38, 39, 300, 400].map((value, index) => ({
-    lu: Date.parse(SOURCE) / 1000 - (4 - index) * 60,
-    s: String(value / 18.016),
-  }));
+  const history = [
+    { lu: Date.parse("2026-01-01T11:56:00Z") / 1000, s: "38", a: { unit_of_measurement: "mg/dL" } },
+    { lu: Date.parse("2026-01-01T11:57:00Z") / 1000, s: "39", a: { unit_of_measurement: "mg/dL" } },
+    { lu: Date.parse("2026-01-01T11:58:00Z") / 1000, s: "16.65", a: { unit_of_measurement: "mmol/L" } },
+    {
+      lu: Date.parse("2026-01-01T11:59:17Z") / 1000,
+      s: "22.2",
+      a: { unit_of_measurement: "mmol/L", native_mgdl: 400, source_time: "2026-01-01T11:59:00+00:00" },
+    },
+  ];
   const queries = [];
   card.hass = hassState({
     glucose: glucose("22.3", "mmol/L", 401),
     callWS: async (query) => {
       queries.push(query);
+      if (query.type === "call_service") throw { code: "not_found" };
+      assert.equal(query.type, "history/history_during_period");
       return { [GLUCOSE]: history };
     },
   });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(queries.map((query) => query.entity_ids), [[GLUCOSE]]);
+  assert.deepEqual(queries, [
+    {
+      type: "call_service",
+      domain: "nightscout_extended",
+      service: "get_glucose_history",
+      service_data: { entity_id: GLUCOSE, start: "2026-01-01T09:05:00.000Z", end: "2026-01-01T12:05:00.000Z" },
+      return_response: true,
+    },
+    {
+      type: "history/history_during_period",
+      start_time: "2026-01-01T09:05:00.000Z",
+      entity_ids: [GLUCOSE],
+      minimal_response: false,
+      no_attributes: false,
+      significant_changes_only: false,
+    },
+  ]);
   const points = chartPath(card._el.chart);
   assert.deepEqual(points, [
     [814.3, 400],
@@ -246,6 +286,29 @@ test("normal chart values retain the default scale; target and visible forecast 
     showChart: true,
   });
   assert.deepEqual(chartPath(targetOnly.chart), [[833.3, 28.6]]);
+});
+
+test("invalid site thresholds keep current glucose, history and its separate alarm visible", () => {
+  const el = renderCard({
+    glucose: sensor(155, "mg/dL", {
+      native_mgdl: 155,
+      source_time: SOURCE,
+      thresholds_status: "thresholds_invalid",
+      simple_alarm: "high",
+      simple_alarm_until: ALARM_UNTIL,
+    }),
+    showChart: true,
+    config: { show_footer: false, colour_mode: "site" },
+  });
+  assert.equal(el.value.textContent, "155");
+  assert.equal(el.alarm.textContent, "High alarm");
+  assert.equal(el.alarm.hidden, false);
+  assert.equal(el.footer.hidden, false);
+  assert.deepEqual(footerText(el), ["⚠ Site thresholds unavailable"]);
+  assert.match(el.wrap.attributes["aria-label"], /Glucose 155 mg\/dL.*Site thresholds unavailable/);
+  assert.equal(el.wrap.style["--ngc-fg"], "#bdbdbd");
+  assert.doesNotMatch(el.chart.innerHTML, /<rect|stroke-dasharray="10 8"/);
+  assert.equal(chartPath(el.chart).length, 1);
 });
 
 function withAlarm(value, unit, mgdl, alarm, until = ALARM_UNTIL) {

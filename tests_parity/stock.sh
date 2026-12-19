@@ -68,7 +68,7 @@ start() {
     -e NODE_ENV=production -e TZ=Etc/UTC -e INSECURE_USE_HTTP=true \
     -e MONGO_CONNECTION="mongodb://$MONGO:27017/nightscout" \
     -e API_SECRET="$secret" -e AUTH_DEFAULT_ROLES=readable \
-    -e CUSTOM_TITLE=Parity -e ENABLE="careportal iob cob ar2 basal" \
+    -e CUSTOM_TITLE=Parity -e PUMP_URGENT_CLOCK=10 -e ENABLE="careportal iob cob ar2 basal iage cage sage bage pump" \
     "${site[@]}" "$NS_IMAGE" >/dev/null
 
   for _ in $(seq 1 90); do
