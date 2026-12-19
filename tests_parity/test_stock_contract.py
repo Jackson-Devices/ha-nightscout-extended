@@ -477,3 +477,39 @@ def test_native_device_properties_require_stock_clocks_only_when_present(contrac
         check(contract[0], ages, {"iage": {"found": True, "age": 0, "treatmentDate": original_time // 1000}})
     with pytest.raises(ContractViolation, match="unsupported selected event"):
         check(contract[0], ages, {"sage": {"min": "Sensor Stop"}})
+
+
+def test_parity_runtime_isolates_ports_names_and_rejects_tampering(tmp_path):
+    from tests_parity import runtime
+
+    for bad_id in ("", "1234567", "123456789", "GGGGGGGG", "abcd1234\n"):
+        with pytest.raises(ValueError, match="8 hex characters"):
+            runtime.port_for(bad_id)
+
+    dir_a = tmp_path / "run-a"
+    dir_b = tmp_path / "run-b"
+    id_a = runtime.allocate(dir_a, "00000001")
+    id_b = runtime.allocate(dir_b, "00000002")
+
+    assert 20000 <= id_a["port"] <= 39999
+    assert 20000 <= id_b["port"] <= 39999
+    assert id_a["port"] != id_b["port"]
+    assert id_a["base_url"] != id_b["base_url"]
+    assert id_a["network"] != id_b["network"]
+    assert id_a["mongo"] != id_b["mongo"]
+    assert id_a["nightscout"] != id_b["nightscout"]
+    assert runtime.allocate(dir_a) == id_a
+    assert runtime.load(dir_a) == id_a
+
+    with pytest.raises(ValueError, match="refusing to retarget"):
+        runtime.allocate(dir_a, "00000003")
+
+    tampered = dict(id_a)
+    tampered["port"] = 1337
+    (dir_a / "identity.json").write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(ValueError, match="does not match run id"):
+        runtime.load(dir_a)
+
+    with pytest.raises(FileNotFoundError, match="No parity identity"):
+        runtime.load(tmp_path / "missing")
+

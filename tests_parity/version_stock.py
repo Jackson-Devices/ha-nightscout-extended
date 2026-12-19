@@ -12,14 +12,14 @@ import re
 import socket
 import subprocess
 from time import monotonic, sleep
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 from uuid import uuid4
 import warnings
 
 import pytest
 import pytest_socket
 
-from .conftest import BASE_URL, MONGO_CONTAINER, NS_CONTAINER
+from .conftest import BASE_URL, MONGO_CONTAINER, NS_CONTAINER, RUN_ID
 from .stock_contract import PublishedResponseDifference, StockContract
 
 STOCK_VERSION = "15.0.6"
@@ -78,7 +78,8 @@ def request(
     params: Mapping[str, object] | None = None, method: str = "GET", body: object = None,
 ) -> tuple[int, str, object]:
     """Return decoded observations without redirects, environment proxies, or URL diagnostics."""
-    require(BASE_URL == "http://127.0.0.1:1337", "stock fixture must bind to loopback")
+    parsed = urlsplit(BASE_URL)
+    require(parsed.hostname == "127.0.0.1" and parsed.port is not None, "stock fixture must bind to loopback")
     request_headers = {"Accept": "application/json", **(headers or {})}
     data = None
     if body is not None:
@@ -86,7 +87,7 @@ def request(
         data = json.dumps(body, allow_nan=False)
     target = f"{path}?{urlencode(params)}" if params else path
     with _allow_stock_loopback():
-        connection = HTTPConnection("127.0.0.1", 1337, timeout=10)
+        connection = HTTPConnection(parsed.hostname, parsed.port, timeout=10)
         try:
             connection.request(method, target, body=data, headers=request_headers)
             response = connection.getresponse()
@@ -232,9 +233,12 @@ def _docker(*args: str) -> str:
 
 def _assert_disposable() -> None:
     inspect = '{{.Config.Image}} {{index .Config.Labels "org.nightscout.parity.disposable"}}'
+    run_label = '{{index .Config.Labels "org.nightscout.parity.run"}}'
     for name, image in ((NS_CONTAINER, STOCK_IMAGE), (MONGO_CONTAINER, MONGO_IMAGE)):
         require(_docker("inspect", "--type", "container", "--format", inspect, name) == f"{image} true",
                 f"{name} is not the pinned disposable parity container")
+        require(_docker("inspect", "--type", "container", "--format", run_label, name) == RUN_ID,
+                f"{name} belongs to a different parity run")
 
 
 def await_stock(predicate, phase: str, timeout: int = 120) -> None:
