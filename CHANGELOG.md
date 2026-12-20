@@ -3,6 +3,19 @@
 Each version's section becomes its GitHub release notes, which Home Assistant shows in the update dialog.
 Add a section here before tagging a release.
 
+## [0.3.4] - 2026-12-05
+
+### Fixed
+- **Glucose card** uses each Home Assistant Recorder sample's own unit or native glucose value. History stays
+  correctly scaled across unit changes, and unusable samples leave gaps.
+- **Glucose card** displays Nightscout's `LOW` for native readings strictly between 39 and 40 mg/dL. Exactly
+  39 mg/dL and readings above 400 mg/dL stay numeric. The alarm badge continues to follow the sensor's alarm state.
+- The forecast sensor preserves fractional mg/dL values in its forecast points.
+- Raw Nightscout numeric fields use the same JavaScript whitespace conversion as treatment timing; malformed
+  control characters are rejected and valid mixed byte-order-mark whitespace is retained.
+- V3 current glucose preserves Nightscout's exact direction spelling. Noncanonical aliases no longer
+  generate a recognised trend arrow that the stock direction plugin would not recognise.
+
 ## [0.3.3] - 2026-11-22
 
 ### Added
@@ -12,8 +25,15 @@ Add a section here before tagging a release.
 - **Glucose card** shows active low and high threshold alarms in a separate, accessible badge. Home Assistant
   uses the site's settings by default and provides individually clearable mg/dL threshold overrides in
   **Configure**. The integration sends no notifications and makes no changes to Nightscout.
+- Read-only Nightscout API v3 support and a glucose history action for the bundled card. The integration
+  stores recent readings locally and can fetch older ranges on demand.
+- Five optional sensors report insulin remaining and the ages of insulin, the cannula, the CGM sensor,
+  and the pump battery.
 
 ### Fixed
+- AR2 forecast horizons expire independently of the current glucose reading and of one another.
+- Treatments retain their original Nightscout start and finite served amounts. Exact interval ends are preserved for the calendar, and malformed timing or quantity fields are reported in diagnostics and Repairs.
+- The treatments calendar includes events that overlap the displayed range, with Nightscout's 12-hour look-back. A failed, invalid, or incomplete read appears as an error in the calendar.
 - **Glucose card**: exact Nightscout thresholds show the correct colour in mg/dL and mmol/L, including for
   older glucose entities without canonical values. Change and forecast now follow the card's glucose unit
   even when their Home Assistant entities use a different unit.
@@ -30,7 +50,10 @@ Add a section here before tagging a release.
 - **Glucose card** marks a reading as old at your site's Time Ago warning and urgent limits
   (`ALARM_TIMEAGO_WARN_MINS`, `ALARM_TIMEAGO_URGENT_MINS`) instead of a fixed 15 minutes, unless you set
   `stale_minutes` on the card. The glucose sensor exposes `timeago_warn_minutes` and `timeago_urgent_minutes`.
-- A site threshold of 0 (for example `BG_LOW=0`) is used as served instead of being replaced by a default.
+- Finite site threshold values, including zero and negative values, are used as served. Invalid site thresholds get
+  a Repairs issue, and the card keeps showing readings without site range colours or bands.
+- Status refresh failures keep healthy readings available and report stale site settings after two hours. Home
+  Assistant reports unknown site units and prompts for a reload when a site changes its display unit.
 - Fractional mg/dL readings are shown unrounded, as Nightscout shows them.
 
 ## [0.3.2] - 2026-11-21

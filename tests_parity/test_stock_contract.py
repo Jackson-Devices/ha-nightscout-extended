@@ -12,6 +12,7 @@ from tests_parity.stock_contract import (
     SCHEMA_SOURCES,
     StockContract,
 )
+from tests_parity.wire_trace import HAReadEvidence
 
 
 def _response(schema):
@@ -422,3 +423,93 @@ def test_source_auth_supports_status_with_sanitized_route_and_payload(contract):
     with pytest.raises(ContractViolation) as unsupported:
         check(gate, "/api/v2/authorization/request/example-value", {})
     assert "example-value" not in str(unsupported.value)
+
+def test_observed_product_query_mutation_fails_with_the_same_stock_response(contract):
+    gate, _ = contract
+    evidence = HAReadEvidence(gate, "offline-subject")
+    body = [{"created_at": "2026-01-01T12:00:00.000Z", "carbs": 0, "insulin": 0}]
+    exchange = ("GET", "/api/v1/treatments.json", {}, 200, "application/json", body)
+
+    evidence.record(*exchange, query=[("count", "10"), ("token", "offline-subject")])
+    evidence.record(*exchange, query=[("sort[unexpected]", "desc"), ("token", "offline-subject")])
+
+    assert evidence.routes == {
+        ("v1.treatments", 200, "subject_query", "schema"),
+        ("v1.treatments", 200, "subject_query", "rejected"),
+    }
+    assert evidence.failures == {("v1.treatments", "unsupported query parameter")}
+
+
+def test_observed_product_exchange_records_only_safe_route_evidence(contract):
+    gate, _ = contract
+    evidence = HAReadEvidence(gate, "offline-subject")
+    evidence.record(
+        "GET", "/api/v2/authorization/request/offline-subject", {}, 200, "application/json",
+        {"token": "offline-exchange-result", "iat": 1_800_000_000, "exp": 1_800_002_000}, query=[],
+    )
+    evidence.record(
+        "GET", "/api/v3/entries", {"Authorization": "Bearer offline-exchange-result"}, 200,
+        "application/json", {"status": 200, "result": [{"sgv": 120}]}, query=[("limit", "1")],
+    )
+
+    assert evidence.routes == {
+        ("v2.exchange", 200, "none", "stock-source"),
+        ("v3.entries", 200, "bearer", "schema-difference"),
+    }
+    assert not evidence.failures
+
+def test_native_device_properties_require_stock_clocks_only_when_present(contract):
+    ages = "/api/v2/properties/iage,cage,sage,bage"
+    pump = "/api/v2/properties/pump"
+    original_time = 1_800_000_000_123
+    assert check(contract[0], ages, {}) == "source-v2"
+    assert check(contract[0], pump, {"pump": {"data": {}}}) == "source-v2"
+    assert check(contract[0], ages, {
+        "iage": {"found": True, "age": 0, "treatmentDate": original_time},
+        "cage": {"found": False, "age": 0, "treatmentDate": None},
+        "sage": {"min": "Sensor Change", "Sensor Start": {"found": False},
+                 "Sensor Change": {"found": True, "age": 4, "treatmentDate": original_time}},
+    }) == "source-v2"
+    assert check(contract[0], pump, {
+        "pump": {"device": "fixture-pump", "clockMills": original_time, "pump": {"reservoir": 0}},
+    }) == "source-v2"
+    with pytest.raises(ContractViolation, match="treatmentDate: expected epoch milliseconds"):
+        check(contract[0], ages, {"iage": {"found": True, "age": 0, "treatmentDate": original_time // 1000}})
+    with pytest.raises(ContractViolation, match="unsupported selected event"):
+        check(contract[0], ages, {"sage": {"min": "Sensor Stop"}})
+
+
+def test_parity_runtime_isolates_ports_names_and_rejects_tampering(tmp_path):
+    from tests_parity import runtime
+
+    for bad_id in ("", "1234567", "123456789", "GGGGGGGG", "abcd1234\n"):
+        with pytest.raises(ValueError, match="8 hex characters"):
+            runtime.port_for(bad_id)
+
+    dir_a = tmp_path / "run-a"
+    dir_b = tmp_path / "run-b"
+    id_a = runtime.allocate(dir_a, "00000001")
+    id_b = runtime.allocate(dir_b, "00000002")
+
+    assert 20000 <= id_a["port"] <= 39999
+    assert 20000 <= id_b["port"] <= 39999
+    assert id_a["port"] != id_b["port"]
+    assert id_a["base_url"] != id_b["base_url"]
+    assert id_a["network"] != id_b["network"]
+    assert id_a["mongo"] != id_b["mongo"]
+    assert id_a["nightscout"] != id_b["nightscout"]
+    assert runtime.allocate(dir_a) == id_a
+    assert runtime.load(dir_a) == id_a
+
+    with pytest.raises(ValueError, match="refusing to retarget"):
+        runtime.allocate(dir_a, "00000003")
+
+    tampered = dict(id_a)
+    tampered["port"] = 1337
+    (dir_a / "identity.json").write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(ValueError, match="does not match run id"):
+        runtime.load(dir_a)
+
+    with pytest.raises(FileNotFoundError, match="No parity identity"):
+        runtime.load(tmp_path / "missing")
+

@@ -12,14 +12,14 @@ import re
 import socket
 import subprocess
 from time import monotonic, sleep
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 from uuid import uuid4
 import warnings
 
 import pytest
 import pytest_socket
 
-from .conftest import BASE_URL, MONGO_CONTAINER, NS_CONTAINER
+from .conftest import BASE_URL, MONGO_CONTAINER, NS_CONTAINER, RUN_ID
 from .stock_contract import PublishedResponseDifference, StockContract
 
 STOCK_VERSION = "15.0.6"
@@ -35,6 +35,8 @@ SUBJECTS = "/api/v2/authorization/subjects"
 AUTH_REQUEST = "/api/v2/authorization/request"
 DEBUG_PERMISSION = "/api/v2/authorization/debug/check"
 PROPERTIES = "/api/v2/properties/bgnow,delta,direction,iob,cob,ar2,basal"
+AGE_PROPERTIES = "/api/v2/properties/iage,cage,sage,bage"
+PUMP_PROPERTY = "/api/v2/properties/pump"
 READABLE = ("devicestatus", "entries", "food", "profile", "settings", "treatments")
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -76,7 +78,8 @@ def request(
     params: Mapping[str, object] | None = None, method: str = "GET", body: object = None,
 ) -> tuple[int, str, object]:
     """Return decoded observations without redirects, environment proxies, or URL diagnostics."""
-    require(BASE_URL == "http://127.0.0.1:1337", "stock fixture must bind to loopback")
+    parsed = urlsplit(BASE_URL)
+    require(parsed.hostname == "127.0.0.1" and parsed.port is not None, "stock fixture must bind to loopback")
     request_headers = {"Accept": "application/json", **(headers or {})}
     data = None
     if body is not None:
@@ -84,7 +87,7 @@ def request(
         data = json.dumps(body, allow_nan=False)
     target = f"{path}?{urlencode(params)}" if params else path
     with _allow_stock_loopback():
-        connection = HTTPConnection("127.0.0.1", 1337, timeout=10)
+        connection = HTTPConnection(parsed.hostname, parsed.port, timeout=10)
         try:
             connection.request(method, target, body=data, headers=request_headers)
             response = connection.getresponse()
@@ -230,9 +233,12 @@ def _docker(*args: str) -> str:
 
 def _assert_disposable() -> None:
     inspect = '{{.Config.Image}} {{index .Config.Labels "org.nightscout.parity.disposable"}}'
+    run_label = '{{index .Config.Labels "org.nightscout.parity.run"}}'
     for name, image in ((NS_CONTAINER, STOCK_IMAGE), (MONGO_CONTAINER, MONGO_IMAGE)):
         require(_docker("inspect", "--type", "container", "--format", inspect, name) == f"{image} true",
                 f"{name} is not the pinned disposable parity container")
+        require(_docker("inspect", "--type", "container", "--format", run_label, name) == RUN_ID,
+                f"{name} belongs to a different parity run")
 
 
 def await_stock(predicate, phase: str, timeout: int = 120) -> None:
@@ -286,7 +292,9 @@ def _owned(collection: str, rows: list[dict]) -> str:
 
 
 def _insert(collection: str, rows: list[dict]) -> str:
-    data = _literal(rows)
+    # The legacy mongo shell reads stdin line by line. Keep one document per
+    # line while retaining one ordered insertMany and the original BSON IDs.
+    data = "[\n" + ",\n".join(_literal(row) for row in rows) + "\n]"
     return (
         f'assert(db.getCollection("{collection}").insertMany('
         f'{data}.map(x => Object.assign(x, {{_id: ObjectId(x._id)}}))).acknowledged);'
@@ -334,16 +342,23 @@ def seeded_collections(stock, documents: dict[str, list[dict]], alternate_entrie
 
 
 @contextmanager
-def alternate_seed_rows(stock, collection: str, current: list[dict], alternate: list[dict]) -> Iterator[None]:
-    """Temporarily replace only known fixture IDs and restore on failure."""
-    replacement = _insert(collection, alternate) if alternate else ""
+def alternate_seed_collections(stock, replacements: dict[str, tuple[list[dict], list[dict]]]) -> Iterator[None]:
+    """Replace only known fixture IDs and restore them after a bounded stock transition."""
     try:
         with stopped_stock():
-            _mongo(stock, _owned(collection, current) + replacement)
+            for collection, (current, alternate) in replacements.items():
+                _mongo(stock, _owned(collection, current) + (_insert(collection, alternate) if alternate else ""))
         yield
     finally:
         with stopped_stock():
-            _mongo(stock, _owned(collection, current + alternate) + _insert(collection, current))
+            for collection, (current, alternate) in replacements.items():
+                _mongo(stock, _owned(collection, current + alternate) + _insert(collection, current))
+
+
+@contextmanager
+def alternate_seed_rows(stock, collection: str, current: list[dict], alternate: list[dict]) -> Iterator[None]:
+    with alternate_seed_collections(stock, {collection: (current, alternate)}):
+        yield
 
 
 def synthetic_data(anchor: datetime) -> tuple[dict[str, list[dict]], list[dict]]:
@@ -374,21 +389,37 @@ def synthetic_data(anchor: datetime) -> tuple[dict[str, list[dict]], list[dict]]
         treatment(anchor - timedelta(hours=96), "Pump Battery Change", "battery maintenance"),
         treatment(anchor - timedelta(hours=60), "Site Change", "site maintenance"),
         treatment(anchor - timedelta(hours=40), "Insulin Change", "insulin maintenance"),
+        treatment(anchor - timedelta(hours=20), "Sensor Start", "same-clock sensor start"),
         treatment(anchor - timedelta(hours=20), "Sensor Change", "sensor maintenance"),
+        treatment(anchor - timedelta(hours=5), "Sensor Stop", "later sensor stop"),
+        treatment(anchor - timedelta(hours=4), "Extended Pump Battery Change", "recent battery alias"),
+        treatment(anchor - timedelta(hours=3), "Extended Site Change", "recent site alias"),
+        treatment(anchor - timedelta(hours=2), "Extended Insulin Change", "recent insulin alias"),
         treatment(anchor - timedelta(minutes=90), "Temp Basal", "basal event", duration=30, rate=1.25, absolute=1.25),
         treatment(anchor - timedelta(minutes=55), "Correction Bolus", "synthetic correction", carbs=0, insulin=1.25),
         treatment(anchor - timedelta(minutes=48), "Snack Bolus", "synthetic snack", carbs=14.5),
         treatment(anchor - timedelta(minutes=46), "Note", "numeric text", carbs="0"),
         treatment(anchor + timedelta(minutes=25), "Note", "future appointment", duration=12),
     ]
-    devices = []
-    for minutes, reservoir in ((4, 17.5), (2, 0)):
+    def device_status(device, uploaded, pump):
+        return {"_id": oid(), "device": device, "date": millis(uploaded), "created_at": iso(uploaded), "pump": pump}
+
+    devices = [
+        # A high rank clock alone cannot qualify a row uploaded beyond twice PUMP_URGENT_CLOCK.
+        device_status("version-parity-older-pump", anchor - timedelta(minutes=25), {
+            "clock": iso(anchor - timedelta(seconds=30)), "reservoir": 94,
+            "status": {"timestamp": iso(anchor - timedelta(minutes=26))},
+        }),
+        # With no pump.clock, native selection uses upload mills. A status timestamp is unnecessary.
+        device_status("version-parity-clockless-pump", anchor - timedelta(minutes=2), {"reservoir": 0}),
+    ]
+    for minutes, reservoir in ((8, 17.5), (4, 18.25)):
         contact = anchor - timedelta(minutes=minutes)
-        uploaded = contact + timedelta(seconds=45)
-        devices.append({
-            "_id": oid(), "device": "version-parity-pump", "date": millis(uploaded), "created_at": iso(uploaded),
-            "pump": {"reservoir": reservoir, "status": {"timestamp": iso(contact)}},
-        })
+        # These are uploaded later than the zero row but carry older native pump clocks.
+        uploaded = anchor - timedelta(seconds=minutes)
+        devices.append(device_status("version-parity-pump", uploaded, {
+            "clock": iso(contact), "reservoir": reservoir, "status": {"timestamp": iso(contact)},
+        }))
     devices[-1]["loop"] = {
         "iob": {"iob": 1.375, "timestamp": devices[-1]["created_at"]},
         "cob": {"cob": 7.5, "timestamp": devices[-1]["created_at"]},

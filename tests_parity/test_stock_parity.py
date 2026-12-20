@@ -11,14 +11,17 @@ from __future__ import annotations
 import dataclasses
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import re
 import time
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 import aiohttp
 import pytest
 from homeassistant.const import CONF_API_KEY, CONF_URL, UnitOfBloodGlucoseConcentration
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import BloodGlucoseConcentrationConverter
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -26,6 +29,8 @@ from custom_components.nightscout_extended.api import NightscoutClient
 from custom_components.nightscout_extended.const import CONF_USE_API_SECRET, DOMAIN
 
 from .conftest import BASE_URL, HERE, ROOT, approved_exceptions, node, note_exception, report
+from .stock_contract import StockContract
+from .version_stock import named_read_subject, read_subject, request as stock_request, require
 
 MGDL = UnitOfBloodGlucoseConcentration.MILLIGRAMS_PER_DECILITER
 MMOL = UnitOfBloodGlucoseConcentration.MILLIMOLE_PER_LITER
@@ -269,6 +274,42 @@ async def test_glucose_change_trend_and_time_match_bgnow(hass: HomeAssistant, st
     assert not mismatches, report(mismatches)
 
 
+def _require_api_feature(api, attr: str, owner=None) -> None:
+    target = api if owner is None else owner
+    if hasattr(target, attr):
+        return
+    if os.environ.get("PARITY_SUBJECT") == "legacy":
+        pytest.skip(f"not applicable: historical product lacks {attr}")
+    pytest.fail(f"installed product lacks required symbol {attr}")
+
+
+def test_raw_number_whitespace_matches_javascript():
+    """Use the same existing JavaScript oracle directly, before a stock v1 GET normalises amounts."""
+    from custom_components.nightscout_extended import api
+
+    _require_api_feature(api, "js_number")
+    boundary_codepoints = (
+        *range(0x09, 0x0E), *range(0x1C, 0x21), 0x85, 0xA0, 0x1680, 0x180E,
+        *range(0x2000, 0x200C), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF,
+    )
+    values = [
+        value
+        for codepoint in boundary_codepoints
+        for value in (chr(codepoint), chr(codepoint) + "42" + chr(codepoint), [chr(codepoint) + "42"])
+    ] + ["\ufeff \ufeff42\ufeff \ufeff", ["\ufeff \ufeff42"], "\ufeff \ufeff "]
+    rows = [{"_id": str(index), "raw": value} for index, value in enumerate(values)]
+    oracle = node(HERE / "js" / "js_number.mjs", {"raw": json.dumps(rows), "fields": ["raw"]})
+    assert [result["id"] for result in oracle] == [row["_id"] for row in rows]
+    mismatches = []
+    for value, result in zip(values, oracle, strict=True):
+        number = result["raw"]["number"]
+        expected = None if isinstance(number, str) else number
+        actual = api.js_number(value)
+        if actual != expected:
+            mismatches.append({"input": repr(value), "stock_number": expected, "integration": actual})
+    assert not mismatches, mismatches
+
+
 @pytest.fixture
 def stock_treatments(stock, seeded):
     now = seeded["now"]
@@ -356,14 +397,19 @@ def _render_now(seeded) -> datetime:
     return seeded["now"].replace(hour=12, minute=0, second=0)
 
 
-async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None):
+async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None, *, wall_clock, settings_overrides=None):
     """Push each reading through the integration's coordinator and render the card from the resulting states.
 
     `ages_ms[i]` places reading i that many milliseconds before the observation time (default: taken now).
     """
     entry = await _setup(hass, stock)
     coordinator = entry.runtime_data
+    if settings_overrides is not None:
+        # Isolate flag combinations in this test's HA entry, not the shared stock site.
+        coordinator.status["settings"].update(settings_overrides)
     now = _render_now(seeded)
+    # Time Ago is projected during entity updates. Match the card and stock oracle's observation clock.
+    wall_clock.setattr(dt_util, "utcnow", lambda: now)
     cases = []
     for index, mgdl in enumerate(readings):
         when = now - timedelta(milliseconds=ages_ms[index] if ages_ms else 0)
@@ -380,17 +426,23 @@ async def _render_card_cases(hass, stock, seeded, readings, ages_ms=None):
         )
         source = glucose.attributes.get("source_time")
         shown_time = datetime.fromisoformat(source) if source else datetime.fromisoformat(last.state)
-        assert abs(shown_time - when) < timedelta(seconds=1), "the card received the previous reading's timestamp"
+        if ages_ms is not None:
+            assert shown_time == when, "the card input lost measurement timestamp precision"
+        else:
+            assert abs(shown_time - when) < timedelta(seconds=1), "the card received the previous reading's timestamp"
         cases.append({"glucose": glucose.as_dict(), "last": last.as_dict()})
     return node(HERE / "js" / "card_render.mjs", {"card": str(CARD), "now": now.isoformat(), "cases": cases})
 
 
-def _native_display(stock, native_lib, readings, *, paint=False, now=None):
+def _native_display(stock, native_lib, readings, *, paint=False, now=None, settings_overrides=None):
     """Nightscout's own current-reading display (updateCurrentSGV) for each reading, with its real timeago.
 
     A reading is a number (taken at `now`) or {"mgdl": ..., "ageMs": ...}.
     """
     settings = stock.get("/api/v1/status.json")["settings"]
+    if settings_overrides is not None:
+        # Run the pinned stock client functions against exactly the same synthetic settings.
+        settings = {**settings, **settings_overrides}
     payload = {
         "lib": str(native_lib),
         # The served settings as Nightscout's client receives them: units, thresholds, theme, Time Ago alarms.
@@ -434,13 +486,14 @@ def _compare_current_text(mgdl, card, ns, approved):
     return None
 
 
-async def test_card_shows_what_nightscout_shows(hass: HomeAssistant, stock, seeded, native_lib):
+async def test_card_shows_what_nightscout_shows(hass: HomeAssistant, stock, seeded, native_lib, monkeypatch):
     """Compare text and both rendered colours from 40 to 450 mg/dL in the default daytime card configuration.
 
     Stock stores sgv as `Number(sgv)`, so fractional readings either side of each threshold are included.
     """
     readings = list(range(40, 451)) + FRACTIONAL_READINGS
-    shown = await _render_card_cases(hass, stock, seeded, readings)
+    with monkeypatch.context() as wall_clock:
+        shown = await _render_card_cases(hass, stock, seeded, readings, wall_clock=wall_clock)
     native = _native_display(stock, native_lib, readings, paint=True, now=_render_now(seeded))
 
     approved = approved_exceptions()
@@ -463,10 +516,11 @@ async def test_card_shows_what_nightscout_shows(hass: HomeAssistant, stock, seed
     assert not mismatches, report(mismatches)
 
 
-async def test_card_display_limits_match_nightscout(hass: HomeAssistant, stock, seeded, native_lib):
+async def test_card_display_limits_match_nightscout(hass: HomeAssistant, stock, seeded, native_lib, monkeypatch):
     """Compare the presentation boundaries without using range colour or alarm expectations."""
     readings = [39, 40, 40.5, 399.9, 400, 400.1, 401]
-    shown = await _render_card_cases(hass, stock, seeded, readings)
+    with monkeypatch.context() as wall_clock:
+        shown = await _render_card_cases(hass, stock, seeded, readings, wall_clock=wall_clock)
     native = _native_display(stock, native_lib, readings, now=_render_now(seeded))
     approved = approved_exceptions()
     mismatches = []
@@ -606,35 +660,287 @@ async def test_newest_entry_labelled_mmol_is_not_a_reading(hass: HomeAssistant, 
     }])
 
 
-async def test_card_freshness_matches_nightscout_timeago(hass: HomeAssistant, stock, seeded, native_lib):
-    """Either side of the site's Time Ago limits, the card is current exactly when Nightscout's timeago says so.
-
-    Nightscout drops the range colour once timeago.checkStatus is not "current" (adjustCurrentSGVClasses), so the
-    stale state and the rendered colours are both compared, 1 ms before, at and 1 ms after each enabled limit.
-    """
+async def test_card_freshness_matches_nightscout_timeago(hass: HomeAssistant, stock, seeded, native_lib, monkeypatch):
+    """Compare the card's Time Ago class and colours to stock at each enabled limit and 1 ms either side."""
     settings = stock.get("/api/v1/status.json")["settings"]
     # timeago.checkStatus: `mins = settings.alarmTimeago<Level>Mins || default`, then JS arithmetic. Environment
     # overrides are served as strings (ALARM_TIMEAGO_WARN_MINS=20 serves "20"), defaults as numbers.
     defaults = {"Warn": 15, "Urgent": 30}
     limits = [float(settings.get(f"alarmTimeago{level}Mins") or defaults[level]) for level in defaults
               if settings.get(f"alarmTimeago{level}")]
-    assert limits, f"profile {stock.profile} has no Time Ago limit to test: {settings}"
+    assert limits, f"profile {stock.profile} has no enabled Time Ago limit to test"
     ages = sorted({int(minutes * 60000) + offset for minutes in limits for offset in (-1, 0, 1)})
     readings = [120] * len(ages)
-    shown = await _render_card_cases(hass, stock, seeded, readings, ages_ms=ages)
+    with monkeypatch.context() as wall_clock:
+        shown = await _render_card_cases(hass, stock, seeded, readings, ages_ms=ages, wall_clock=wall_clock)
     native = _native_display(stock, native_lib, [{"mgdl": 120, "ageMs": age} for age in ages], paint=True,
                              now=_render_now(seeded))
     mismatches = []
     for age, card, ns in zip(ages, shown, native, strict=True):
-        card_current = not str(card["ariaLabel"] or "").startswith("No recent")
-        if card_current != (ns["status"] == "current"):
-            mismatches.append({"what": "freshness", "age_ms": age, "nightscout": ns["status"],
-                               "card": "current" if card_current else "stale"})
+        if card["timeago"] != ns["status"]:
+            mismatches.append({"what": "freshness", "age_ms": age, "nightscout": ns["status"], "card": card["timeago"]})
+        numeric = ns["numericText"]
+        if card["text"] != numeric or not (card["ariaLabel"] or "").startswith(f"Glucose {numeric} "):
+            mismatches.append({"what": "numeric label", "age_ms": age, "expected": numeric,
+                               "card": card["text"], "aria_label": card["ariaLabel"]})
         expected = {name: _css_colour(colour) for name, colour in ns["paint"].items()}
         actual = {name: _css_colour(colour) for name, colour in card["paint"].items()}
         if actual != expected:
             mismatches.append({"what": "freshness paint", "age_ms": age, "nightscout": expected, "card": actual})
     assert not mismatches, report(mismatches)
+
+
+@pytest.mark.parametrize(
+    ("warn", "urgent", "expected"),
+    [
+        (False, False, "current current current current current current current"),
+        (False, True, "current current current current current current urgent"),
+        (True, False, "current current current warn warn warn warn"),
+        (True, True, "current current current warn warn warn urgent"),
+    ],
+    ids=["neither", "urgent-only", "warn-only", "both"],
+)
+async def test_card_timeago_all_flags_native_matrix(
+    hass: HomeAssistant, stock, seeded, native_lib, monkeypatch, warn, urgent, expected,
+):
+    """Check all flag combinations, including urgent-only, against the pinned stock client and card."""
+    overrides = {
+        "alarmTimeagoWarn": warn, "alarmTimeagoWarnMins": 15,
+        "alarmTimeagoUrgent": urgent, "alarmTimeagoUrgentMins": 30,
+    }
+    ages = (0, 899999, 900000, 900001, 1799999, 1800000, 1800001)
+    readings = [120] * len(ages)
+    with monkeypatch.context() as wall_clock:
+        shown = await _render_card_cases(
+            hass, stock, seeded, readings, ages_ms=ages, wall_clock=wall_clock, settings_overrides=overrides,
+        )
+    native = _native_display(
+        stock, native_lib, [{"mgdl": 120, "ageMs": age} for age in ages],
+        paint=True, now=_render_now(seeded), settings_overrides=overrides,
+    )
+    mismatches = []
+    for age, status, card, ns in zip(ages, expected.split(), shown, native, strict=True):
+        # A shared bug in both implementations must not satisfy the independent boundary table.
+        if ns["status"] != status or card["timeago"] != status:
+            mismatches.append({"age_ms": age, "expected": status, "nightscout": ns["status"],
+                               "card": card["timeago"]})
+        expected_paint = {name: _css_colour(colour) for name, colour in ns["paint"].items()}
+        actual_paint = {name: _css_colour(colour) for name, colour in card["paint"].items()}
+        if actual_paint != expected_paint:
+            mismatches.append({"age_ms": age, "what": "freshness paint", "nightscout": expected_paint,
+                               "card": actual_paint})
+    assert not mismatches, report(mismatches)
+
+
+# Every exact stock direction and its upper/lower spellings, deduplicated.
+DIRECTION_SPELLINGS = tuple(dict.fromkeys(
+    variant
+    for canonical in (
+        "TripleUp", "DoubleUp", "SingleUp", "FortyFiveUp", "Flat", "FortyFiveDown",
+        "SingleDown", "DoubleDown", "TripleDown", "NONE", "NOT COMPUTABLE", "RATE OUT OF RANGE",
+    )
+    for variant in (canonical, canonical.lower(), canonical.upper())
+))
+
+
+@pytest.mark.parametrize("direction", DIRECTION_SPELLINGS)
+def test_v3_direction_matches_native_plugin(native_lib, direction):
+    """Stock directions are case-sensitive, including the unknown-direction fallback."""
+    from custom_components.nightscout_extended import api
+
+    _require_api_feature(api, "_apply_v3_glucose")
+    native = node(HERE / "js" / "native_direction.mjs", {"lib": str(native_lib), "direction": direction})
+    assert native["value"] == direction, "stock direction oracle did not preserve the supplied case"
+    data = api.NightscoutData()
+    api._apply_v3_glucose(data, (datetime(2025, 1, 1, tzinfo=timezone.utc), 120.0, direction))
+    assert data.direction == native["value"], report([
+        {"what": "v3 direction case", "stock": native["value"], "integration": data.direction},
+    ])
+
+
+@pytest.fixture(scope="module")
+def raw_v3_contract(native_lib):
+    """Keep the digest-pinned source and live Swagger equality gate, before any raw test writes."""
+    contract = StockContract.from_stock_lib(native_lib)
+    status, media, published = stock_request("/swagger.json")
+    require(status == 200 and media.split(";")[0] == "application/json", "raw v3 stock Swagger")
+    contract.verify_served_v1(published)
+    return contract
+
+
+async def _read_raw_v3_sample(stock, contract):
+    from custom_components.nightscout_extended import api
+
+    with named_read_subject(stock) as name:
+        reader = read_subject(stock, name, contract)
+        async with aiohttp.ClientSession() as session:
+            client = api.NightscoutClient(session, BASE_URL, reader.access, api_version="v3")
+            await client.async_get_status()
+            assert client.uses_v3, "explicit v3 bootstrap was not selected"
+            request = client._request
+            raw_only = []
+
+            async def observe(path, *args, **kwargs):
+                # Record booleans only, never a credential or the authorization request URL.
+                raw_only.append(path == "/api/v3/entries")
+                return await request(path, *args, **kwargs)
+
+            with patch.object(client, "_request", observe):
+                sample = await client._v3_glucose(datetime.now(timezone.utc), None, None)
+            assert raw_only and all(raw_only), "raw selection attempted a non-v3-entries route"
+            data = api.NightscoutData()
+            api._apply_v3_glucose(data, sample)
+    return data
+
+
+@pytest.mark.parametrize("direction", DIRECTION_SPELLINGS)
+async def test_v3_direction_matches_stock_http(
+    stock, seeded, native_lib, raw_v3_contract, stock_seed_result, direction,
+):
+    """Every spelling is witnessed on live stock HTTP and by the real raw-only v3 reader."""
+    from custom_components.nightscout_extended import api
+
+    _require_api_feature(api, "_v3_glucose", api.NightscoutClient)
+    _require_api_feature(api, "_apply_v3_glucose")
+    assert not stock_seed_result.get("direction_cleanup_failed"), "previous direction fixture did not restore stock"
+    stock_seed_result["direction_cleanup_failed"] = True
+    device = "parity-v3-direction"
+    collection = "/api/v1/entries.json?" + urlencode({"find[device]": device, "count": 2})
+    assert not stock.get(collection), "direction rows already present"
+    baseline = seeded["readings"][-1]["date"]
+    _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "report the clean direction baseline")
+    when = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+    mills = int(when.timestamp() * 1000)
+    row = {"type": "sgv", "sgv": 146, "date": mills, "dateString": _iso(when),
+           "direction": direction, "device": device}
+    try:
+        # The HTTP write notifies stock immediately; verify the actual stored spelling, not the input alone.
+        stock.post("/api/v1/entries", [row])
+        [saved] = stock.get(collection)
+        assert saved["date"] == mills and saved["direction"] == direction and saved["sgv"] == 146
+        native = _wait_for_bgnow(stock, lambda bg: bg.get("mills") == mills, "report the direction case")
+        assert native["last"] == 146
+        assert any(r["mills"] == mills and r["direction"] == direction for r in native["sgvs"])
+        prop = stock.get("/api/v2/properties/direction")["direction"]
+        assert prop["value"] == direction
+        native_plugin = node(HERE / "js" / "native_direction.mjs", {"lib": str(native_lib), "direction": direction})
+        assert prop == native_plugin
+        data = await _read_raw_v3_sample(stock, raw_v3_contract)
+        assert data.glucose == 146 and data.glucose_time == when and data.cgm_error_code is None
+        assert data.direction == prop["value"]
+    finally:
+        stock_seed_result["direction_cleanup_failed"] = True
+        for saved in stock.get(collection):
+            assert saved["device"] == device and saved["date"] == mills
+            assert re.fullmatch("[0-9a-fA-F]{24}", saved["_id"])
+            stock.delete(f"/api/v1/entries/{saved['_id']}")
+        assert not stock.get(collection)
+        stock.mongo(f"assert.eq(db.entries.countDocuments({json.dumps({'device': device})}), 0);")
+        _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore the clean direction baseline")
+        stock_seed_result["direction_cleanup_failed"] = False
+
+
+@pytest.mark.parametrize(
+    ("raw", "units", "expected", "error", "direction"),
+    [
+        (146, None, 146, None, "Flat"),
+        (10, "mmol/L", None, 10, "Flat"),
+        (39, None, 39, None, "Flat"),
+        (38, None, None, 38, "Flat"),
+        ("155", None, 155, None, "Flat"),
+        (0, None, 120, None, "Flat"),
+        (146, None, 146, None, "TripleUp"),
+        (146, None, 146, None, "tripleup"),
+        (146, None, 146, None, "TRIPLEUP"),
+    ],
+    ids=["normal", "mmol-labelled", "39", "38", "numeric-string", "numeric-zero",
+         "direction-canonical", "direction-lower", "direction-upper"],
+)
+async def test_v3_raw_only_glucose_matches_stock_bgnow(
+    stock, seeded, native_lib, raw_v3_contract, stock_seed_result, raw, units, expected, error, direction,
+):
+    """Original AC-4.1: actual stock v3 reads select the same sample as native bgnow, without v2 fallback."""
+    from custom_components.nightscout_extended import api
+
+    _require_api_feature(api, "_v3_glucose", api.NightscoutClient)
+    _require_api_feature(api, "_apply_v3_glucose")
+    assert not stock_seed_result.get("direction_cleanup_failed"), "direction fixture left a dirty stock baseline"
+    assert not stock_seed_result.get("raw_cleanup_failed"), "previous raw fixture did not restore stock"
+    stock_seed_result["raw_cleanup_failed"] = True
+    device = "parity-v3-raw-only"
+    selector = json.dumps({"device": device})
+    collection = "/api/v1/entries.json?" + urlencode({"find[device]": device, "count": 10})
+    assert not stock.get(collection), "raw v3 test rows already present"
+    baseline = seeded["readings"][-1]["date"]
+    _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "report a clean raw-v3 baseline")
+    newest = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+    control = newest - timedelta(minutes=5)
+    rows = [
+        {"type": "sgv", "sgv": value, "date": int(when.timestamp() * 1000), "dateString": _iso(when),
+         "direction": direction, "device": device}
+        for value, when in ((120, control), (raw, newest))
+    ]
+    if units is not None:
+        rows[-1]["units"] = units
+    selected = control if raw == 0 else newest
+    selected_ms = int(selected.timestamp() * 1000)
+    try:
+        # Direct storage preserves the string, numeric zero and unit label which the v1 writer might normalise.
+        saved_selector = json.dumps({"device": device, "date": rows[-1]["date"]})
+        expected_type = "string" if isinstance(raw, str) else "number"
+        stock.mongo(f"assert(db.entries.insertMany({json.dumps(rows, indent=2)}).acknowledged);\n"
+                    f"assert.eq(db.entries.countDocuments({selector}), 2);\n"
+                    f"var saved = db.entries.findOne({saved_selector});\n"
+                    f"assert.eq(typeof saved.sgv, {json.dumps(expected_type)});\n"
+                    f"assert.eq(saved.sgv, {json.dumps(raw)});\n"
+                    f"assert.eq(saved.units || null, {json.dumps(units)});\n"
+                    f"assert.eq(saved.direction, {json.dumps(direction)});")
+        if raw == 39:
+            # bgnow.analyzeBucket excludes exactly 39 from both last and errors.
+            # The raw reading is retained; the already-approved E-1d displays it numerically in HA.
+            native = _wait_for_bgnow(
+                stock, lambda bg: any(r.get("mills") == selected_ms for r in bg.get("sgvs", [])),
+                "report the exact 39 row in the native bucket",
+            )
+            assert native.get("last") is None and native.get("mills") is None
+            assert not native.get("errors")
+            assert any(r["mills"] == selected_ms and r["mgdl"] == 39 for r in native["sgvs"])
+            [display] = _native_display(stock, native_lib, [39])
+            assert display["text"] == "LOW"
+            approval = approved_exceptions()["E-1d"]
+            note_exception("E-1d", approval)
+        elif error is None:
+            native = _wait_for_bgnow(stock, lambda bg: bg.get("mills") == selected_ms,
+                                     "report the raw v3 case's expected reading")
+            assert float(native["last"]) == expected
+        else:
+            native = _wait_for_bgnow(
+                stock, lambda bg: any(r.get("mills") == selected_ms for r in bg.get("errors", [])),
+                "report the raw v3 case's CGM error",
+            )
+            assert native.get("last") is None
+            assert any(r.get("mills") == selected_ms and r.get("mgdl") == error for r in native["errors"])
+
+        data = await _read_raw_v3_sample(stock, raw_v3_contract)
+        assert data.glucose == expected
+        assert data.glucose_time == selected
+        assert data.cgm_error_code == error
+        assert data.alarm_glucose == (expected if error is None else error)
+        if error is None and direction != "Flat":
+            direction_property = stock.get("/api/v2/properties/direction")["direction"]
+            assert direction_property["value"] == direction
+            assert data.direction == direction_property["value"]
+        assert data.direction == direction
+    finally:
+        # The stock API emits data-update/remove and data-received; direct Mongo deletion leaves its cache stale.
+        for row in stock.get(collection):
+            assert row["device"] == device
+            assert re.fullmatch("[0-9a-fA-F]{24}", row["_id"]), "stock did not return a MongoDB entry ID"
+            stock.delete(f"/api/v1/entries/{row['_id']}")
+        stock.mongo(f"assert.eq(db.entries.countDocuments({selector}), 0);")
+        assert not stock.get(collection)
+        _wait_for_bgnow(stock, lambda bg: bg.get("mills") == baseline, "restore bgnow after the raw v3 case")
+        stock_seed_result["raw_cleanup_failed"] = False
 
 
 async def test_cgm_error_codes_show_what_nightscout_shows(hass: HomeAssistant, stock, seeded, native_lib):
