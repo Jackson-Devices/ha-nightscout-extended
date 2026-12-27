@@ -197,6 +197,45 @@ def test_v3_treatments_require_identity_order_and_page_progress(client, monkeypa
         asyncio.run(client.async_get_treatments(START, END, limit=1))
 
 
+@pytest.mark.parametrize("raw", ["", None, 12345, "not-a-timestamp", "2026-13-45T99:00:00Z"])
+def test_parse_iso_rejects_empty_nonstring_and_invalid_values(raw):
+    assert api._parse_iso(raw) is None
+
+
+@pytest.mark.parametrize("payload", [None, [], {"status": 500, "result": []}, {"status": 200, "result": {}}])
+def test_v3_result_rejects_unexpected_envelope(payload):
+    with pytest.raises(api.NightscoutConnectionError, match="Unexpected v3 response from /api/v3/entries"):
+        api._v3_result(payload, "/api/v3/entries", list)
+
+
+def test_v3_calendar_rejects_unordered_created_at_page(client, monkeypatch):
+    client._use_v3 = True
+    unordered = {
+        "status": 200,
+        "result": [
+            {"_id": "older", "created_at": iso(START)},
+            {"_id": "newer", "created_at": iso(START + timedelta(minutes=1))},
+        ],
+    }
+    monkeypatch.setattr(client, "_protected_v3", AsyncMock(return_value=unordered))
+
+    with pytest.raises(api.CalendarReadError) as err:
+        asyncio.run(client.async_get_calendar_treatments(START, END))
+    assert err.value.reason == "calendar_read_failed"
+
+
+def test_v3_treatments_reject_unordered_created_at_directly(client, monkeypatch):
+    client._use_v3 = True
+    pages = [
+        {"status": 200, "result": [{"_id": "older", "created_at": iso(START)}]},
+        {"status": 200, "result": [{"_id": "newer", "created_at": iso(START + timedelta(minutes=1))}]},
+    ]
+    monkeypatch.setattr(client, "_protected_v3", AsyncMock(side_effect=pages))
+
+    with pytest.raises(api.NightscoutConnectionError, match="Unordered created_at page"):
+        asyncio.run(client._v3_treatments(START, END, limit=1, calendar_range=True))
+
+
 @pytest.mark.parametrize("mode", ["legacy", "v3"])
 def test_calendar_rejects_invalid_occurrence_even_with_valid_storage_timestamp(client, monkeypatch, mode):
     client._use_v3 = mode == "v3"

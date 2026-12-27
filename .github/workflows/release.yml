@@ -1,6 +1,6 @@
 name: Release
 
-# Publishing a v* tag requires strict HA rule readiness and successful Validate on main at the tag's commit.
+# Publishing a v* tag requires HA rule inventory validation and successful Validate on main at the tag's commit.
 on:
   push:
     tags: ["v*"]

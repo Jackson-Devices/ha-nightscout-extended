@@ -268,6 +268,11 @@ async def test_download_keeps_treatment_count_private_for_invalid_saved_option(
         ({"settings": {"units": {"value": "privacy-synthetic-malformed"}}},
          NightscoutData(treatment_issues={"treatment_quantity_invalid": "privacy-synthetic-malformed"}),
          True, {}),
+        ({"settings": {"units": "privacy-synthetic-malformed"}},
+         NightscoutData(treatment_issues={
+             "treatment_quantity_invalid": {"privacy-synthetic-malformed": 1, "carbs": 0},
+         }),
+         True, {}),
         ({}, NightscoutData(treatment_issues=["privacy-synthetic-malformed"]), False, {}),
     ],
 )
