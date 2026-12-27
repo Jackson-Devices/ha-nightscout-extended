@@ -23,6 +23,7 @@ updates:
       - /tests
       - /tests_ha
       - /tests_parity
+      - /tools/quality
       - /.github/scripts
     schedule:
       interval: weekly
@@ -33,5 +34,10 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # pytest-homeassistant-custom-component 0.13.375 patches habluetooth.util.recover_adapter,
+      # which habluetooth 10.x removed. Only version updates are ignored so security updates still surface.
+      - dependency-name: "habluetooth"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: ci

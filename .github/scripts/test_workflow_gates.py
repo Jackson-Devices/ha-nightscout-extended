@@ -407,5 +407,28 @@ class ReleaseEvidenceTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "job evidence"):
                 self.verify([self.run_record()], self.jobs(**changes))
 
+class ToolchainPinTests(unittest.TestCase):
+    def test_tests_ha_pins_compatible_habluetooth_for_0_13_375(self):
+        lines = [
+            line.strip()
+            for line in Path("tests_ha/requirements.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        self.assertIn("pytest-homeassistant-custom-component==0.13.375", lines)
+        habluetooth = [line for line in lines if line.startswith("habluetooth==")]
+        self.assertEqual(len(habluetooth), 1, lines)
+        major = int(habluetooth[0].split("==", 1)[1].split(".", 1)[0])
+        self.assertLess(major, 10, f"habluetooth 10+ breaks mock_bluetooth_adapters in 0.13.375: {habluetooth[0]}")
+
+    def test_dependabot_monitors_tools_quality_and_guards_habluetooth_major(self):
+        config = yaml.safe_load(Path(".github/dependabot.yml").read_text(encoding="utf-8"))
+        pip_entries = [entry for entry in config["updates"] if entry["package-ecosystem"] == "pip"]
+        self.assertEqual(len(pip_entries), 1)
+        pip = pip_entries[0]
+        self.assertIn("/tools/quality", pip["directories"])
+        ignores = {item["dependency-name"]: item.get("update-types", []) for item in pip.get("ignore", [])}
+        self.assertEqual(ignores.get("habluetooth"), ["version-update:semver-major"])
+
+
 if __name__ == "__main__":
     unittest.main()

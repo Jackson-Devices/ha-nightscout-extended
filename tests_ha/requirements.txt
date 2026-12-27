@@ -1,2 +1,4 @@
 # This fixture release pins Home Assistant 2026.10.4 and its compatible pytest.
 pytest-homeassistant-custom-component==0.13.375
+# habluetooth 10.x removed habluetooth.util.recover_adapter, which 0.13.375 patches in mock_bluetooth_adapters.
+habluetooth==9.0.0
