@@ -325,12 +325,14 @@ class NightscoutSensor(NightscoutEntity, SensorEntity):
             return self.coordinator.glucose_available
         return self.coordinator.calculations_available
 
+    def _forecast_expired(self, minutes: int) -> bool:
+        deadline = self.coordinator.forecast_deadline(minutes)
+        return deadline is None or dt_util.utcnow() >= deadline
+
     @property
     def native_value(self) -> float | int | str | datetime | None:
-        if (minutes := self.entity_description.forecast_minutes) is not None:
-            deadline = self.coordinator.forecast_deadline(minutes)
-            if deadline is None or dt_util.utcnow() >= deadline:
-                return None
+        if (minutes := self.entity_description.forecast_minutes) is not None and self._forecast_expired(minutes):
+            return None
         value = self.entity_description.value_fn(self.coordinator.data)
         if isinstance(value, float) and value.is_integer():
             return int(value)  # Nightscout's mg/dL values are whole numbers; avoid "155.0"
@@ -355,6 +357,10 @@ class NightscoutSensor(NightscoutEntity, SensorEntity):
         if (minutes := self.entity_description.forecast_minutes) is not None:
             point = data.forecast_at(minutes)
             source = data.forecast_source_time
+            if attrs is not None and "forecast" in attrs:
+                deadline = self.coordinator.forecast_deadline(minutes)
+                if deadline is not None and dt_util.utcnow() >= deadline:
+                    attrs = {**attrs, "forecast": []}
             attrs = {
                 **(attrs or {}),
                 "source_time": source.isoformat() if source else None,

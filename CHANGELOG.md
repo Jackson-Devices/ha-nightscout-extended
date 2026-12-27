@@ -15,6 +15,15 @@ Add a section here before tagging a release.
   control characters are rejected and valid mixed byte-order-mark whitespace is retained.
 - V3 current glucose preserves Nightscout's exact direction spelling. Noncanonical aliases no longer
   generate a recognised trend arrow that the stock direction plugin would not recognise.
+- Expired AR2 forecasts clear the `forecast` attribute array (while retaining `source_time` and `forecast_time`)
+  so external charts and automations do not keep displaying expired glucose predictions.
+- Misordered site thresholds now fail closed on `thresholds_mgdl` and raise `thresholds_invalid` (while keeping
+  valid finite site fields available so explicit Home Assistant alarm overrides can correct an inverted threshold).
+- Local glucose history `.storage` failures raise a distinct `SGVStorageError`, log under `local SGV storage`,
+  and create a `sgv_storage_error` Repairs issue instead of reporting a remote Nightscout outage.
+- Initial setup rejects non-HTTP(S) URL schemes immediately as `invalid_url`.
+- **Glucose card** handles `unknown` safely in `logic.paint`, omits inverted SVG target bands instead of emitting
+  negative `<rect>` height, and announces CGM error codes without glucose units in `aria-label`.
 
 ## [0.3.3] - 2026-11-22
 

@@ -118,9 +118,9 @@ export const logic = {
   /** Background and foreground for a level in the configured colour mode. */
   paint(level, cfg, theme, night) {
     const mode = cfg.colour_mode;
-    if (mode === "five") return logic.colors(level, night);
+    if (mode === "five") return logic.colors(level === "unknown" ? "stale" : level, night);
     if (mode === "custom_five") {
-      if (level === "stale") return logic.colors("stale", night);
+      if (level === "stale" || level === "unknown") return logic.colors("stale", night);
       const colour = cfg.custom_colours[level];
       return night ? { bg: "#000000", fg: colour } : { bg: colour, fg: logic.contrast(colour) };
     }
@@ -750,7 +750,9 @@ class NightscoutGlucoseCard extends HTMLElement {
     }
     el.footer.replaceChildren(...parts.map((p) => Object.assign(document.createElement("span"), { textContent: p })));
 
-    const readingLabel = fractionalLow ? "low reading" : `${el.value.textContent} ${mmol ? "mmol/L" : "mg/dL"}`;
+    const readingLabel = hasError
+      ? (errorCode === 9 ? "sensor warming up" : `CGM error ${el.value.textContent}`)
+      : fractionalLow ? "low reading" : `${el.value.textContent} ${mmol ? "mmol/L" : "mg/dL"}`;
     const alarmLabel = alarm ? `, ${alarm}` : "";
     const summary = stale ? `Glucose ${readingLabel}, old reading (${el.age.textContent})`
       : `Glucose ${readingLabel}, ${el.delta.textContent}, ${el.age.textContent}${alarmLabel}`;
@@ -828,8 +830,9 @@ class NightscoutGlucoseCard extends HTMLElement {
 
     const fline = svgPath(forecast);
     const dash = 'vector-effect="non-scaling-stroke"';
-    const bands = t ? `
-      <rect x="0" y="${Y(t.high)}" width="1000" height="${Y(t.low) - Y(t.high)}" fill="${col}" opacity="0.18"/>
+    const validBand = t && Number.isFinite(t.low) && Number.isFinite(t.high) && t.low < t.high;
+    const bands = validBand ? `
+      <rect x="0" y="${Y(t.high)}" width="1000" height="${Math.max(0, Y(t.low) - Y(t.high))}" fill="${col}" opacity="0.18"/>
       <line x1="0" x2="1000" y1="${Y(t.high)}" y2="${Y(t.high)}" stroke="${col}" stroke-opacity="0.5" stroke-width="2" stroke-dasharray="10 8" ${dash}/>
       <line x1="0" x2="1000" y1="${Y(t.low)}" y2="${Y(t.low)}" stroke="${col}" stroke-opacity="0.5" stroke-width="2" stroke-dasharray="10 8" ${dash}/>` : "";
     this._el.chart.innerHTML = `${bands}

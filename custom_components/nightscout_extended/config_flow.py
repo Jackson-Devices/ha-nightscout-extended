@@ -89,7 +89,8 @@ class NightscoutExtendedConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             url = _normalize_url(user_input[CONF_URL])
-            if not urlparse(url).netloc:
+            parsed = urlparse(url)
+            if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
                 errors[CONF_URL] = "invalid_url"
             else:
                 await self.async_set_unique_id(url.lower())

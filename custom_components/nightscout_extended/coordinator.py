@@ -29,7 +29,7 @@ from .api import (
     _js_truthy,
     js_number,
 )
-from .sgv_history import SGVHistory
+from .sgv_history import SGVHistory, SGVStorageError
 from .const import (
     ALARM_THRESHOLD_OPTIONS,
     CONF_SCAN_INTERVAL,
@@ -43,7 +43,9 @@ _LOGGER = logging.getLogger(__name__)
 _STATUS_REFRESH_SECONDS = 300  # The shipped cadence for the local alarm settings.
 _STATUS_STALE_SECONDS = 7200
 _READ_ERRORS = (NightscoutAuthError, NightscoutConnectionError)
-_STATUS_ISSUES = ("thresholds_invalid", "status_units_invalid", "status_units_changed", "status_stale")
+_STATUS_ISSUES = (
+    "thresholds_invalid", "status_units_invalid", "status_units_changed", "status_stale", "sgv_storage_error",
+)
 
 type SiteUnits = Literal["mg/dl", "mmol"]
 
@@ -265,14 +267,16 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
 
     @property
     def thresholds_mgdl(self) -> dict[str, float] | None:
-        """Return all four site thresholds in raw mg/dL when stock settings are valid."""
-        if len(self._status_thresholds) != len(_THRESHOLD_FIELDS):
+        """Return all four site thresholds in raw mg/dL when stock settings are valid and ordered."""
+        if len(self._status_thresholds) != len(_THRESHOLD_FIELDS) or not thresholds_ordered(self._status_thresholds):
             return None
         return self._status_thresholds.copy()
 
     def _async_apply_status(self, status: dict[str, Any]) -> None:
         self.status = status
         self._status_thresholds, invalid_fields = _read_thresholds(status)
+        if len(self._status_thresholds) == len(_THRESHOLD_FIELDS) and not thresholds_ordered(self._status_thresholds):
+            invalid_fields = [*_THRESHOLD_FIELDS.values()]
         entry_id = self.config_entry.entry_id
         _async_set_status_issue(self.hass, entry_id, "thresholds_invalid", bool(invalid_fields), invalid_fields)
 
@@ -396,10 +400,15 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
             return_exceptions=True,
         )
         sources: dict[str, bool] = {}
+        storage_failed = False
         for name, result in (
             ("calculated values", properties), ("treatments", treatments), ("SGV history", history),
             ("age markers", age_markers),
         ):
+            if isinstance(result, SGVStorageError):
+                storage_failed = True
+                sources["local SGV storage"] = False
+                continue
             sources[name] = not isinstance(result, BaseException)
             if not isinstance(result, BaseException):
                 continue
@@ -422,6 +431,8 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
         if not any(sources.values()):
             # Home Assistant owns the total-outage transition. Keep open scoped
             # failures until a later poll observes whether those sources recover.
+            if storage_failed:
+                _async_set_status_issue(self.hass, self.config_entry.entry_id, "sgv_storage_error", True)
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="nightscout_update_failed",
@@ -441,18 +452,29 @@ class NightscoutCoordinator(DataUpdateCoordinator[NightscoutData]):
                         now, data.glucose_time, data.glucose,
                     )
                 except _READ_ERRORS as err:
-                    if isinstance(err, NightscoutAuthError) and (
-                        err.status != 403 or self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
-                    ):
-                        raise ConfigEntryAuthFailed(
-                            translation_domain=DOMAIN,
-                            translation_key="auth_failed",
-                        ) from err
-                    sources["current SGV"] = False
+                    if isinstance(err, SGVStorageError):
+                        storage_failed = True
+                        sources["local SGV storage"] = False
+                    else:
+                        if isinstance(err, NightscoutAuthError) and (
+                            err.status != 403 or self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS
+                        ):
+                            raise ConfigEntryAuthFailed(
+                                translation_domain=DOMAIN,
+                                translation_key="auth_failed",
+                            ) from err
+                        sources["current SGV"] = False
                     self.glucose_available = False
                 else:
                     sources["current SGV"] = True
             _apply_v3_glucose(data, sample)
+
+        if storage_failed:
+            _async_set_status_issue(self.hass, self.config_entry.entry_id, "sgv_storage_error", True)
+        elif raw_available:
+            if "local SGV storage" in self._failed_groups:
+                sources["local SGV storage"] = True
+            _async_set_status_issue(self.hass, self.config_entry.entry_id, "sgv_storage_error", False)
 
         if isinstance(treatments, list):
             data.treatments = treatments

@@ -63,6 +63,10 @@
     "malformed_treatments": {
       "title": "Some Nightscout treatments have invalid fields",
       "description": "Nightscout returned treatments with unusable timing or quantity fields. Review the treatment issue counts in the integration diagnostics and check the corresponding records in Nightscout."
+    },
+    "sgv_storage_error": {
+      "title": "Local glucose history storage failed",
+      "description": "Home Assistant could not read, write, or enforce limits on this entry's local glucose history cache. Check disk space, permissions, and file integrity under .storage."
     }
   },
   "options": {
