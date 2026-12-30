@@ -245,3 +245,31 @@ async def test_synthetic_invalid_refresh_recovers_without_discarding_healthy_sgv
     assert "thresholds_status" not in attrs
     assert _issue(hass, entry, "thresholds_invalid") is None
     assert _issue(hass, entry, "status_units_invalid") is None
+
+
+@pytest.mark.parametrize(
+    "thresholds",
+    [
+        pytest.param({"bgLow": 80, "bgTargetBottom": 80, "bgTargetTop": 180, "bgHigh": 260}, id="equal-low"),
+        pytest.param({"bgLow": 55, "bgTargetBottom": 180, "bgTargetTop": 180, "bgHigh": 260}, id="equal-target"),
+        pytest.param({"bgLow": 55, "bgTargetBottom": 80, "bgTargetTop": 260, "bgHigh": 260}, id="equal-high"),
+        pytest.param({"bgLow": 85, "bgTargetBottom": 80, "bgTargetTop": 180, "bgHigh": 260}, id="inverted-low"),
+        pytest.param({"bgLow": 55, "bgTargetBottom": 190, "bgTargetTop": 170, "bgHigh": 260}, id="inverted-target"),
+        pytest.param({"bgLow": 55, "bgTargetBottom": 80, "bgTargetTop": 270, "bgHigh": 260}, id="inverted-high"),
+    ],
+)
+async def test_misordered_site_thresholds_all_adjacent_violations(hass, aioclient_mock, thresholds):
+    status = deepcopy(STATUS)
+    status["settings"]["thresholds"] = thresholds
+    entry = _entry(hass, aioclient_mock, status)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    attrs = hass.states.get("sensor.ns_glucose").attributes
+    assert "thresholds_mgdl" not in attrs
+    assert attrs["thresholds_status"] == "thresholds_invalid"
+    assert attrs["alarm_thresholds_mgdl"] is None
+    issue = _issue(hass, entry, "thresholds_invalid")
+    assert issue is not None
+    assert issue.translation_placeholders == {"keys": ", ".join(THRESHOLDS)}
+

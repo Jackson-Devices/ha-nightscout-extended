@@ -91,9 +91,15 @@ const HISTORY_LABELS = { partial: "History partial", unavailable: "History unava
 
 /** Exposed for tests; pure functions with no DOM or hass access. */
 export const logic = {
+  thresholdsOrdered(t) {
+    return Boolean(t)
+      && Number.isFinite(t.urgent_low) && Number.isFinite(t.low)
+      && Number.isFinite(t.high) && Number.isFinite(t.urgent_high)
+      && t.urgent_low < t.low && t.low < t.high && t.high < t.urgent_high;
+  },
   classify(value, ageMin, staleMin, t, thresholdDivisor = 1) {
     if (!Number.isFinite(value) || !Number.isFinite(ageMin) || ageMin > staleMin) return "stale";
-    if (!t) return "unknown";
+    if (!logic.thresholdsOrdered(t)) return "unknown";
     if (value < t.urgent_low / thresholdDivisor) return "urgent_low";
     if (value < t.low / thresholdDivisor) return "low";
     if (value <= t.high / thresholdDivisor) return "in_range";
@@ -730,7 +736,8 @@ class NightscoutGlucoseCard extends HTMLElement {
     el.delta.textContent = stale || !deltaState || !Number.isFinite(num(deltaState))
       ? "" : logic.deltaText(deltaState.attributes, mmol, displayGlucose(deltaState, mmol));
     const barSpan = Number.isFinite(staleAfter) ? staleAfter : cfg.stale_minutes;
-    const pct = Number.isFinite(ageMin) ? Math.max(0, Math.min(100, 100 - (ageMin / barSpan) * 100)) : 0;
+    const pct = Number.isFinite(ageMin) && barSpan > 0
+      ? Math.max(0, Math.min(100, 100 - (ageMin / barSpan) * 100)) : 0;
     el.fill.style.width = `${pct}%`;
 
     el.footer.hidden = !cfg.show_footer && !thresholdsInvalid;

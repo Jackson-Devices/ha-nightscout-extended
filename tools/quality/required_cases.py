@@ -50,6 +50,18 @@ ALARM_MUTANTS = (
     "mgdl-lt-39", "freshness-gt", "urgent-high-ge", "high-ge", "urgent-low-le",
     "low-le", "mmol-factor-180182",
 )
+SGV_MUTANTS = (
+    "history-incomplete-header", "mbg-before-sgv", "v3-glucose-gt-39",
+    "v3-glucose-ge-38", "direction-text-guard",
+)
+HISTORY_HEADER_CASES = (
+    "header-true", "header-case-trimmed", "header-false", "header-absent", "headers-non-mapping",
+)
+METADATA_FUZZ_CASES = ("list", "dict", "int", "bool", "empty-str", "none")
+THRESHOLD_ORDER_VIOLATIONS = (
+    "equal-low", "equal-target", "equal-high",
+    "inverted-low", "inverted-target", "inverted-high",
+)
 
 
 def cases(module, test, ids):
@@ -57,18 +69,30 @@ def cases(module, test, ids):
 
 
 SUITES = {
-    "ha": cases("test_sgv_wiring", "test_timeago_all_flag_combinations_and_boundaries", FLAGS) | {
-        ("test_sgv_wiring", "test_ac4_inclusive_timeago_mutation_is_rejected"),
-        ("test_sgv_wiring", "test_ac4_coordinator_raw_over_legacy_mutation_is_rejected"),
-        ("test_alarm_options", "test_alarm_threshold_override_all_16_presence_combinations"),
-        ("test_alarm_options", "test_timeago_edge_values_and_all_flag_combinations"),
-    },
+    "ha": (
+        cases("test_sgv_wiring", "test_timeago_all_flag_combinations_and_boundaries", FLAGS)
+        | cases("test_coordinator_contracts", "test_forecast_expiry_timeago_all_4_flag_combinations", FLAGS)
+        | cases(
+            "test_threshold_settings",
+            "test_misordered_site_thresholds_all_adjacent_violations",
+            THRESHOLD_ORDER_VIOLATIONS,
+        )
+        | {
+            ("test_sgv_wiring", "test_ac4_inclusive_timeago_mutation_is_rejected"),
+            ("test_sgv_wiring", "test_ac4_coordinator_raw_over_legacy_mutation_is_rejected"),
+            ("test_alarm_options", "test_alarm_threshold_override_all_16_presence_combinations"),
+            ("test_alarm_options", "test_timeago_edge_values_and_all_flag_combinations"),
+        }
+    ),
     "api": (
         cases("test_api_calendar_contracts", "test_calendar_transport_mutation_controls", MUTANTS)
         | cases("test_api_projection_contracts", "test_js_number_ecmascript_whitespace", NUMBER_CASES)
         | cases("test_alarm_truth_table", "test_simple_alarm_all_16_flag_combinations_both_units", ALARM_COMBOS)
         | cases("test_alarm_truth_table", "test_simple_alarm_eligibility_and_freshness_truth_table", ALARM_ELIGIBILITY)
         | cases("test_alarm_truth_table", "test_alarm_mutation_controls", ALARM_MUTANTS)
+        | cases("test_sgv_mutations", "test_sgv_and_properties_mutation_controls", SGV_MUTANTS)
+        | cases("test_sgv_mutations", "test_v3_history_incomplete_header_triggers_reconciliation", HISTORY_HEADER_CASES)
+        | cases("test_sgv_mutations", "test_parse_properties_rejects_malformed_nonstring_metadata", METADATA_FUZZ_CASES)
         | {
             ("test_ac4_mutations", "test_ac4_units_conversion_mutation_is_rejected"),
             ("test_ac4_mutations", "test_ac4_raw_over_legacy_mutation_is_rejected"),

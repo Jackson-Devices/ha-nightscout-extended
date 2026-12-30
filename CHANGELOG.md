@@ -23,7 +23,13 @@ Add a section here before tagging a release.
   and create a `sgv_storage_error` Repairs issue instead of reporting a remote Nightscout outage.
 - Initial setup rejects non-HTTP(S) URL schemes immediately as `invalid_url`.
 - **Glucose card** handles `unknown` safely in `logic.paint`, omits inverted SVG target bands instead of emitting
-  negative `<rect>` height, and announces CGM error codes without glucose units in `aria-label`.
+  negative `<rect>` height, announces CGM error codes without glucose units in `aria-label`, fails closed to
+  neutral classification on misordered thresholds, and avoids `NaN%` freshness-bar widths when the staleness span
+  is zero or negative.
+- Non-string `/api/v2/properties` metadata (`direction.value`, `iob.source`, `cob.source`), `settings.customTitle`,
+  and `status.version` values are rejected or fall back safely instead of raising runtime errors.
+- V3 SGV history reads fail closed into full range reconciliation when Nightscout reports
+  `Nightscout-History-Incomplete: true`.
 
 ## [0.3.3] - 2026-11-22
 

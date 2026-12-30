@@ -184,3 +184,27 @@ async def test_user_rejects_non_http_url_schemes(hass, aioclient_mock, bad_url):
     assert result["errors"] == {CONF_URL: "invalid_url"}
     assert not hass.config_entries.async_entries(DOMAIN)
     assert aioclient_mock.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("custom_title", "expected_title"),
+    [
+        pytest.param("  My Nightscout  ", "My Nightscout", id="trimmed-string"),
+        pytest.param("   ", "flow.example.invalid", id="blank-string"),
+        pytest.param(123, "flow.example.invalid", id="int"),
+        pytest.param(["NS"], "flow.example.invalid", id="list"),
+        pytest.param(None, "flow.example.invalid", id="none"),
+    ],
+)
+async def test_user_custom_title_validation_and_host_fallback(hass, aioclient_mock, custom_title, expected_title):
+    aioclient_mock.get(STATUS_PATH, json={"settings": {"units": "mg/dl", "customTitle": custom_title}})
+    aioclient_mock.get(READ_PROBE, json={})
+    _mock_setup_reads(aioclient_mock)
+
+    flow = hass.config_entries.flow
+    form = await flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await flow.async_configure(form["flow_id"], {CONF_URL: URL})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].title == expected_title
+    await hass.async_block_till_done()
+

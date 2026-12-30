@@ -20,11 +20,13 @@ class NightscoutEntity(CoordinatorEntity[NightscoutCoordinator]):
         entry = coordinator.config_entry
         site_id = entry.unique_id or entry.entry_id
         self._attr_unique_id = f"{site_id}_{key}"
+        raw_version = coordinator.status.get("version")
+        sw_version = raw_version.strip() if isinstance(raw_version, str) and raw_version.strip() else None
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, site_id)},
             name=entry.title,
             manufacturer="Nightscout",
-            sw_version=coordinator.status.get("version"),
+            sw_version=sw_version,
             entry_type=DeviceEntryType.SERVICE,
             configuration_url=entry.data[CONF_URL],
         )

@@ -379,3 +379,93 @@ async def test_local_sgv_storage_error_reports_repair_and_recovers(
         await entry.runtime_data.async_refresh()
         assert not entry.runtime_data.last_update_success
         assert _issue(hass, entry, "sgv_storage_error") is not None
+
+
+@pytest.mark.parametrize(
+    ("warn", "urgent", "exp_15_at", "exp_30_at"),
+    [
+        pytest.param(
+            False, False,
+            "2026-01-08T12:15:02+00:00", "2026-01-08T12:30:02+00:00",
+            id="neither",
+        ),
+        pytest.param(
+            True, False,
+            "2026-01-08T12:10:00.001000+00:00", "2026-01-08T12:10:00.001000+00:00",
+            id="warn-only",
+        ),
+        pytest.param(
+            False, True,
+            "2026-01-08T12:15:02+00:00", "2026-01-08T12:20:00.001000+00:00",
+            id="urgent-only",
+        ),
+        pytest.param(
+            True, True,
+            "2026-01-08T12:10:00.001000+00:00", "2026-01-08T12:10:00.001000+00:00",
+            id="both",
+        ),
+    ],
+)
+async def test_forecast_expiry_timeago_all_4_flag_combinations(
+    hass, aioclient_mock, freezer, warn, urgent, exp_15_at, exp_30_at,
+):
+    deadline_15 = datetime.fromisoformat(exp_15_at)
+    deadline_30 = datetime.fromisoformat(exp_30_at)
+    start = min(deadline_15, deadline_30) - timedelta(milliseconds=1)
+    freezer.move_to(start)
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        STATUS_PATH,
+        json={
+            "settings": {
+                **SETTINGS,
+                "alarmTimeagoWarn": warn,
+                "alarmTimeagoWarnMins": 10,
+                "alarmTimeagoUrgent": urgent,
+                "alarmTimeagoUrgentMins": 20,
+            }
+        },
+    )
+    aioclient_mock.get(f"{URL}{VERSION}", status=404)
+    props = {
+        "bgnow": {"last": 153, "mills": _ms(READING)},
+        "ar2": {"forecast": {"predicted": [{"mills": _ms(t), "mgdl": bg} for t, bg in FORECAST]}},
+    }
+    aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json={"bgnow": props["bgnow"]})
+    aioclient_mock.get(f"{URL}{PROPERTIES}", json=props)
+    aioclient_mock.get(f"{URL}{TREATMENTS_V1}", json=[])
+    _mock_disabled_ages(aioclient_mock)
+    _mock_v1_sgv(aioclient_mock)
+
+    entry = await _load(hass)
+    assert _state(hass, "forecast_in_15_minutes").state == "207"
+    assert _state(hass, "forecast_in_30_minutes").state == "231"
+    assert len(_state(hass, "forecast_in_30_minutes").attributes["forecast"]) == len(FORECAST)
+
+    freezer.move_to(deadline_15)
+    async_fire_time_changed(hass, deadline_15)
+    await hass.async_block_till_done()
+    assert _state(hass, "forecast_in_15_minutes").state == STATE_UNKNOWN
+    if deadline_30 == deadline_15:
+        fc30 = _state(hass, "forecast_in_30_minutes")
+        assert fc30.state == STATE_UNKNOWN
+        assert fc30.attributes["forecast"] == []
+    else:
+        fc30_before = _state(hass, "forecast_in_30_minutes")
+        assert fc30_before.state == "231"
+        assert len(fc30_before.attributes["forecast"]) == len(FORECAST)
+
+        freezer.move_to(deadline_30 - timedelta(milliseconds=1))
+        async_fire_time_changed(hass, deadline_30 - timedelta(milliseconds=1))
+        await hass.async_block_till_done()
+        assert _state(hass, "forecast_in_30_minutes").state == "231"
+
+        freezer.move_to(deadline_30)
+        async_fire_time_changed(hass, deadline_30)
+        await hass.async_block_till_done()
+        fc30_after = _state(hass, "forecast_in_30_minutes")
+        assert fc30_after.state == STATE_UNKNOWN
+        assert fc30_after.attributes["forecast"] == []
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+

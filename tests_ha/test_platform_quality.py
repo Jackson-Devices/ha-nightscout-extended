@@ -112,3 +112,45 @@ async def test_registered_calendar_reads_overlap_without_mixing_windows(hass, lo
     assert hass.states.get(GLUCOSE).state == "154"
     assert first.result() == ["Carb Correction: 30 g carbs"]
     assert second.result() == ["Correction Bolus: 0.5 U insulin"]
+
+
+@pytest.mark.parametrize(
+    ("raw_version", "expected_version"),
+    [
+        pytest.param(" 15.0.9 ", "15.0.9", id="trimmed-string"),
+        pytest.param("   ", None, id="blank-string"),
+        pytest.param(1509, None, id="int"),
+        pytest.param(["15.0.9"], None, id="list"),
+        pytest.param(None, None, id="none"),
+    ],
+)
+async def test_status_version_handles_valid_blank_and_nonstring_values(
+    hass, aioclient_mock, raw_version, expected_version,
+):
+    from signal_site import PROPERTIES, READING, TREATMENTS_V1, VERSION, _mock_disabled_ages, _mock_v1_sgv, _ms
+
+    with freeze_time(NOW, real_asyncio=True):
+        aioclient_mock.get(
+            f"{URL}/api/v1/status.json",
+            json={"version": raw_version, "settings": {"customTitle": "Parity Site", "units": "mg/dl"}},
+        )
+        aioclient_mock.get(f"{URL}{VERSION}", status=404)
+        props = {"bgnow": {"last": 153, "mills": _ms(READING)}}
+        aioclient_mock.get(f"{URL}/api/v2/properties/bgnow", json=props)
+        aioclient_mock.get(f"{URL}{PROPERTIES}", json=props)
+        aioclient_mock.get(f"{URL}{TREATMENTS_V1}", json=[])
+        _mock_disabled_ages(aioclient_mock)
+        _mock_v1_sgv(aioclient_mock)
+
+        entry = MockConfigEntry(
+            domain=DOMAIN, unique_id=URL, title="Parity Site",
+            data={CONF_URL: URL, CONF_API_KEY: TOKEN},
+        )
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    record = er.async_get(hass).async_get(GLUCOSE)
+    device = dr.async_get(hass).async_get(record.device_id)
+    assert device.sw_version == expected_version
+

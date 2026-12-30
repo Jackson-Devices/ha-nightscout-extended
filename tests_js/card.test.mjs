@@ -648,3 +648,61 @@ test("CGM error codes omit glucose units from aria-label", () => {
   assert.match(warmup.wrap.attributes["aria-label"], /Glucose sensor warming up,/);
   assert.doesNotMatch(warmup.wrap.attributes["aria-label"], /mg\/dL|mmol\/L/);
 });
+
+test("logic.classify fails closed to unknown when thresholds are equal, inverted, or non-finite", () => {
+  const misordered = [
+    { urgent_low: 80, low: 80, high: 180, urgent_high: 260 },
+    { urgent_low: 55, low: 180, high: 180, urgent_high: 260 },
+    { urgent_low: 55, low: 80, high: 260, urgent_high: 260 },
+    { urgent_low: 85, low: 80, high: 180, urgent_high: 260 },
+    { urgent_low: 55, low: 190, high: 170, urgent_high: 260 },
+    { urgent_low: 55, low: 80, high: 270, urgent_high: 260 },
+    { urgent_low: NaN, low: 80, high: 180, urgent_high: 260 },
+  ];
+  for (const bad of misordered) {
+    assert.equal(logic.thresholdsOrdered(bad), false);
+    assert.equal(logic.classify(120, 1, 15, bad), "unknown");
+  }
+  assert.equal(logic.thresholdsOrdered(T), true);
+
+  const el = renderCard({
+    glucose: sensor(155, "mg/dL", {
+      native_mgdl: 155,
+      source_time: SOURCE,
+      site_theme: "colors",
+      thresholds_mgdl: { urgent_low: 55, low: 190, high: 170, urgent_high: 260 },
+    }),
+    config: { colour_mode: "five", night_mode: false },
+  });
+  assert.equal(el.wrap.style["--ngc-bg"], "#5f6368");
+});
+
+test("freshness bar never emits NaN% width when staleness span is zero or negative", () => {
+  for (const cfg of [{ stale_minutes: 0 }, { stale_minutes: -5 }]) {
+    const el = renderCard({
+      glucose: sensor(120, "mg/dL", { native_mgdl: 120, source_time: NOW, thresholds_mgdl: T }),
+      config: cfg,
+    });
+    assert.equal(el.fill.style.width, "0%");
+  }
+  const card = new CardClass();
+  card.setConfig({ entity: GLUCOSE, show_chart: false, show_clock: false, night_mode: false });
+  card._build();
+  const realNow = Date.now;
+  Date.now = () => Date.parse(NOW);
+  try {
+    card.hass = hassState({
+      glucose: sensor(120, "mg/dL", {
+        native_mgdl: 120,
+        source_time: NOW,
+        thresholds_mgdl: T,
+        timeago_warn_minutes: 0,
+        timeago_urgent_minutes: null,
+      }),
+    });
+  } finally {
+    Date.now = realNow;
+  }
+  assert.equal(card._el.fill.style.width, "0%");
+});
+

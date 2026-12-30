@@ -11,6 +11,7 @@ from urllib.parse import urlsplit, urlunsplit
 from .api import (
     NightscoutClient,
     NightscoutConnectionError,
+    NightscoutHistoryIncompleteError,
     _V3_ENTRIES,
     _V3_PAGE_SIZE,
     _V3PageLimitError,
@@ -156,9 +157,12 @@ class NightscoutSGVSource:
         return srv_date
 
     async def _history_request(self, after_ms: int, limit: int) -> list[dict[str, Any]]:
-        response = await self._client._protected_v3(
-            f"{_V3_HISTORY}/{after_ms}", {"limit": str(limit)}
-        )
+        try:
+            response = await self._client._protected_v3(
+                f"{_V3_HISTORY}/{after_ms}", {"limit": str(limit)}
+            )
+        except NightscoutHistoryIncompleteError as error:
+            raise SGVReconciliationRequired("Nightscout reported incomplete SGV history page") from error
         page: list[object] = _v3_result(response, _V3_HISTORY, list)
         if len(page) > limit:
             raise NightscoutConnectionError("Invalid Nightscout SGV history page")

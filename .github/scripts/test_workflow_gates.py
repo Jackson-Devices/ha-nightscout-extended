@@ -249,14 +249,31 @@ class RequiredCaseTests(unittest.TestCase):
             "mgdl-lt-39", "freshness-gt", "urgent-high-ge", "high-ge", "urgent-low-le",
             "low-le", "mmol-factor-180182",
         )
+        sgv_mutants = (
+            "history-incomplete-header", "mbg-before-sgv", "v3-glucose-gt-39",
+            "v3-glucose-ge-38", "direction-text-guard",
+        )
+        history_headers = (
+            "header-true", "header-case-trimmed", "header-false", "header-absent", "headers-non-mapping",
+        )
+        metadata_fuzz = ("list", "dict", "int", "bool", "empty-str", "none")
+        threshold_violations = (
+            "equal-low", "equal-target", "equal-high",
+            "inverted-low", "inverted-target", "inverted-high",
+        )
         suites = {
             "ha": [("test_sgv_wiring", f"test_timeago_all_flag_combinations_and_boundaries[{flag}]")
-                   for flag in flags] + [
-                       ("test_sgv_wiring", "test_ac4_inclusive_timeago_mutation_is_rejected"),
-                       ("test_sgv_wiring", "test_ac4_coordinator_raw_over_legacy_mutation_is_rejected"),
-                       ("test_alarm_options", "test_alarm_threshold_override_all_16_presence_combinations"),
-                       ("test_alarm_options", "test_timeago_edge_values_and_all_flag_combinations"),
-                   ],
+                   for flag in flags]
+            + [("test_coordinator_contracts", f"test_forecast_expiry_timeago_all_4_flag_combinations[{flag}]")
+               for flag in flags]
+            + [("test_threshold_settings", f"test_misordered_site_thresholds_all_adjacent_violations[{case}]")
+               for case in threshold_violations]
+            + [
+                ("test_sgv_wiring", "test_ac4_inclusive_timeago_mutation_is_rejected"),
+                ("test_sgv_wiring", "test_ac4_coordinator_raw_over_legacy_mutation_is_rejected"),
+                ("test_alarm_options", "test_alarm_threshold_override_all_16_presence_combinations"),
+                ("test_alarm_options", "test_timeago_edge_values_and_all_flag_combinations"),
+            ],
             "api": [("test_api_calendar_contracts", f"test_calendar_transport_mutation_controls[{name}]")
                     for name in ("margin-13-hours", "sort-key", "eleventh-page")] + [
                         ("test_ac4_mutations", "test_ac4_units_conversion_mutation_is_rejected"),
@@ -269,7 +286,13 @@ class RequiredCaseTests(unittest.TestCase):
                     + [("test_alarm_truth_table", f"test_simple_alarm_eligibility_and_freshness_truth_table[{case}]")
                        for case in alarm_eligibility]
                     + [("test_alarm_truth_table", f"test_alarm_mutation_controls[{case}]")
-                       for case in alarm_mutants],
+                       for case in alarm_mutants]
+                    + [("test_sgv_mutations", f"test_sgv_and_properties_mutation_controls[{case}]")
+                       for case in sgv_mutants]
+                    + [("test_sgv_mutations", f"test_v3_history_incomplete_header_triggers_reconciliation[{case}]")
+                       for case in history_headers]
+                    + [("test_sgv_mutations", f"test_parse_properties_rejects_malformed_nonstring_metadata[{case}]")
+                       for case in metadata_fuzz],
             "parity": [
                 *(("test_stock_parity", f"test_card_timeago_all_flags_native_matrix[{flag}]") for flag in flags),
                 *(("test_stock_parity", f"test_v3_raw_only_glucose_matches_stock_bgnow[{case}]") for case in (

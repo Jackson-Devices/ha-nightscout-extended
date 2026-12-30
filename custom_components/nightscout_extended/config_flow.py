@@ -100,7 +100,8 @@ class NightscoutExtendedConfigFlow(ConfigFlow, domain=DOMAIN):
                 if error:
                     errors["base"] = error
                 else:
-                    title = (status.get("settings") or {}).get("customTitle") or urlparse(url).netloc
+                    raw_title = (status.get("settings") or {}).get("customTitle")
+                    title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else parsed.netloc
                     return self.async_create_entry(
                         title=title,
                         data={CONF_URL: url, CONF_API_KEY: credential, CONF_USE_API_SECRET: uses_secret},

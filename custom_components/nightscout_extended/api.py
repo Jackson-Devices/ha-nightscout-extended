@@ -10,7 +10,7 @@ import hashlib
 import logging
 import math
 from collections import Counter
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from time import time
@@ -78,6 +78,10 @@ class CalendarReadError(NightscoutConnectionError):
 
 class _V3PageLimitError(NightscoutConnectionError):
     """The requested v3 page size exceeds the configured server maximum."""
+
+
+class NightscoutHistoryIncompleteError(NightscoutConnectionError):
+    """Nightscout reported that a v3 history page omitted tied records."""
 
 
 @dataclass(frozen=True)
@@ -209,6 +213,17 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _header_flag_true(headers: Any, name: str) -> bool:
+    if not isinstance(headers, Mapping):
+        return False
+    target = name.lower()
+    return any(
+        isinstance(key, str) and key.lower() == target
+        and isinstance(value, str) and value.strip().lower() == "true"
+        for key, value in headers.items()
+    )
+
+
 def _latest_raw_sample(
     bgnow: dict[str, Any], now: datetime,
 ) -> tuple[dict[str, Any] | None, datetime | None]:
@@ -256,7 +271,7 @@ def parse_properties(
     data.delta_previous_mean = _num(delta.get("mean5MinsAgo"))
 
     direction = _object(props.get("direction"))
-    data.direction = direction.get("value") or None
+    data.direction = _text(direction.get("value")) or None
     if raw is not None and raw_time is not None:
         data.alarm_glucose = _num(raw.get("mgdl"))
         data.alarm_glucose_time = raw_time
@@ -278,11 +293,11 @@ def parse_properties(
 
     iob = _object(props.get("iob"))
     data.iob = _num(iob.get("iob"))
-    data.iob_source = iob.get("source")
+    data.iob_source = _text(iob.get("source")) or None
 
     cob = _object(props.get("cob"))
     data.cob = _num(cob.get("cob"))
-    data.cob_source = cob.get("source")
+    data.cob_source = _text(cob.get("source")) or None
 
     basal = _object(_object(props.get("basal")).get("current"))
     data.basal = _num(basal.get("totalbasal"))
@@ -537,6 +552,10 @@ class NightscoutClient:
                         if isinstance(body, dict) and body.get("message") == "Parameter limit out of tolerance":
                             raise _V3PageLimitError(f"HTTP 400 from {label}: page limit rejected", status=400)
                     raise NightscoutConnectionError(f"HTTP {resp.status} from {label}", status=resp.status)
+                if path.startswith(f"{_V3_ENTRIES}/history/") and _header_flag_true(
+                    getattr(resp, "headers", None), "Nightscout-History-Incomplete",
+                ):
+                    raise NightscoutHistoryIncompleteError(f"Incomplete history page from {label}", status=200)
                 try:
                     return await resp.json(content_type=None)
                 except ValueError:
