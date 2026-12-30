@@ -613,3 +613,38 @@ test("the editor offers every colour mode and the custom colour pickers", () => 
     "colour_in_range", "colour_high", "colour_urgent_high"]);
   for (const name of ["colour_mode", ...pickers]) assert.ok(form.computeLabel({ name }), `label for ${name}`);
 });
+
+test("logic.paint fails safely to stale colours when called with unknown level", () => {
+  const customFive = setupCard({ colour_mode: "custom_five", colour_urgent_low: "#000080", colour_low: "#4040ff",
+    colour_in_range: "#ffffff", colour_high: "#ffa500", colour_urgent_high: "#800000" })._config;
+  for (const night of [false, true]) {
+    assert.deepEqual(logic.paint("unknown", { colour_mode: "five" }, "default", night), logic.colors("stale", night));
+    assert.deepEqual(logic.paint("unknown", customFive, "default", night), logic.colors("stale", night));
+  }
+});
+
+test("chart omits inverted target bands instead of emitting negative SVG rect height", () => {
+  const el = renderCard({
+    glucose: sensor(155, "mg/dL", {
+      native_mgdl: 155,
+      source_time: SOURCE,
+      thresholds_mgdl: { urgent_low: 55, low: 190, high: 170, urgent_high: 260 },
+    }),
+    showChart: true,
+  });
+  assert.doesNotMatch(el.chart.innerHTML, /<rect|stroke-dasharray="10 8"/);
+});
+
+test("CGM error codes omit glucose units from aria-label", () => {
+  const sensorErr = renderCard({
+    glucose: sensor("unknown", "mg/dL", { source_time: SOURCE, cgm_error_code: 1, thresholds_mgdl: T }),
+  });
+  assert.match(sensorErr.wrap.attributes["aria-label"], /Glucose CGM error \?SN,/);
+  assert.doesNotMatch(sensorErr.wrap.attributes["aria-label"], /mg\/dL|mmol\/L/);
+
+  const warmup = renderCard({
+    glucose: sensor("unknown", "mmol/L", { source_time: SOURCE, cgm_error_code: 9, thresholds_mgdl: T }),
+  });
+  assert.match(warmup.wrap.attributes["aria-label"], /Glucose sensor warming up,/);
+  assert.doesNotMatch(warmup.wrap.attributes["aria-label"], /mg\/dL|mmol\/L/);
+});

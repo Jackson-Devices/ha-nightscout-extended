@@ -169,3 +169,18 @@ async def test_options_reject_invalid_values_then_save_without_site_metadata(has
         "alarm_high_mgdl": 181.059, "unrelated": "keep",
         "diagnostics_include_treatment_count": True,
     }
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    ["ftp://flow.example.invalid", "ws://flow.example.invalid", "file:///tmp/nightscout"],
+    ids=["ftp", "ws", "file"],
+)
+async def test_user_rejects_non_http_url_schemes(hass, aioclient_mock, bad_url):
+    flow = hass.config_entries.flow
+    form = await flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await flow.async_configure(form["flow_id"], {CONF_URL: bad_url})
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_URL: "invalid_url"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+    assert aioclient_mock.call_count == 0

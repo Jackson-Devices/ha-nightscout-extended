@@ -40,6 +40,10 @@ _SOURCE_ERRORS = (NightscoutAuthError, NightscoutConnectionError)
 _MutationArgs = TypeVarTuple("_MutationArgs")
 
 
+class SGVStorageError(NightscoutConnectionError):
+    """Local SGV history storage could not be loaded, committed, or removed."""
+
+
 def _ceil_ms(when: datetime) -> int:
     if when.utcoffset() is None:
         raise ValueError("SGV history times must include a timezone")
@@ -281,7 +285,7 @@ class SGVHistory:
         try:
             state = await self._hass.async_add_executor_job(_load_snapshot, self._path, self._site)
         except (KeyError, TypeError, ValueError, OverflowError, OSError) as error:
-            raise NightscoutConnectionError("Could not load SGV history storage") from error
+            raise SGVStorageError("Could not load SGV history storage") from error
         self._overflow.clear()
         self._publish(state)
 
@@ -315,7 +319,7 @@ class SGVHistory:
             # The atomic helper can fail after replacement. Read the actual
             # committed generation before any subsequent read or retry.
             self._gate.generation += 1
-            raise NightscoutConnectionError("Could not commit SGV history storage") from error
+            raise SGVStorageError("Could not commit SGV history storage") from error
         self._gate.generation += 1
         self._publish(state)
         return cancelled
@@ -423,7 +427,7 @@ class SGVHistory:
                 except SGVReconciliationRequired:
                     candidate, changes = await self._reconcile(start, end, checked)
             if len(candidate.rows) > _ROW_LIMIT:
-                raise NightscoutConnectionError("Retained SGV history exceeds the local row limit")
+                raise SGVStorageError("Retained SGV history exceeds the local row limit")
             cancelled = await self._commit(replace(candidate, revision=self._revision_for(candidate)))
             if state is not None and state.uses_v3 != uses_v3:
                 self._overflow.clear()
@@ -608,7 +612,7 @@ class SGVHistory:
                 cancelled = await self._finish_executor(self._path.unlink, True)
             except OSError as error:
                 self._gate.generation += 1
-                raise NightscoutConnectionError("Could not remove SGV history storage") from error
+                raise SGVStorageError("Could not remove SGV history storage") from error
             self._gate.removed = True
             self._gate.generation += 1
             self._overflow.clear()

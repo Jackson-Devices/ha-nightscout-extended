@@ -284,3 +284,98 @@ async def test_reservoir_without_source_metadata_then_unavailable(hass, aioclien
         if reading.entity_id in platform.entities
     ]
     assert sensor.extra_state_attributes == {}
+
+
+async def test_expired_forecast_30_clears_points_and_keeps_timestamps(hass, aioclient_mock, freezer):
+    _, later = (datetime.fromisoformat(time) for time, _ in FORECAST)
+    freezer.move_to(later - timedelta(seconds=3))
+    _mock_site(aioclient_mock)
+    entry = await _load(hass)
+    assert len(_state(hass, "forecast_in_30_minutes").attributes["forecast"]) == len(FORECAST)
+
+    freezer.move_to(later)
+    async_fire_time_changed(hass, later)
+    await hass.async_block_till_done()
+    forecast = _state(hass, "forecast_in_30_minutes")
+    assert forecast.state == STATE_UNKNOWN
+    assert forecast.attributes["forecast"] == []
+    assert forecast.attributes["source_time"] == READING
+    assert forecast.attributes["forecast_time"] == later.isoformat()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_misordered_site_thresholds_fail_closed_unless_override_restores_order(
+    hass, aioclient_mock, freezer,
+):
+    freezer.move_to(POLL_TIME)
+    inverted = {**THRESHOLDS, "bgTargetBottom": 190, "bgTargetTop": 170}
+    _mock_status_site(aioclient_mock, {**SETTINGS, "thresholds": inverted})
+    entry = await _load(hass)
+    attrs = _state(hass, "glucose").attributes
+    assert "thresholds_mgdl" not in attrs
+    assert attrs["thresholds_status"] == "thresholds_invalid"
+    assert attrs["alarm_thresholds_mgdl"] is None
+    assert _issue(hass, entry, "thresholds_invalid") is not None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    hass.config_entries.async_update_entry(entry, options={"alarm_low_mgdl": 80})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    overridden = _state(hass, "glucose").attributes
+    assert "thresholds_mgdl" not in overridden
+    assert overridden["thresholds_status"] == "thresholds_invalid"
+    assert overridden["alarm_thresholds_mgdl"] == {
+        "urgent_low": 55.0, "low": 80.0, "high": 170.0, "urgent_high": 260.0,
+    }
+
+
+async def test_local_sgv_storage_error_reports_repair_and_recovers(
+    hass, aioclient_mock, freezer, monkeypatch, caplog,
+):
+    from custom_components.nightscout_extended.sgv_history import SGVStorageError
+
+    freezer.move_to(POLL_TIME)
+    _mock_site(aioclient_mock, v3=True, v3_reading=POLL_TIME)
+    entry = await _load(hass)
+    history = entry.runtime_data.history
+    caplog.clear()
+
+    with monkeypatch.context() as failures:
+        failures.setattr(history, "async_refresh", AsyncMock(side_effect=SGVStorageError("synthetic disk error")))
+        await _refresh(hass, entry)
+        assert _state(hass, "glucose").state == STATE_UNAVAILABLE
+        assert _state(hass, "insulin_on_board").state == "1.35"
+        assert _issue(hass, entry, "sgv_storage_error") is not None
+        assert "Nightscout local SGV storage could not be refreshed" in caplog.text
+        assert "Nightscout SGV history could not be refreshed" not in caplog.text
+
+    with monkeypatch.context() as failures:
+        failures.setattr(
+            history, "async_select_current", AsyncMock(side_effect=SGVStorageError("synthetic read error")),
+        )
+        await _refresh(hass, entry)
+        assert _state(hass, "glucose").state == STATE_UNAVAILABLE
+        assert _issue(hass, entry, "sgv_storage_error") is not None
+
+    await _refresh(hass, entry)
+    assert _state(hass, "glucose").state == "153"
+    assert _issue(hass, entry, "sgv_storage_error") is None
+    assert "Nightscout local SGV storage recovered" in caplog.text
+
+    # Total outage including local storage still surfaces the Repairs issue.
+    with monkeypatch.context() as failures:
+        failures.setattr(history, "async_refresh", AsyncMock(side_effect=SGVStorageError("synthetic disk error")))
+        failures.setattr(
+            entry.runtime_data.client, "async_get_data", AsyncMock(side_effect=NightscoutConnectionError("down")),
+        )
+        failures.setattr(
+            entry.runtime_data.client, "async_get_treatments",
+            AsyncMock(side_effect=NightscoutConnectionError("down")),
+        )
+        failures.setattr(
+            entry.runtime_data.client, "async_get_age_markers",
+            AsyncMock(side_effect=NightscoutConnectionError("down")),
+        )
+        await entry.runtime_data.async_refresh()
+        assert not entry.runtime_data.last_update_success
+        assert _issue(hass, entry, "sgv_storage_error") is not None
