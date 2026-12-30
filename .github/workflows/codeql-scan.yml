@@ -14,7 +14,7 @@ jobs:
         startsWith(github.workflow_ref, format('{0}/.github/workflows/validate.yml@', github.repository)) ||
         startsWith(github.workflow_ref, format('{0}/.github/workflows/codeql.yml@', github.repository))
       }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read

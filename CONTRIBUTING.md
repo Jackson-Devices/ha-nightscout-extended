@@ -1,7 +1,9 @@
 # Contributing
 
 These rules apply to every change, whoever or whatever writes it: people, Codex, Claude or any other agent.
-A pull request that breaks any of them doesn't merge.
+A pull request that breaks any of them doesn't merge. For the copy-paste local preflight command, Draft-first
+U-9 workflow, and shared-account agent prohibitions, see [`AGENTS.md`](AGENTS.md) and
+`tools/quality/preflight_local.py`.
 
 ## The acceptance rule
 

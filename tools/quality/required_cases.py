@@ -104,16 +104,22 @@ def verify(suite: str, path: Path) -> None:
         raise ValueError("Expected a pytest JUnit report")
     counts: Counter[tuple[str, str]] = Counter()
     invalid = []
+    skipped_unlisted = []
     for case in root.iter("testcase"):
         key = (case.get("classname", "").split(".")[-1], case.get("name", ""))
         if key not in required:
+            if suite in {"api", "ha"} and any(child.tag == "skipped" for child in case):
+                skipped_unlisted.append(key)
             continue
         counts[key] += 1
         if any(child.tag in {"skipped", "error", "failure"} for child in case):
             invalid.append(key)
     missing = sorted(name for name in required if counts[name] != 1)
-    if missing or invalid:
-        raise ValueError(f"{suite}: missing/non-unique cases: {missing}; unsuccessful cases: {invalid}")
+    if missing or invalid or skipped_unlisted:
+        detail = f"{suite}: missing/non-unique cases: {missing}; unsuccessful cases: {invalid}"
+        if skipped_unlisted:
+            detail += f"; unlisted skipped cases: {sorted(skipped_unlisted)}"
+        raise ValueError(detail)
     print(f"{suite}: all {len(required)} required cases passed exactly once.")
 
 

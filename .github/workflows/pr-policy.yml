@@ -26,7 +26,9 @@ jobs:
     needs: preflight
     if: ${{ needs.preflight.result == 'success' }}
     permissions:
+      actions: read
       contents: read
+      issues: read
       pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -43,6 +45,7 @@ jobs:
           PR_DRAFT: ${{ github.event.pull_request.draft }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -I .github/scripts/check_pr_policy.py
       - name: Check blocking reviews and current revision
         env:

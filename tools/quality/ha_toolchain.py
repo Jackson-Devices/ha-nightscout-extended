@@ -67,10 +67,23 @@ def print_coverage_results(report: dict, sources: list[str]) -> bool:
         summary = entry["summary"]
         statements = summary["num_statements"]
         covered_statements = summary["covered_lines"]
+        branches = summary["num_branches"]
+        covered_branches = summary["covered_branches"]
+        mod_opportunities = statements + branches
+        mod_covered = covered_statements + covered_branches
         # Modules with no executable statements cannot have missing statements.
-        if statements and not above_95(covered_statements, statements):
+        stmt_ok = not statements or above_95(covered_statements, statements)
+        combined_ok = not mod_opportunities or above_95(mod_covered, mod_opportunities)
+        if not stmt_ok:
             module_failures.append(name)
             print(f"{name}: {covered_statements}/{statements} statements (required per module: >95%).")
+        if not combined_ok:
+            if name not in module_failures:
+                module_failures.append(name)
+            print(
+                f"{name}: {mod_covered}/{mod_opportunities} statements+branches "
+                "(required per module: >95%)."
+            )
 
     flow = files[CONFIG_FLOW]
     missing_branches = ", ".join(f"{start} -> {end}" for start, end in flow["missing_branches"])
