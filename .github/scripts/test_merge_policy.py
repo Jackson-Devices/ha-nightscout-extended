@@ -19,6 +19,7 @@ from merge_policy import (
     verify_codeql_check,
     verify_dependencies,
     verify_jobs,
+    verify_live_rulesets,
     verify_ruleset_templates,
     verify_subject,
 )
@@ -275,6 +276,88 @@ class RulesetTemplateTests(unittest.TestCase):
         (self.root / ".github/CODEOWNERS").write_text("# empty\n", encoding="utf-8")
         with self.assertRaises(ValueError):
             verify_ruleset_templates(self.root)
+
+    def test_issue_and_inline_comment_blocking_and_trailing_note_clear(self):
+        author = {"id": 7}
+        issue_block = {
+            "id": 201,
+            "author_association": "OWNER",
+            "user": author,
+            "body": "Please treat this as changes requested.",
+            "created_at": "2026-12-30T10:00:00Z",
+        }
+        issue_clear = {
+            "id": 202,
+            "author_association": "OWNER",
+            "user": author,
+            "body": f"Resolved blocking comment #201 at {HEAD}. Looks good now!",
+            "created_at": "2026-12-30T11:00:00Z",
+        }
+        inline_block = {
+            "id": 301,
+            "author_association": "OWNER",
+            "user": author,
+            "body": "treat as changes requested",
+            "commit_id": BASE,
+            "created_at": "2026-12-30T10:05:00Z",
+        }
+        inline_clear_stale = {
+            "id": 302,
+            "author_association": "OWNER",
+            "user": author,
+            "body": f"Resolved blocking review-comment #301 at {HEAD}",
+            "commit_id": BASE,
+            "created_at": "2026-12-30T11:05:00Z",
+        }
+        inline_clear_head = {
+            **inline_clear_stale,
+            "id": 303,
+            "commit_id": HEAD,
+            "created_at": "2026-12-30T11:10:00Z",
+        }
+        self.assertEqual(blocking_reviews([], HEAD, issue_comments=[issue_block]), ([], [201]))
+        self.assertEqual(blocking_reviews([], HEAD, issue_comments=[issue_block, issue_clear]), ([], []))
+        self.assertEqual(blocking_reviews([], HEAD, review_comments=[inline_block, inline_clear_stale]), ([], [301]))
+        self.assertEqual(
+            blocking_reviews([], HEAD, review_comments=[inline_block, inline_clear_stale, inline_clear_head]),
+            ([], []),
+        )
+        reblock = {
+            "id": 203,
+            "author_association": "OWNER",
+            "user": author,
+            "body": "Treat as changes requested again",
+            "created_at": "2026-12-30T12:00:00Z",
+        }
+        self.assertEqual(blocking_reviews([], HEAD, issue_comments=[issue_block, issue_clear, reblock]), ([], [203]))
+
+    def test_verify_live_rulesets_matches_templates_and_rejects_drift(self):
+        docs = {
+            idx: json.loads((self.root / ".github/rulesets" / fname).read_text(encoding="utf-8"))
+            for idx, fname in enumerate(sorted(p.name for p in (self.root / ".github/rulesets").glob("*.json")), 1)
+        }
+
+        def make_fetcher(overrides=None, drop_id=None):
+            live = {k: copy.deepcopy(v) for k, v in docs.items() if k != drop_id}
+            if overrides:
+                overrides(live)
+
+            def fetch(path, paginate=False):
+                if path == "rulesets":
+                    return [{"id": k, "name": v["name"]} for k, v in live.items()]
+                rid = int(path.split("/", 1)[1])
+                return live[rid]
+
+            return fetch
+
+        verify_live_rulesets(fetch_api=make_fetcher(), root=self.root)
+        with self.assertRaises(ValueError):
+            verify_live_rulesets(fetch_api=make_fetcher(drop_id=4), root=self.root)
+        with self.assertRaises(ValueError):
+            verify_live_rulesets(
+                fetch_api=make_fetcher(overrides=lambda d: d[1]["bypass_actors"].append({"actor_id": 5})),
+                root=self.root,
+            )
 
 
 if __name__ == "__main__":

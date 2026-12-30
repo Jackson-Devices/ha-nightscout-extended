@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import json
 import os
 import re
@@ -46,6 +47,10 @@ LEAVES = DIRECT | {
 CHECKS = LEAVES | {GATE, "pr-policy"}
 OUTSIDE_PR = "Nothing to compare outside a pull request"
 REVIEW_BLOCK = re.compile(r"\btreat (?:it |this )?as (?:a )?changes requested\b", re.I)
+CLEAR_BLOCK_RE = re.compile(
+    r"^Resolved blocking (?:(?:review|comment|review-comment) )?#([0-9]+) at ([0-9a-f]{40})(?:$|[\s.,;:!\-—(])"
+)
+TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
 
 def read_api(path: str, paginate: bool = False):
@@ -145,44 +150,76 @@ def verify_subject(event: dict, live: dict, parents: list[str], targets: list[st
     return pr["head"]["sha"]
 
 
-def blocking_reviews(reviews: list[dict], sha: str) -> tuple[list[int], list[int]]:
-    """Read GitHub's chronological review list. A fresh commit alone clears nothing."""
+def _body_is_blocking(body: str) -> bool:
+    return bool(REVIEW_BLOCK.search(" ".join(re.sub(r"[*_\x60]", "", body).split())))
+
+
+def blocking_reviews(
+    reviews: list[dict],
+    sha: str,
+    *,
+    issue_comments: Iterable[dict] = (),
+    review_comments: Iterable[dict] = (),
+) -> tuple[list[int], list[int]]:
+    """Read reviews, inline review comments, and PR issue comments chronologically.
+
+    A fresh commit alone clears nothing. Blocking markers in comment reviews, inline
+    diff comments, or PR issue comments from repository owners/members/collaborators
+    persist until the same author explicitly clears the item ID at the exact head SHA.
+    """
     formal: set[int] = set()
     comments: dict[int, int] = {}
+
+    timeline: list[tuple[str, int, str, dict]] = []
+    seq = 0
     for review in reviews:
-        state = review["state"]
-        author = review["user"]["id"]
-        if state == "CHANGES_REQUESTED":
-            formal.add(author)
-        elif state == "APPROVED":
-            formal.discard(author)
-        if state != "COMMENTED" or review["author_association"] not in {"OWNER", "MEMBER", "COLLABORATOR"}:
-            continue
-        body = (review["body"] or "").strip()
-        if REVIEW_BLOCK.search(" ".join(re.sub(r"[*_\x60]", "", body).split())):
-            comments[review["id"]] = author
-        clear = re.fullmatch(r"Resolved blocking review #([0-9]+) at ([0-9a-f]{40})", body)
-        if clear and clear[2] == sha == review["commit_id"] and comments.get(int(clear[1])) == author:
+        timeline.append((str(review.get("submitted_at") or ""), seq, "review", review))
+        seq += 1
+    for rc in review_comments:
+        timeline.append((str(rc.get("created_at") or ""), seq, "review_comment", rc))
+        seq += 1
+    for ic in issue_comments:
+        timeline.append((str(ic.get("created_at") or ""), seq, "issue_comment", ic))
+        seq += 1
+
+    # Preserve input order when timestamps are absent (e.g. legacy unit-test fixtures).
+    if any(ts for ts, _, _, _ in timeline):
+        timeline.sort(key=lambda item: (item[0], item[1]))
+
+    for _, _, kind, entry in timeline:
+        author = entry["user"]["id"]
+        if kind == "review":
+            state = entry["state"]
+            if state == "CHANGES_REQUESTED":
+                formal.add(author)
+            elif state == "APPROVED":
+                formal.discard(author)
+            if state != "COMMENTED" or entry.get("author_association") not in TRUSTED_ASSOCIATIONS:
+                continue
+            body = (entry.get("body") or "").strip()
+            if _body_is_blocking(body):
+                comments[entry["id"]] = author
+            clear = CLEAR_BLOCK_RE.match(body)
+            if clear and clear[2] == sha == entry.get("commit_id") and comments.get(int(clear[1])) == author:
+                del comments[int(clear[1])]
+        else:
+            if entry.get("author_association") not in TRUSTED_ASSOCIATIONS:
+                continue
+            body = (entry.get("body") or "").strip()
+            if _body_is_blocking(body):
+                comments[entry["id"]] = author
+            clear = CLEAR_BLOCK_RE.match(body)
+            if not clear or clear[2] != sha or comments.get(int(clear[1])) != author:
+                continue
+            if kind == "review_comment" and entry.get("commit_id") != sha:
+                continue
             del comments[int(clear[1])]
     return sorted(formal), sorted(comments)
 
 
-def verify_ruleset_templates(root: Path | None = None) -> None:
-    """Verify the committed ruleset JSON suite and CODEOWNERS match the enforced CI policy."""
-    github_dir = (root / ".github") if root is not None else GITHUB_DIR
-    rulesets_dir = github_dir / "rulesets"
-
-    expected_files = {
-        "01-medical-ci-hard-floor.json",
-        "02-review-and-approval.json",
-        "03-protect-release-tags.json",
-        "04-immutable-release-tags.json",
-    }
-    actual_files = {path.name for path in rulesets_dir.glob("*.json")}
-    if actual_files != expected_files:
-        raise ValueError(f"unexpected ruleset files: {sorted(actual_files ^ expected_files)}")
-
-    hard = json.loads((rulesets_dir / "01-medical-ci-hard-floor.json").read_text(encoding="utf-8"))
+def _verify_ruleset_docs(docs: dict[str, dict]) -> None:
+    """Validate the 4 ruleset documents (committed templates or live GitHub rulesets)."""
+    hard = docs["01-medical-ci-hard-floor.json"]
     if (hard.get("target"), hard.get("enforcement"), hard.get("bypass_actors")) != ("branch", "active", []):
         raise ValueError("01-medical-ci-hard-floor.json must be an active branch ruleset with zero bypass actors")
     if hard.get("conditions", {}).get("ref_name") != {"include": ["~DEFAULT_BRANCH"], "exclude": []}:
@@ -209,7 +246,7 @@ def verify_ruleset_templates(root: Path | None = None) -> None:
     ]:
         raise ValueError("01-medical-ci-hard-floor.json must enforce CodeQL all-security and errors_and_warnings")
 
-    review = json.loads((rulesets_dir / "02-review-and-approval.json").read_text(encoding="utf-8"))
+    review = docs["02-review-and-approval.json"]
     if (review.get("target"), review.get("enforcement")) != ("branch", "active"):
         raise ValueError("02-review-and-approval.json must be an active branch ruleset")
     if review.get("bypass_actors") != [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}]:
@@ -230,7 +267,7 @@ def verify_ruleset_templates(root: Path | None = None) -> None:
             "last-push approval, dismiss stale, and thread resolution"
         )
 
-    tag_create = json.loads((rulesets_dir / "03-protect-release-tags.json").read_text(encoding="utf-8"))
+    tag_create = docs["03-protect-release-tags.json"]
     if (tag_create.get("target"), tag_create.get("enforcement")) != ("tag", "active"):
         raise ValueError("03-protect-release-tags.json must be an active tag ruleset")
     if tag_create.get("bypass_actors") != [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]:
@@ -240,7 +277,7 @@ def verify_ruleset_templates(root: Path | None = None) -> None:
     if {item["type"] for item in tag_create.get("rules", [])} != {"creation"}:
         raise ValueError("03-protect-release-tags.json must enforce tag creation restriction")
 
-    tag_immutable = json.loads((rulesets_dir / "04-immutable-release-tags.json").read_text(encoding="utf-8"))
+    tag_immutable = docs["04-immutable-release-tags.json"]
     if (tag_immutable.get("target"), tag_immutable.get("enforcement"), tag_immutable.get("bypass_actors")) != (
         "tag",
         "active",
@@ -252,6 +289,28 @@ def verify_ruleset_templates(root: Path | None = None) -> None:
     if {item["type"] for item in tag_immutable.get("rules", [])} != {"update", "deletion", "non_fast_forward"}:
         raise ValueError("04-immutable-release-tags.json must block update, deletion, and non_fast_forward")
 
+
+def verify_ruleset_templates(root: Path | None = None) -> None:
+    """Verify the committed ruleset JSON suite and CODEOWNERS match the enforced CI policy."""
+    github_dir = (root / ".github") if root is not None else GITHUB_DIR
+    rulesets_dir = github_dir / "rulesets"
+
+    expected_files = {
+        "01-medical-ci-hard-floor.json",
+        "02-review-and-approval.json",
+        "03-protect-release-tags.json",
+        "04-immutable-release-tags.json",
+    }
+    actual_files = {path.name for path in rulesets_dir.glob("*.json")}
+    if actual_files != expected_files:
+        raise ValueError(f"unexpected ruleset files: {sorted(actual_files ^ expected_files)}")
+
+    docs = {
+        name: json.loads((rulesets_dir / name).read_text(encoding="utf-8"))
+        for name in sorted(expected_files)
+    }
+    _verify_ruleset_docs(docs)
+
     codeowners_path = github_dir / "CODEOWNERS"
     if not codeowners_path.is_file():
         raise ValueError("missing .github/CODEOWNERS")
@@ -262,6 +321,34 @@ def verify_ruleset_templates(root: Path | None = None) -> None:
     ]
     if "* @Jackson-Devices" not in owner_lines:
         raise ValueError(".github/CODEOWNERS must assign default ownership to @Jackson-Devices")
+
+
+def verify_live_rulesets(fetch_api=read_api, root: Path | None = None) -> None:
+    """Verify live GitHub repository rulesets match the committed 4-ruleset policy."""
+    verify_ruleset_templates(root)
+    github_dir = (root / ".github") if root is not None else GITHUB_DIR
+    rulesets_dir = github_dir / "rulesets"
+    expected_by_name = {
+        json.loads((rulesets_dir / fname).read_text(encoding="utf-8"))["name"]: fname
+        for fname in (
+            "01-medical-ci-hard-floor.json",
+            "02-review-and-approval.json",
+            "03-protect-release-tags.json",
+            "04-immutable-release-tags.json",
+        )
+    }
+    summaries = fetch_api("rulesets", paginate=True)
+    by_name = {entry["name"]: entry for entry in summaries}
+    if set(by_name) != set(expected_by_name):
+        raise ValueError(
+            f"live rulesets differ from committed templates: "
+            f"expected={sorted(expected_by_name)}, live={sorted(by_name)}"
+        )
+    live_docs: dict[str, dict] = {}
+    for ruleset_name, filename in expected_by_name.items():
+        detail = fetch_api(f"rulesets/{by_name[ruleset_name]['id']}")
+        live_docs[filename] = detail
+    _verify_ruleset_docs(live_docs)
 
 
 def _read_codeql_with_wait(sha: str) -> dict:
@@ -285,6 +372,10 @@ def main() -> None:
     if sys.argv[1:] == ["rulesets"]:
         verify_ruleset_templates()
         print("All 4 ruleset templates and CODEOWNERS match the enforced policy.")
+        return
+    if sys.argv[1:] == ["live-rulesets"]:
+        verify_live_rulesets()
+        print("All 4 live GitHub rulesets match the committed templates and enforced policy.")
         return
 
     env = os.environ
@@ -310,10 +401,17 @@ def main() -> None:
 
     if sys.argv[1:] == ["reviews"] and is_pr:
         reviews = read_api(f"pulls/{number}/reviews?per_page=100", paginate=True)
-        formal, comments = blocking_reviews(reviews, sha)
+        review_comments = read_api(f"pulls/{number}/comments?per_page=100", paginate=True)
+        issue_comments = read_api(f"issues/{number}/comments?per_page=100", paginate=True)
+        formal, comments = blocking_reviews(
+            reviews, sha, issue_comments=issue_comments, review_comments=review_comments
+        )
         if formal or comments:
-            raise ValueError(f"blocking reviewer IDs {formal}, blocking comment review IDs {comments}")
-        print(f"Checked {len(reviews)} reviews on PR #{number}.")
+            raise ValueError(f"blocking reviewer IDs {formal}, blocking comment IDs {comments}")
+        print(
+            f"Checked {len(reviews)} reviews, {len(review_comments)} inline comments, "
+            f"and {len(issue_comments)} issue comments on PR #{number}."
+        )
     elif sys.argv[1:] == ["validate"] and trigger != "pull_request_review":
         verify_ruleset_templates()
         verify_dependencies(json.loads(env["VALIDATE_NEEDS"]))

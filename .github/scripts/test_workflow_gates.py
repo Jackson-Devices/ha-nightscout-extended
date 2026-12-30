@@ -1,5 +1,6 @@
 """Negative controls for the workflow gate checked by each preflight."""
 
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -206,101 +207,45 @@ class WorkflowGateTests(unittest.TestCase):
         self.change("pr-policy.yml", lambda document: document["jobs"]["pr-policy"]["steps"].pop())
         self.assert_rejected("pr-policy has an unapproved structure")
 
+    def test_floating_ubuntu_latest_runner_is_rejected(self):
+        self.change("validate.yml", lambda document: document["jobs"]["lint"].update({"runs-on": "ubuntu-latest"}))
+        self.assert_rejected("lint must pin runs-on: ubuntu-24.04")
+
     @staticmethod
     def replace_command(step, source, replacement=""):
         step["run"] = step["run"].replace(source, replacement)
 
 
+def _load_quality_module(name: str, rel_path: str):
+    path = Path(rel_path)
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class RequiredCaseTests(unittest.TestCase):
     def test_required_case_gate_rejects_missing_duplicate_and_unsuccessful_cases(self):
         """The exact CLI used by CI must reject missing, skipped, failed, duplicate, and unsafe XML cases."""
-        flags = ("neither", "urgent-only", "warn-only", "both")
-        number_ids = [
-            f"U+{cp:04X}-{shape}"
-            for cp in (
-                9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160, 5760, 6158, 8192, 8193,
-                8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8203, 8232, 8233, 8239, 8287,
-                12288, 65279,
-            )
-            for shape in ("surround", "empty", "array")
-        ] + ["mixed-bom", "mixed-bom-array", "mixed-bom-empty"]
-        self.assertEqual(len(number_ids), 99)
-        directions = (
-            "TripleUp", "tripleup", "TRIPLEUP",
-            "DoubleUp", "doubleup", "DOUBLEUP",
-            "SingleUp", "singleup", "SINGLEUP",
-            "FortyFiveUp", "fortyfiveup", "FORTYFIVEUP",
-            "Flat", "flat", "FLAT",
-            "FortyFiveDown", "fortyfivedown", "FORTYFIVEDOWN",
-            "SingleDown", "singledown", "SINGLEDOWN",
-            "DoubleDown", "doubledown", "DOUBLEDOWN",
-            "TripleDown", "tripledown", "TRIPLEDOWN",
-            "NONE", "none", "NOT COMPUTABLE",
-            "not computable", "RATE OUT OF RANGE", "rate out of range",
-        )
-        alarm_combos = [f"{unit}-{bits:04b}" for unit in ("mgdl", "mmol") for bits in range(16)]
-        alarm_eligibility = (
-            "missing-settings", "none-mgdl", "nan-mgdl", "pos-inf-mgdl", "neg-inf-mgdl",
-            "error-code-38", "error-code-39", "error-code-39-float", "missing-source-time",
-            "future-by-1ms", "age-0ms-eligible", "age-599999ms-eligible", "age-600000ms-expired",
-            "age-600001ms-expired",
-        )
-        alarm_mutants = (
-            "mgdl-lt-39", "freshness-gt", "urgent-high-ge", "high-ge", "urgent-low-le",
-            "low-le", "mmol-factor-180182",
-        )
-        suites = {
-            "ha": [("test_sgv_wiring", f"test_timeago_all_flag_combinations_and_boundaries[{flag}]")
-                   for flag in flags] + [
-                       ("test_sgv_wiring", "test_ac4_inclusive_timeago_mutation_is_rejected"),
-                       ("test_sgv_wiring", "test_ac4_coordinator_raw_over_legacy_mutation_is_rejected"),
-                       ("test_alarm_options", "test_alarm_threshold_override_all_16_presence_combinations"),
-                       ("test_alarm_options", "test_timeago_edge_values_and_all_flag_combinations"),
-                   ],
-            "api": [("test_api_calendar_contracts", f"test_calendar_transport_mutation_controls[{name}]")
-                    for name in ("margin-13-hours", "sort-key", "eleventh-page")] + [
-                        ("test_ac4_mutations", "test_ac4_units_conversion_mutation_is_rejected"),
-                        ("test_ac4_mutations", "test_ac4_raw_over_legacy_mutation_is_rejected"),
-                        ("test_ac4_mutations", "test_ac4_python_float_mutation_is_rejected"),
-                    ] + [("test_api_projection_contracts", f"test_js_number_ecmascript_whitespace[{case}]")
-                         for case in number_ids]
-                    + [("test_alarm_truth_table", f"test_simple_alarm_all_16_flag_combinations_both_units[{case}]")
-                       for case in alarm_combos]
-                    + [("test_alarm_truth_table", f"test_simple_alarm_eligibility_and_freshness_truth_table[{case}]")
-                       for case in alarm_eligibility]
-                    + [("test_alarm_truth_table", f"test_alarm_mutation_controls[{case}]")
-                       for case in alarm_mutants],
-            "parity": [
-                *(("test_stock_parity", f"test_card_timeago_all_flags_native_matrix[{flag}]") for flag in flags),
-                *(("test_stock_parity", f"test_v3_raw_only_glucose_matches_stock_bgnow[{case}]") for case in (
-                    "normal", "mmol-labelled", "39", "38", "numeric-string", "numeric-zero",
-                    "direction-canonical", "direction-lower", "direction-upper",
-                )),
-                *(("test_stock_parity", f"test_v3_direction_matches_native_plugin[{case}]") for case in directions),
-                *(("test_stock_parity", f"test_v3_direction_matches_stock_http[{case}]") for case in directions),
-                *(("test_treatment_calendar_range", f"test_calendar_read_failure_is_red[{case}]") for case in (
-                    "auth-calendar_read_failed", "connection-calendar_read_failed",
-                    "non_json-calendar_response_invalid",
-                    "bad_list-calendar_response_invalid", "bad_row-calendar_response_invalid",
-                    "stalled-calendar_cursor_stalled", "truncated-calendar_range_truncated",
-                )),
-                ("test_simple_alarm", "test_all_16_alarm_flag_combinations_match_stock_oracle"),
-                ("test_stock_parity", "test_raw_number_whitespace_matches_javascript"),
-                ("test_treatment_calendar_range", "test_calendar_cached_poll_fallback_mutation_is_rejected"),
-                ("test_treatment_calendar_range", "test_calendar_stock_window"),
-                ("test_treatment_calendar_range", "test_calendar_stock_busy_history_is_bounded"),
-                ("test_treatment_calendar_native", "test_shared_inputs_match_native_stock"),
-            ],
-        }
+        required_cases = _load_quality_module("required_cases", "tools/quality/required_cases.py")
+        suites = required_cases.SUITES
+        self.assertGreaterEqual(len(suites["ha"]), 8)
+        self.assertGreaterEqual(len(suites["api"]), 158)
+        self.assertGreaterEqual(len(suites["parity"]), 85)
+
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "report.xml"
             for suite, inventory in suites.items():
-                cases = [f'<testcase classname="{module}" name="{test}"/>' for module, test in inventory]
+                cases = [f'<testcase classname="{module}" name="{test}"/>' for module, test in sorted(inventory)]
+                unlisted_skip = cases + ['<testcase classname="test_other" name="test_extra"><skipped/></testcase>']
                 for label, contents, success in (
                     ("complete", cases, True),
                     ("missing", cases[:-1], False),
                     ("duplicate", cases + [cases[0]], False),
                     ("skipped", cases[:-1] + [cases[-1][:-2] + "><skipped/></testcase>"], False),
+                    ("unlisted skipped", unlisted_skip, suite == "parity"),
                     ("failed", cases[:-1] + [cases[-1][:-2] + "><failure/></testcase>"], False),
                     ("error", cases[:-1] + [cases[-1][:-2] + "><error/></testcase>"], False),
                     ("wrong module", [case.replace('classname="', 'classname="other_') for case in cases], False),
@@ -320,6 +265,48 @@ class RequiredCaseTests(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
             self.assertNotEqual(unsafe.returncode, 0)
+
+
+class CoverageGateTests(unittest.TestCase):
+    def test_per_module_combined_statements_and_branches_must_exceed_95(self):
+        ha_toolchain = _load_quality_module("ha_toolchain", "tools/quality/ha_toolchain.py")
+        root = Path.cwd().resolve()
+        config_flow = (root / "custom_components/nightscout_extended/config_flow.py").as_posix()
+        other = (root / "custom_components/nightscout_extended/api.py").as_posix()
+        sources = [
+            "custom_components/nightscout_extended/api.py",
+            "custom_components/nightscout_extended/config_flow.py",
+        ]
+
+        def make_report(api_covered_branches: int):
+            return {
+                "meta": {"branch_coverage": True},
+                "totals": {
+                    "num_statements": 110,
+                    "covered_lines": 109,
+                    "num_branches": 100,
+                    "covered_branches": api_covered_branches,
+                },
+                "files": {
+                    config_flow: {
+                        "summary": {"num_statements": 10, "covered_lines": 10, "num_branches": 0,
+                                    "covered_branches": 0},
+                        "missing_lines": [],
+                        "missing_branches": [],
+                    },
+                    other: {
+                        "summary": {"num_statements": 100, "covered_lines": 99, "num_branches": 100,
+                                    "covered_branches": api_covered_branches},
+                        "missing_lines": [1],
+                        "missing_branches": [],
+                    },
+                },
+            }
+
+        # 99/100 statements (99%) but 99+91=190/200 statements+branches (95.0%, NOT >95%) must fail!
+        self.assertFalse(ha_toolchain.print_coverage_results(make_report(91), sources))
+        # 99+92=191/200 (95.5% > 95%) must pass!
+        self.assertTrue(ha_toolchain.print_coverage_results(make_report(92), sources))
 
 
 class ReleaseEvidenceTests(unittest.TestCase):

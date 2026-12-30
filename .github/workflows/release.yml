@@ -43,7 +43,7 @@ jobs:
   release:
     needs: [preflight, evidence]
     if: ${{ needs.preflight.result == 'success' && needs.evidence.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write   # only this job can create the release

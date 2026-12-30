@@ -29,6 +29,8 @@ jobs:
           python .github/scripts/test_policy_checks.py
           python .github/scripts/merge_policy.py rulesets
           python .github/scripts/test_merge_policy.py
+          python .github/scripts/check_repo_invariants.py
+          python .github/scripts/test_repo_invariants.py
           python -B tools/quality/check_ha_rules.py --mode inventory
           python -B -m unittest discover -s tools/quality -p test_ha_rules.py
           python -m pip --disable-pip-version-check install --only-binary :all: -r tests_parity/requirements.txt
@@ -40,7 +42,7 @@ jobs:
       - name: Check Python and card syntax
         shell: bash
         run: |
-          python -m compileall -q custom_components/nightscout_extended tests tests_ha .github/scripts
+          python -m compileall -q custom_components/nightscout_extended tests tests_ha tools/quality .github/scripts
           if [[ -d tests_parity ]]; then
             python -m compileall -q tests_parity
             git ls-files -z -- ':(glob)tests_parity/**/*.mjs' > "$RUNNER_TEMP/parity-js-files"
@@ -49,6 +51,11 @@ jobs:
             done < "$RUNNER_TEMP/parity-js-files"
           fi
           node --check custom_components/nightscout_extended/www/nightscout-glucose-card.js
+          git ls-files -z -- ':(glob)tests_js/**/*.mjs' > "$RUNNER_TEMP/card-js-files"
+          while IFS= read -r -d '' script; do
+            node --check "$script"
+          done < "$RUNNER_TEMP/card-js-files"
+          node --test tests_js/*.test.mjs
       - name: Lint workflows and changelog script
         shell: bash
         run: |

@@ -31,7 +31,7 @@ RELEASE_BRANCH_CONDITION = (
 RELEASE_READY_CONDITION = f"{SUCCESS} && needs.evidence.result == 'success'"
 FORK_CONDITION = f"{SUCCESS} && github.repository == '{FORK}'"
 ACTION_READ = {**READ, "actions": "read"}
-PR_POLICY_PERMISSIONS = {**READ, "pull-requests": "read"}
+PR_POLICY_PERMISSIONS = {**READ, "actions": "read", "issues": "read", "pull-requests": "read"}
 MERGE_POLICY = "merge-policy-v1"
 MERGE_POLICY_PERMISSIONS = {**READ, "actions": "read", "checks": "read", "pull-requests": "read"}
 VALIDATE_GATES = {
@@ -151,6 +151,8 @@ def check_lint_job(job, error, has_parity):
         "python .github/scripts/test_policy_checks.py",
         "python .github/scripts/merge_policy.py rulesets",
         "python .github/scripts/test_merge_policy.py",
+        "python .github/scripts/check_repo_invariants.py",
+        "python .github/scripts/test_repo_invariants.py",
         HA_INVENTORY,
         HA_RULES_CONTROLS,
     ]
@@ -257,6 +259,7 @@ def check_pr_policy_job(job, error):
         "PR_DRAFT": expression("github.event.pull_request.draft"),
         "BASE_SHA": expression("github.event.pull_request.base.sha"),
         "HEAD_SHA": expression("github.event.pull_request.head.sha"),
+        "GH_TOKEN": expression("github.token"),
     }
     if (
         set(job) != {"needs", "if", "permissions", "runs-on", "timeout-minutes", "steps"}
@@ -412,6 +415,8 @@ def validate(root):
             error("malformed jobs")
             continue
         for job_id, job in jobs.items():
+            if "uses" not in job and job.get("runs-on") != "ubuntu-24.04":
+                error(f"{job_id} must pin runs-on: ubuntu-24.04")
             steps = job.get("steps", [])
             if not isinstance(steps, list):
                 error(f"{job_id} has malformed steps")
